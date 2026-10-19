@@ -2,28 +2,11 @@ services:
   - type: web
     name: jacare-store
     runtime: node
-    plan: free
+    repo: https://github.com/damgkss-coder/jacare-db
     buildCommand: npx --yes pnpm@11.25.0 install --frozen-lockfile --prod --ignore-scripts
     startCommand: npm start
-    healthCheckPath: /health
     envVars:
       - key: NODE_ENV
         value: production
       - key: NODE_VERSION
         value: 24.19.0
-      - key: DATABASE_URL
-        sync: false
-      - key: APP_ORIGIN
-        sync: false
-      - key: ADMIN_PASSWORD
-        sync: false
-      - key: SESSION_SECRET
-        generateValue: true
-      - key: GEMINI_API_KEY
-        sync: false
-      - key: GEMINI_MODEL
-        value: gemini-3.5-flash-lite
-      - key: GEMINI_ENABLED
-        value: "false"
-      - key: AI_DAILY_LIMIT
-        value: "20"
