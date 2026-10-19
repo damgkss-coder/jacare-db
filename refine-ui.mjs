@@ -1,0 +1,15 @@
+import fs from 'node:fs';
+const path=new URL('public/app.js',import.meta.url);let s=fs.readFileSync(path,'utf8');
+s=s.replace("const provider=id=>", "const isReversed=id=>state.operations.some(o=>o.reverses===id);\nconst provider=id=>");
+s=s.replace("o.type==='sale'&&o.expiresAt", "o.type==='sale'&&!isReversed(o.id)&&o.expiresAt");
+s=s.replace("${o.client.phone?button('whatsapp','WhatsApp',o.id):'Sin teléfono'}", "${isReversed(o.id)?'<span class=\"tag\">Anulada</span>':(o.client.phone?button('whatsapp','WhatsApp',o.id):'Sin teléfono')+' '+button('reverse','Anular',o.id)}");
+s=s.replace("transfer:'Transferencia / recarga'", "transfer:'Transferencia / recarga',reversal:'Anulación'");
+s=s.replace("${money(o.feeUSDT)} USDT</td></tr>", "${money(o.feeUSDT)} USDT ${o.type!=='reversal'&&!isReversed(o.id)?button('reverse','Anular',o.id):''}</td></tr>");
+s=s.replace("else if(f.id==='money-form')", "else if(f.id==='reverse-form')await saveOperation({type:'reversal',targetId:f.dataset.id,note:b.note,rate:state.settings.rate});\n    else if(f.id==='money-form')");
+s=s.replace("else if(action==='new-sale')saleForm();", "else if(action==='reverse')openModal('Anular registro incorrecto',`<form id=\"reverse-form\" data-id=\"${esc(id)}\" class=\"form\"><div class=\"notice warning full\">Esto registra un movimiento inverso y conserva el original. No ejecuta un reembolso bancario. Úsalo para corregir registros equivocados; después registra la operación correcta.</div>${field('note','Motivo de anulación','','text',true)}${submit('Anular y corregir saldos')}</form>`);\n    else if(action==='new-sale')saleForm();");
+s=s.replace("if(e.target.closest('#sale-form'))salePreview();", "if(e.target.closest('#sale-form'))salePreview();if(['offer-search','sale-search'].includes(e.target.id)){const input=e.target,position=input.selectionStart;clearTimeout(searchTimer);searchTimer=setTimeout(()=>{if(input.id==='offer-search')search=input.value;else saleSearch=input.value;render();const next=document.getElementById(input.id);next?.focus();next?.setSelectionRange(position,position);},180);}");
+s=s.replace("document.addEventListener('input'", "let searchTimer;\ndocument.addEventListener('input'");
+s=s.replace("const max=Math.max(1,...rows.flatMap(r=>[Number(r.income),Number(r.cost)]),...vals),min=line?Math.min(0,...vals):0", "const max=Math.max(1,...rows.flatMap(r=>[Number(r.income),Number(r.cost)]),...vals),min=line?Math.min(0,...vals):Math.min(0,...rows.flatMap(r=>[Number(r.income),Number(r.cost)]))");
+s=s.replaceAll('y="${y(Number(r.income))}"','y="${Math.min(y(0),y(Number(r.income)))}"').replaceAll('Math.max(0,y(0)-y(Number(r.income)))','Math.abs(y(0)-y(Number(r.income)))');
+s=s.replaceAll('y="${y(Number(r.cost))}"','y="${Math.min(y(0),y(Number(r.cost)))}"').replaceAll('Math.max(0,y(0)-y(Number(r.cost)))','Math.abs(y(0)-y(Number(r.cost)))');
+fs.writeFileSync(path,s);

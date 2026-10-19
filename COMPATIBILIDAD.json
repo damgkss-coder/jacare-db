@@ -1,0 +1,41 @@
+{
+  "reviewDate": "2026-10-19",
+  "environment": "Prueba HTTP desde el equipo de desarrollo; pendiente verificar desde Render.",
+  "results": [
+    {
+      "provider": "TecnoStream",
+      "url": "https://streamingtecno.com/",
+      "status": "manual",
+      "message": "No compatible / Requiere revisión manual. No existe un conector autenticado validado para este proveedor en el plan gratuito. No se solicitan ni guardan contraseñas.",
+      "candidates": 0
+    },
+    {
+      "provider": "Tío Streaming",
+      "url": "https://provstreaming.vendraly.com/app.html",
+      "status": "manual",
+      "message": "No compatible / Requiere revisión manual. No existe un conector autenticado validado para este proveedor en el plan gratuito. No se solicitan ni guardan contraseñas.",
+      "candidates": 0
+    },
+    {
+      "provider": "Discount Stream / DiscountZAR",
+      "url": "https://www.discountzar.com/",
+      "status": "manual",
+      "message": "No compatible / Requiere revisión manual. La página no expone ofertas estructuradas verificables sin ejecutar su aplicación. Usa el catálogo manual.",
+      "candidates": 0
+    },
+    {
+      "provider": "Gudfy",
+      "url": "https://gudfy.com/cuentas/netflix",
+      "status": "public",
+      "message": "Página pública revisada: https://gudfy.com/cuentas/netflix. Solo se leyó esta página, no todo el catálogo ni páginas privadas. Confirma condiciones y precios desde; no es una sesión autenticada.",
+      "candidates": 12
+    },
+    {
+      "provider": "Premium Latam",
+      "url": "https://premium-latam-31.marketflixmedia.com/search?page=1",
+      "status": "public",
+      "message": "Página pública revisada: https://premium-latam-31.marketflixmedia.com/search?page=1. Solo se leyó esta página, no todo el catálogo ni páginas privadas. Confirma condiciones y precios desde; no es una sesión autenticada.",
+      "candidates": 12
+    }
+  ]
+}

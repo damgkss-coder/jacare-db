@@ -1,0 +1,55 @@
+import { randomUUID } from 'node:crypto';
+import { units,decimal } from './ledger.mjs';
+export const label=(v,max=150)=>{if(typeof v!=='string'||!v.trim()||v.length>max)throw Error('Texto requerido o demasiado largo.');return v.trim();};
+export function safeURL(value){if(!value)return '';const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password)throw Error('Usa una dirección HTTPS sin credenciales.');return u.href;}
+const amount=v=>decimal(units(v));
+export function configure(s,type,b){
+  if(type==='settings'){
+    const rate=amount(b.rate);if(units(rate)===0n)throw Error('La tasa debe ser positiva.');
+    if(rate!==s.settings.rate)s.settings.rateHistory.push({date:new Date().toISOString(),rate});
+    s.settings.rate=rate;return;
+  }
+  if(type==='wallet'){
+    if(s.wallets.length>=100)throw Error('Límite de 100 métodos.');
+    const currency=b.currency;if(!['BOB','USDT'].includes(currency))throw Error('Las billeteras de créditos se crean con su proveedor.');
+    s.wallets.push({id:randomUUID(),name:label(b.name),currency,balance:'0',archived:false});return;
+  }
+  if(type==='provider'){
+    let p=s.providers.find(p=>p.id===b.id);
+    if(!p){if(s.providers.length>=100)throw Error('Límite de 100 proveedores.');p={id:randomUUID(),archived:false};s.providers.push(p);}
+    const mode=b.paymentMode;if(!['prepago','directo_binance','sin_configurar'].includes(mode))throw Error('Regla de pago inválida.');
+    p.name=label(b.name);p.url=safeURL(b.url);p.loginRequired=Boolean(b.loginRequired);
+    const pct=amount(b.commissionPct||'0');if(units(pct)>=units('100'))throw Error('Comisión fuera de rango.');
+    p.commissionPct=pct;p.commissionKnown=Boolean(b.commissionKnown);
+    p.paymentMode=mode;
+    if(mode==='prepago'){
+      let w=s.wallets.find(w=>w.providerId===p.id&&w.currency==='CREDIT');
+      if(!w){w={id:randomUUID(),name:p.name,currency:'CREDIT',providerId:p.id,balance:'0',basisUSDT:'0',archived:false};s.wallets.push(w);}
+      w.name=p.name;p.walletId=w.id;
+    }else if(mode==='directo_binance'){
+      const w=s.wallets.find(w=>w.id===b.walletId&&w.currency==='USDT'&&!w.archived);
+      if(!w)throw Error('Selecciona una billetera USDT para el pago directo.');p.walletId=w.id;
+    }else p.walletId='';
+    p.scan={status:'manual',message:'Requiere revisión manual. No hay sesión autenticada.'};return;
+  }
+  if(type==='offer'){
+    let o=s.offers.find(o=>o.id===b.id);
+    if(!s.providers.some(p=>p.id===b.providerId&&!p.archived))throw Error('Proveedor no disponible.');
+    if(!o){if(s.offers.length>=5000)throw Error('Límite de 5000 opciones.');o={id:randomUUID(),history:[],archived:false};s.offers.push(o);}
+    const currency=b.currency;if(!['BOB','USDT','USD','CREDIT'].includes(currency))throw Error('Moneda inválida.');
+    const price=b.price===''||b.price==null?null:amount(b.price);
+    if(price!==null&&units(price)===0n)throw Error('El precio debe ser positivo o quedar pendiente.');
+    const nullableInt=v=>{if(v===''||v==null)return null;if(!/^\d{1,6}$/.test(String(v)))throw Error('Cantidad inválida.');return Number(v);};
+    const duration=nullableInt(b.duration);if(!['dias','meses','unico','pendiente'].includes(b.unit))throw Error('Plazo inválido.');
+    if(['dias','meses'].includes(b.unit)&&!duration)throw Error('Indica la duración.');
+    Object.assign(o,{providerId:b.providerId,product:label(b.product),variant:label(b.variant||'Por confirmar'),guarantee:label(b.guarantee||'Por confirmar'),category:label(b.category||'Otros'),duration,unit:b.unit,price,currency,profiles:nullableInt(b.profiles),devices:nullableInt(b.devices),stock:nullableInt(b.stock),seller:String(b.seller||'').slice(0,150),url:safeURL(b.url),notes:String(b.notes||'').slice(0,2000),checkedAt:new Date().toISOString()});
+    o.history.push({price,currency,stock:o.stock,date:o.checkedAt,url:o.url});if(o.history.length>100)o.history.shift();return;
+  }
+  if(type==='archive'){
+    if(!['wallets','providers','offers'].includes(b.collection))throw Error('Colección inválida.');
+    const row=s[b.collection].find(x=>x.id===b.id);if(!row)throw Error('Registro no encontrado.');
+    if(b.collection==='wallets'&&(units(row.balance)!==0n||s.providers.some(p=>!p.archived&&p.walletId===row.id)))throw Error('Vacía el saldo y desvincula el proveedor antes de archivar.');
+    row.archived=!row.archived;return;
+  }
+  throw Error('Configuración no admitida.');
+}

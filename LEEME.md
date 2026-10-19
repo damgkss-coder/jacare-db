@@ -1,0 +1,76 @@
+# JACARE STORE · versión 4
+
+Aplicación privada de ventas y capital: frontend HTML/CSS/JavaScript, backend Node.js y base PostgreSQL externa. Preparada para Render Free + Neon Free. Esta versión ya no se abre con doble clic en un HTML: necesita el backend publicado o ejecutado localmente.
+
+## Estado de entrega
+
+- Código completo y configuración de despliegue incluidos. **No está publicada todavía**: faltan crear las cuentas y configurar las variables privadas.
+- Capital en BOB, USDT y créditos propios de cada proveedor; 177 opciones iniciales sin saldos ficticios.
+- Ventas atómicas, bloqueo de saldo insuficiente, reintentos idempotentes y anulaciones auditables.
+- Prepago para TecnoStream, Tío Streaming y Discount; pago directo USDT para Gudfy. Premium Latam requiere configurar su regla antes de vender.
+- Comisiones orientativas por proveedor y valores reales por recarga. No se supone paridad de créditos con USD ni USDT.
+- Cinco vistas con logo, tema oscuro, diseño adaptable y chat flotante.
+- Lectura HTTP pública bajo demanda: Gudfy y Premium Latam devolvieron 12 tarjetas cada uno en la prueba del 19/10/2026. Se lee únicamente la URL configurada, no todas las páginas del sitio. Se conserva fecha, fuente y condiciones explícitas. Los precios «desde» requieren confirmar el precio unitario.
+- TecnoStream y Tío Streaming: **requieren revisión manual; login integrado no implementado ni validado**. DiscountZAR requiere revisión manual porque su página no expuso productos utilizables en esta lectura. No hay navegador remoto ni simulación de sesiones conectadas. Cada fallo queda aislado del resto de la aplicación.
+- Gemini está implementado mediante API, pero desactivado por defecto hasta configurar clave/modelo y confirmar cuota gratuita. **No se ha probado una llamada real con tu clave**.
+
+## Cómo publicar
+
+Sigue `PUBLICAR-GRATIS.md`. No subas `.env`, contraseñas, backups de clientes ni cadenas de conexión a GitHub. El ZIP solo contiene `.env.example` con campos vacíos y ejemplos.
+
+## Primer uso: tu ejemplo de TecnoStream
+
+1. En Capital → Aporte / saldo inicial, elige Binance y registra el saldo USDT que realmente tienes **antes** de una nueva recarga.
+2. Capital → Transferir / recargar: origen Binance, destino TecnoStream, importe pagado `10`, créditos recibidos `9.09`.
+3. Comisión adicional cobrada aparte: `0` si la diferencia ya está incluida en esos valores. No registres otra vez los 0,91 como un gasto separado.
+4. El costo retenido de esos créditos será 10 USDT, y cada crédito costará aproximadamente `1.100110 USDT`.
+5. Si una venta consume 1 crédito y cobras 26 Bs a una tasa de 13, se descontará 1 crédito, entrarán 26 Bs al banco y la ganancia será aproximadamente `0.899890 USDT`, antes de una eventual comisión del cobro.
+6. Si la recarga ya ocurrió antes de comenzar a usar la aplicación, registra directamente el saldo actual restante de créditos y su costo de adquisición en Aporte / saldo inicial. **No registres a la vez el saldo previo de Binance y esa misma recarga como dos aportes.**
+
+El porcentaje configurado por proveedor es una referencia editable. El motor usa siempre lo que pagaste y los créditos recibidos, por lo que admite cambios de comisiones, promociones o una página nueva sin comisiones. Para Tío Streaming no se presupone ninguna comisión.
+
+## Flujo de ventas
+
+Ventas → Registrar venta. Selecciona distribuidor y opción. El sistema determina la salida según su regla. Completa cliente, teléfono, costo real, método de cobro, importe, comisión del cobro y vencimiento. Si el catálogo muestra USD y pagas USDT, confirma manualmente el importe real: no se copia una equivalencia inexistente.
+
+Guardar crea una sola transacción PostgreSQL: consume costo, acredita cobro neto, registra tasa y ganancia. Si algo falla, no escribe parcialmente. Reintentar el mismo formulario conserva la clave para no duplicar. Si cambias el formulario, se considera una operación distinta: comprueba el historial antes de reconstruir una venta tras un error de conexión.
+
+Anular crea un movimiento inverso sin borrar el original. Es una corrección contable, **no** ejecuta reembolsos reales. Requiere saldo suficiente y conserva la tasa original. La anulación se refleja en su fecha, por eso un período puede tener resultados negativos. Registra después la venta correcta si procede.
+
+## Finanzas
+
+- USDT = BOB / tasa; BOB = USDT × tasa.
+- Créditos a costo promedio ponderado = costo retenido USDT / créditos disponibles.
+- Ganancia de venta = ingreso convertido − costo consumido − comisión del cobro.
+- Capital = dinero líquido valorado a tasa actual + costo de créditos no consumidos.
+- Aportes/retiros afectan capital, no ganancias. Una recarga reclasifica capital; la comisión cobrada aparte sí es gasto.
+- Transferencias entre monedas pueden generar diferencia cambiaria. Las ventas guardan su tasa histórica.
+- Seis decimales internos con enteros; dos decimales visibles. El consumo final de créditos toma el costo restante para evitar residuos.
+
+## Respaldos y versión anterior
+
+Ajustes → Descargar JSON exporta estado e historial completo. Restaurar v4 solo acepta una base vacía y comprueba que los saldos coinciden con los movimientos. Mantén copias fuera de Neon.
+
+Archivar backup v3 conserva el archivo anterior dentro de la nueva base y permite consultar sus cuentas. No reconstruye automáticamente saldos, porque la v3 no registraba el circuito de capital. El resumen v4 solo incluye operaciones nuevas; el histórico v3 permanece separado e incluido en los backups. Registra saldos iniciales reales al migrar. La v3 original no ha sido modificada.
+
+El resumen y los reportes usan todo el historial v4. Las tablas interactivas de movimientos y renovaciones muestran las últimas 1000 operaciones; CSV y JSON incluyen todas. Exporta o amplía la paginación antes de depender de alertas sobre registros más antiguos.
+
+## Gemini
+
+Variables `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_ENABLED` y `AI_DAILY_LIMIT` en Render. Se envían consultas, totales calculados y hasta 25 opciones relacionadas. No se envían automáticamente nombres de clientes, teléfonos, notas o backups. No pegues datos sensibles en la consulta.
+
+Máximo una llamada simultánea, 25 segundos de espera, límite diario persistido y respuestas acotadas. No hay reintentos automáticos ni herramientas de escritura. El límite del código no sustituye la configuración de facturación de Google: confirma Free Tier y disponibilidad del modelo antes de activar.
+
+## Desarrollo y pruebas
+
+Node.js 24.19 o compatible. `npx --yes pnpm@11.25.0 install --frozen-lockfile` instala dependencias. `npm test` ejecuta las pruebas. `npm run demo` abre una demo temporal en http://127.0.0.1:3000, contraseña `jacare-demo-sin-datos`; no uses datos reales. La demo nunca se selecciona en producción.
+
+Producción instala solo `pg` y `linkedom` más sus dependencias. PGlite se usa únicamente en pruebas para ejecutar SQL PostgreSQL sin una cuenta Neon; no sustituye la base de producción. No se instala Ollama ni Chromium en Render.
+
+Se verificaron SQL, rollback, reintentos, anulaciones, API local autenticada, bloqueo de origen externo, extractores y formularios con DOM simulado. Falta la comprobación visual en navegador, la conexión real a Neon, la llamada real a Gemini y la verificación desde Render. No se enviaron mensajes ni se hicieron compras.
+
+## Límites del alojamiento gratuito
+
+Render Free puede suspenderse por inactividad; el primer acceso puede tardar. No guarda archivos persistentes, por lo que todas las escrituras usan Neon. Los planes gratuitos tienen cuotas y pueden cambiar. No se prometen disponibilidad permanente ni conservación indefinida: mantén las cuentas activas y backups descargados.
+
+Fuentes oficiales: https://render.com/docs/free · https://neon.com/docs/manage/accounts · https://ai.google.dev/gemini-api/docs/billing · https://ai.google.dev/gemini-api/docs/models
