@@ -10,6 +10,7 @@ export function validateBackup(b){
   const opIds=new Set(),keys=new Set();
   for(const o of b.operations){
     if(typeof o.id!=='string'||typeof o.idempotencyKey!=='string'||opIds.has(o.id)||keys.has(o.idempotencyKey)||!Number.isFinite(Date.parse(o.date))||!['sale','transfer','deposit','withdrawal','reversal','set_balance'].includes(o.type)||typeof o.fingerprint!=='string'||!Array.isArray(o.entries))throw Error('Operación inválida.');
+    if(o.historical&&(o.entries.length||!['sale','reversal'].includes(o.type)))throw Error('Venta histórica con movimientos inválidos.');
     opIds.add(o.id);keys.add(o.idempotencyKey);signed(o.profitUSDT);units(o.rate);
     if(o.type==='sale'){for(const k of ['incomeUSDT','costUSDT','feeUSDT'])units(o[k]);if(typeof o.client?.name!=='string')throw Error('Cliente inválido.');}
     if(o.type==='reversal'){for(const k of ['incomeUSDT','costUSDT','feeUSDT'])if(o[k]!=null)signed(o[k]);if(typeof o.reverses!=='string')throw Error('Anulación inválida.');}

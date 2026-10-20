@@ -1,9 +1,24 @@
+import {readFileSync} from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { units,decimal } from './ledger.mjs';
 export const label=(v,max=150)=>{if(typeof v!=='string'||!v.trim()||v.length>max)throw Error('Texto requerido o demasiado largo.');return v.trim();};
 export function safeURL(value){if(!value)return '';const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password)throw Error('Usa una dirección HTTPS sin credenciales.');return u.href;}
 const amount=v=>decimal(units(v));
 export function configure(s,type,b){
+  if(type==='restore-providers'){
+    const seed=JSON.parse(readFileSync(new URL('./seed.json',import.meta.url),'utf8'));
+    for(const id of ['tecno','tio','discount','gudfy']){
+      const original=seed.providers.find(p=>p.id===id);if(!original)continue;
+      let p=s.providers.find(p=>p.id===id);
+      if(!p){p=structuredClone(original);s.providers.push(p);}
+      p.archived=false;
+      if(p.paymentMode==='sin_configurar'){p.paymentMode=original.paymentMode;p.walletId=original.walletId;}
+      if(p.paymentMode==='prepago'&&!s.wallets.some(w=>w.id===p.walletId)){
+        s.wallets.push({id:p.walletId||id,name:p.name,currency:'USDT',balance:'0',providerId:p.id,archived:false});p.walletId||=id;
+      }
+      const w=s.wallets.find(w=>w.id===p.walletId);if(w&&!w.migratedTo)w.archived=false;
+    }return;
+  }
   if(type==='client'){
     s.clients??=[];
     const name=label(b.name),phone=String(b.phone||'').trim();
@@ -13,6 +28,7 @@ export function configure(s,type,b){
     if(!c){if(s.clients.length>=10000)throw Error('Límite de clientes alcanzado.');c={id:randomUUID()};s.clients.push(c);}
     Object.assign(c,{name,phone});return;
   }
+  if(type==='ai-model'){const model=label(b.model,100);if(!/^gemini-[a-z0-9.-]+$/.test(model)||/(tts|image|live|audio)/.test(model))throw Error('Selecciona un modelo de texto.');s.settings.aiModel=model;return;}
   if(type==='settings'){
     const rate=amount(b.rate);if(units(rate)===0n)throw Error('La tasa debe ser positiva.');
     if(rate!==s.settings.rate)s.settings.rateHistory.push({date:new Date().toISOString(),rate});

@@ -8,12 +8,12 @@ export function geminiError(status){return ({
   500:'Google tuvo un error temporal. Prueba nuevamente más tarde.',
   503:'Gemini está temporalmente ocupado. Prueba nuevamente más tarde.'
 })[status]||'Google no pudo completar la consulta (HTTP '+status+').';}
-export function modelName(config){return String(config.model||'gemini-3.5-flash-lite').trim().replace(/^models\//,'');}
+export function modelName(config){return String(config.model||'gemini-3.1-flash-lite').trim().replace(/^models\//,'');}
 export async function availableModels(config,fetcher=fetch){
   try{
     const r=await fetcher('https://generativelanguage.googleapis.com/v1beta/models?pageSize=100',{headers:{'x-goog-api-key':config.apiKey},signal:AbortSignal.timeout(10000)});
     if(!r.ok)return [];
-    const data=await r.json();return (data.models||[]).filter(m=>m.supportedGenerationMethods?.includes('generateContent')).map(m=>m.name.replace(/^models\//,'')).filter(n=>/^gemini-[a-z0-9.-]+$/.test(n)).slice(0,15);
+    const data=await r.json();return (data.models||[]).filter(m=>m.supportedGenerationMethods?.includes('generateContent')).map(m=>m.name.replace(/^models\//,'')).filter(n=>/^gemini-[a-z0-9.-]+$/.test(n)&&!/(tts|image|live|audio|customtools)/.test(n)).slice(0,15);
   }catch{return [];}
 }
 export async function generate(config,payload,fetcher=fetch){

@@ -75,12 +75,18 @@ export function applyOperation(original, command, meta) {
     const delta=next-units(w.balance),basis=valueUSDT(w,delta<0n?-delta:delta,rate);
     w.balance=decimal(next);entry(w,delta,delta<0n?-basis:basis);
   } else if (command.type === 'sale') {
+    const historical=command.historical===true;
+    const saleDate=historical?String(command.saleDate||''):(meta.businessDate||meta.date.slice(0,10));
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(saleDate)||!Number.isFinite(Date.parse(saleDate+'T12:00:00Z'))||new Date(saleDate+'T12:00:00Z').toISOString().slice(0,10)!==saleDate||saleDate>(meta.businessDate||meta.date.slice(0,10)))throw Error('Fecha de venta inválida.');
+    op.historical=historical;op.saleDate=saleDate;
+    if(historical){op.recordedAt=op.date;op.date=saleDate+'T12:00:00.000Z';}
     const p = state.providers.find(p => p.id === command.providerId && !p.archived);
     if (!p) throw Error('Distribuidor no disponible.');
-    if (!['prepago', 'directo_binance'].includes(p.paymentMode)) throw Error('Configura la regla de pago del proveedor.');
-    const source = wallet(state, p.walletId), destination = wallet(state, command.destinationId);
-    if (p.paymentMode === 'prepago' && (!['CREDIT','BOB','USDT'].includes(source.currency) || source.providerId !== p.id)) throw Error('El proveedor requiere su propia cuenta de saldo.');
-    if (p.paymentMode === 'directo_binance' && source.currency !== 'USDT') throw Error('El pago directo requiere una billetera USDT.');
+    if (!historical&&!['prepago', 'directo_binance'].includes(p.paymentMode)) throw Error('Configura la regla de pago del proveedor.');
+    const source = historical?{currency:command.costCurrency||'USDT'}:wallet(state, p.walletId), destination = wallet(state, command.destinationId);
+    if(historical&&!['BOB','USDT'].includes(source.currency))throw Error('Moneda de compra inválida.');
+    if (!historical && p.paymentMode === 'prepago' && (!['CREDIT','BOB','USDT'].includes(source.currency) || source.providerId !== p.id)) throw Error('El proveedor requiere su propia cuenta de saldo.');
+    if (!historical && p.paymentMode === 'directo_binance' && source.currency !== 'USDT') throw Error('El pago directo requiere una billetera USDT.');
     if (!['BOB', 'USDT'].includes(destination.currency)) throw Error('El cobro debe recibirse en BOB o USDT.');
     const cost = positive(command.cost), received = positive(command.received), fee = units(command.fee ?? '0');
     if (fee >= received) throw Error('La comisión debe ser menor que el cobro.');
@@ -88,10 +94,13 @@ export function applyOperation(original, command, meta) {
     if (op.client.phone && !/^\+[1-9]\d{6,14}$/.test(op.client.phone)) throw Error('Usa un teléfono internacional con + y prefijo.');
     op.product = text(command.product, 'Producto'); op.providerId = p.id;
     op.expiresAt = command.expiresAt || null;
-    if (op.expiresAt && (!/^\d{4}-\d{2}-\d{2}$/.test(op.expiresAt) || !Number.isFinite(Date.parse(op.expiresAt + 'T12:00:00Z')) || new Date(op.expiresAt+'T12:00:00Z').toISOString().slice(0,10)!==op.expiresAt || op.expiresAt < (meta.businessDate||meta.date.slice(0,10)))) throw Error('Vencimiento inválido.');
-    const costUSD = debit(source, cost, rate), incomeUSD = valueUSDT(destination, received, rate), feeUSD = valueUSDT(destination, fee, rate);
-    credit(destination, received - fee, incomeUSD - feeUSD);
-    entry(source, -cost, -costUSD); entry(destination, received - fee, incomeUSD - feeUSD);
+    if (op.expiresAt && (!/^\d{4}-\d{2}-\d{2}$/.test(op.expiresAt) || !Number.isFinite(Date.parse(op.expiresAt + 'T12:00:00Z')) || new Date(op.expiresAt+'T12:00:00Z').toISOString().slice(0,10)!==op.expiresAt || op.expiresAt < saleDate)) throw Error('Vencimiento inválido.');
+    const costUSD = historical?valueUSDT(source,cost,rate):debit(source, cost, rate), incomeUSD = valueUSDT(destination, received, rate), feeUSD = valueUSDT(destination, fee, rate);
+    if(!historical){credit(destination, received - fee, incomeUSD - feeUSD);
+    entry(source, -cost, -costUSD); entry(destination, received - fee, incomeUSD - feeUSD);}
+    const inBOB=destination.currency==='BOB'?received-fee:divide((received-fee)*rate,SCALE);
+    const costBOB=source.currency==='BOB'?cost:divide(costUSD*rate,SCALE);
+    op.profitBOB=decimal(inBOB-costBOB);op.costCurrency=source.currency;op.receivedCurrency=destination.currency;
     Object.assign(op, { cost: decimal(cost), received: decimal(received), fee: decimal(fee), costUSDT: decimal(costUSD), incomeUSDT: decimal(incomeUSD), feeUSDT: decimal(feeUSD), profitUSDT: decimal(incomeUSD - costUSD - feeUSD) });
   } else if (command.type === 'reversal') {
     const target=state.operations.find(o=>o.id===command.targetId);
@@ -110,9 +119,9 @@ export function applyOperation(original, command, meta) {
       }
       w.balance=decimal(balance);entry(w,delta,basis);
     }
-    op.reverses=target.id;op.originalType=target.type;op.rate=target.rate;
+    op.reverses=target.id;op.originalType=target.type;op.rate=target.rate;op.historical=!!target.historical;
     op.note=text(command.note,'Motivo de anulación');
-    for(const key of ['incomeUSDT','costUSDT','feeUSDT','profitUSDT','exchangeDifferenceUSDT'])if(target[key]!=null)op[key]=decimal(-signed(target[key]));
+    for(const key of ['incomeUSDT','costUSDT','feeUSDT','profitUSDT','profitBOB','exchangeDifferenceUSDT'])if(target[key]!=null)op[key]=decimal(-signed(target[key]));
     if(target.type==='sale'){op.providerId=target.providerId;op.client=target.client;op.product=target.product;}
   } else if (command.type === 'transfer') {
     const source = wallet(state, command.sourceId), destination = wallet(state, command.destinationId);
