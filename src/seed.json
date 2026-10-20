@@ -23,28 +23,25 @@
     {
       "id": "tecno",
       "name": "TecnoStream",
-      "currency": "CREDIT",
+      "currency": "USDT",
       "providerId": "tecno",
       "balance": "0",
-      "basisUSDT": "0",
       "archived": false
     },
     {
       "id": "tio",
       "name": "Tío Streaming",
-      "currency": "CREDIT",
+      "currency": "USDT",
       "providerId": "tio",
       "balance": "0",
-      "basisUSDT": "0",
       "archived": false
     },
     {
       "id": "discount",
       "name": "Discount Stream / DiscountZAR",
-      "currency": "CREDIT",
+      "currency": "USDT",
       "providerId": "discount",
       "balance": "0",
-      "basisUSDT": "0",
       "archived": false
     }
   ],
@@ -4375,5 +4372,6 @@
       "archived": false
     }
   ],
-  "legacy": null
+  "legacy": null,
+  "clients": []
 }

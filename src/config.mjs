@@ -4,6 +4,15 @@ export const label=(v,max=150)=>{if(typeof v!=='string'||!v.trim()||v.length>max
 export function safeURL(value){if(!value)return '';const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password)throw Error('Usa una dirección HTTPS sin credenciales.');return u.href;}
 const amount=v=>decimal(units(v));
 export function configure(s,type,b){
+  if(type==='client'){
+    s.clients??=[];
+    const name=label(b.name),phone=String(b.phone||'').trim();
+    if(phone&&!/^\+[1-9]\d{6,14}$/.test(phone))throw Error('Usa el teléfono con + y código de país.');
+    let c=b.id?s.clients.find(c=>c.id===b.id):s.clients.find(c=>phone?c.phone===phone:c.name.toLowerCase()===name.toLowerCase());
+    if(b.id&&!c)throw Error('Cliente no encontrado.');
+    if(!c){if(s.clients.length>=10000)throw Error('Límite de clientes alcanzado.');c={id:randomUUID()};s.clients.push(c);}
+    Object.assign(c,{name,phone});return;
+  }
   if(type==='settings'){
     const rate=amount(b.rate);if(units(rate)===0n)throw Error('La tasa debe ser positiva.');
     if(rate!==s.settings.rate)s.settings.rateHistory.push({date:new Date().toISOString(),rate});
@@ -11,7 +20,7 @@ export function configure(s,type,b){
   }
   if(type==='wallet'){
     if(s.wallets.length>=100)throw Error('Límite de 100 métodos.');
-    const currency=b.currency;if(!['BOB','USDT'].includes(currency))throw Error('Las billeteras de créditos se crean con su proveedor.');
+    const currency=b.currency;if(!['BOB','USDT'].includes(currency))throw Error('Selecciona BOB o USDT.');
     s.wallets.push({id:randomUUID(),name:label(b.name),currency,balance:'0',archived:false});return;
   }
   if(type==='provider'){
@@ -23,8 +32,8 @@ export function configure(s,type,b){
     p.commissionPct=pct;p.commissionKnown=Boolean(b.commissionKnown);
     p.paymentMode=mode;
     if(mode==='prepago'){
-      let w=s.wallets.find(w=>w.providerId===p.id&&w.currency==='CREDIT');
-      if(!w){w={id:randomUUID(),name:p.name,currency:'CREDIT',providerId:p.id,balance:'0',basisUSDT:'0',archived:false};s.wallets.push(w);}
+      let w=s.wallets.find(w=>w.providerId===p.id&&!w.archived);
+      if(!w){w={id:randomUUID(),name:p.name,currency:['BOB','USDT'].includes(b.currency)?b.currency:'USDT',providerId:p.id,balance:'0',archived:false};s.wallets.push(w);}
       w.name=p.name;p.walletId=w.id;
     }else if(mode==='directo_binance'){
       const w=s.wallets.find(w=>w.id===b.walletId&&w.currency==='USDT'&&!w.archived);
@@ -49,7 +58,7 @@ export function configure(s,type,b){
     if(!['wallets','providers','offers'].includes(b.collection))throw Error('Colección inválida.');
     const row=s[b.collection].find(x=>x.id===b.id);if(!row)throw Error('Registro no encontrado.');
     if(b.collection==='wallets'&&(units(row.balance)!==0n||s.providers.some(p=>!p.archived&&p.walletId===row.id)))throw Error('Vacía el saldo y desvincula el proveedor antes de archivar.');
-    row.archived=!row.archived;return;
+    if(row.migratedTo)throw Error('El saldo antiguo fue reemplazado por una cuenta de dinero y no se puede reactivar.');row.archived=!row.archived;return;
   }
   throw Error('Configuración no admitida.');
 }

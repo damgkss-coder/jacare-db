@@ -57,12 +57,29 @@ export function applyOperation(original, command, meta) {
   const op = { id: text(meta.id, 'Identificador'), date: meta.date, idempotencyKey: key,
     fingerprint, type: command.type, rate: decimal(rate), entries: [], profitUSDT: '0.000000' };
   function entry(w, delta, basis) { op.entries.push({ walletId: w.id, currency: w.currency, delta: decimal(delta), valueUSDT: decimal(basis) }); }
-  if (command.type === 'sale') {
+  if (command.type === 'set_balance') {
+    let w=wallet(state,command.walletId);
+    if(units(command.expectedBalance)!==units(w.balance))throw Error('El saldo cambió. Actualiza antes de establecerlo.');
+    const next=units(command.amount);
+    op.note=text(command.note||'Saldo actual establecido manualmente','Motivo');
+    op.previousBalance=w.balance;
+    if(w.currency==='CREDIT'){
+      if(!['BOB','USDT'].includes(command.currency))throw Error('Selecciona la moneda del saldo actual.');
+      const old=w,balance=units(old.balance),basis=units(old.basisUSDT);
+      entry(old,-balance,-basis);old.balance='0.000000';old.basisUSDT='0.000000';old.archived=true;
+      w={id:meta.id+'-wallet',name:old.name,currency:command.currency,balance:'0.000000',providerId:old.providerId,archived:false};
+      old.migratedTo=w.id;state.wallets.push(w);
+      for(const p of state.providers)if(p.walletId===old.id)p.walletId=w.id;
+      op.replacesWallet=old.id;
+    }
+    const delta=next-units(w.balance),basis=valueUSDT(w,delta<0n?-delta:delta,rate);
+    w.balance=decimal(next);entry(w,delta,delta<0n?-basis:basis);
+  } else if (command.type === 'sale') {
     const p = state.providers.find(p => p.id === command.providerId && !p.archived);
     if (!p) throw Error('Distribuidor no disponible.');
     if (!['prepago', 'directo_binance'].includes(p.paymentMode)) throw Error('Configura la regla de pago del proveedor.');
     const source = wallet(state, p.walletId), destination = wallet(state, command.destinationId);
-    if (p.paymentMode === 'prepago' && (source.currency !== 'CREDIT' || source.providerId !== p.id)) throw Error('El proveedor requiere su propia billetera de créditos.');
+    if (p.paymentMode === 'prepago' && (!['CREDIT','BOB','USDT'].includes(source.currency) || source.providerId !== p.id)) throw Error('El proveedor requiere su propia cuenta de saldo.');
     if (p.paymentMode === 'directo_binance' && source.currency !== 'USDT') throw Error('El pago directo requiere una billetera USDT.');
     if (!['BOB', 'USDT'].includes(destination.currency)) throw Error('El cobro debe recibirse en BOB o USDT.');
     const cost = positive(command.cost), received = positive(command.received), fee = units(command.fee ?? '0');
@@ -78,11 +95,11 @@ export function applyOperation(original, command, meta) {
     Object.assign(op, { cost: decimal(cost), received: decimal(received), fee: decimal(fee), costUSDT: decimal(costUSD), incomeUSDT: decimal(incomeUSD), feeUSDT: decimal(feeUSD), profitUSDT: decimal(incomeUSD - costUSD - feeUSD) });
   } else if (command.type === 'reversal') {
     const target=state.operations.find(o=>o.id===command.targetId);
-    if(!target||target.type==='reversal')throw Error('No se puede anular ese movimiento.');
+    if(!target||['reversal','set_balance'].includes(target.type))throw Error('No se puede anular ese movimiento.');
     if(state.operations.some(o=>o.reverses===target.id))throw Error('El movimiento ya fue anulado.');
     const signed=v=>String(v).startsWith('-')?-units(String(v).slice(1)):units(v);
     for(const e of target.entries){
-      const w=state.wallets.find(w=>w.id===e.walletId);if(!w)throw Error('No existe el método original.');
+      const w=state.wallets.find(w=>w.id===e.walletId);if(!w)throw Error('No existe el método original.');if(w.migratedTo)throw Error('Este saldo antiguo ya fue actualizado a dinero. Corrige el saldo actual en Capital.');
       const delta=-signed(e.delta),basis=-signed(e.valueUSDT);
       const balance=units(w.balance)+delta;
       if(balance<0n)throw Error('No hay saldo suficiente para anular el movimiento en '+w.name);
@@ -121,6 +138,11 @@ export function applyOperation(original, command, meta) {
     op.note = text(command.note, 'Motivo');
     // Aportes y retiros cambian capital, no ganancias operativas.
   } else throw Error('Tipo de movimiento no admitido.');
+  if(op.type==='sale'){
+    state.clients??=[];
+    const existing=state.clients.find(c=>op.client.phone?c.phone===op.client.phone:c.name.toLowerCase()===op.client.name.toLowerCase());
+    if(!existing)state.clients.push({id:meta.id+'-client',...op.client});
+  }
   state.operations.push(op);
   return { state, operation: op, duplicate: false };
 }
@@ -128,6 +150,7 @@ export function capital(state, exchangeRate) {
   const rate = positive(exchangeRate); let liquid = 0n, retained = 0n;
   for (const w of state.wallets) {
     if (w.currency === 'CREDIT') retained += units(w.basisUSDT ?? '0');
+    else if(w.providerId)retained += valueUSDT(w, units(w.balance), rate);
     else liquid += valueUSDT(w, units(w.balance), rate);
   }
   const total = liquid + retained;

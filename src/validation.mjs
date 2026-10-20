@@ -3,12 +3,13 @@ export function validateBackup(b){
   const s=b?.state;if(b?.format!=='jacare-v4'||s?.schemaVersion!==4||!Array.isArray(b.operations)||b.operations.length>20000)throw Error('Backup v4 inválido o demasiado grande.');
   for(const key of ['wallets','providers','offers'])if(!Array.isArray(s[key]))throw Error('Faltan registros del backup.');
   if(!s.settings||!Array.isArray(s.settings.rateHistory)||units(s.settings.rate)<=0n)throw Error('Tasa inválida.');
+  if(s.clients!==undefined&&(!Array.isArray(s.clients)||s.clients.length>10000||s.clients.some(c=>typeof c.id!=='string'||typeof c.name!=='string'||typeof c.phone!=='string')))throw Error('Clientes inválidos.');
   const ids=new Set(),balances=new Map(),bases=new Map();
   const signed=v=>String(v).startsWith('-')?-units(String(v).slice(1)):units(v);
   for(const w of s.wallets){if(typeof w.id!=='string'||ids.has(w.id)||!['BOB','USDT','CREDIT'].includes(w.currency)||typeof w.name!=='string')throw Error('Billetera inválida.');ids.add(w.id);units(w.balance);if(w.currency==='CREDIT')units(w.basisUSDT);balances.set(w.id,0n);bases.set(w.id,0n);}
   const opIds=new Set(),keys=new Set();
   for(const o of b.operations){
-    if(typeof o.id!=='string'||typeof o.idempotencyKey!=='string'||opIds.has(o.id)||keys.has(o.idempotencyKey)||!Number.isFinite(Date.parse(o.date))||!['sale','transfer','deposit','withdrawal','reversal'].includes(o.type)||typeof o.fingerprint!=='string'||!Array.isArray(o.entries))throw Error('Operación inválida.');
+    if(typeof o.id!=='string'||typeof o.idempotencyKey!=='string'||opIds.has(o.id)||keys.has(o.idempotencyKey)||!Number.isFinite(Date.parse(o.date))||!['sale','transfer','deposit','withdrawal','reversal','set_balance'].includes(o.type)||typeof o.fingerprint!=='string'||!Array.isArray(o.entries))throw Error('Operación inválida.');
     opIds.add(o.id);keys.add(o.idempotencyKey);signed(o.profitUSDT);units(o.rate);
     if(o.type==='sale'){for(const k of ['incomeUSDT','costUSDT','feeUSDT'])units(o[k]);if(typeof o.client?.name!=='string')throw Error('Cliente inválido.');}
     if(o.type==='reversal'){for(const k of ['incomeUSDT','costUSDT','feeUSDT'])if(o[k]!=null)signed(o[k]);if(typeof o.reverses!=='string')throw Error('Anulación inválida.');}
@@ -19,7 +20,7 @@ export function validateBackup(b){
     if(typeof p.id!=='string'||providerIds.has(p.id)||typeof p.name!=='string'||!['prepago','directo_binance','sin_configurar'].includes(p.paymentMode))throw Error('Proveedor inválido.');
     if(units(p.commissionPct)>=units('100'))throw Error('Comisión inválida.');
     const w=s.wallets.find(w=>w.id===p.walletId);
-    if(p.paymentMode==='prepago'&&(!w||w.currency!=='CREDIT'||w.providerId!==p.id))throw Error('Créditos de proveedor inválidos.');
+    if(p.paymentMode==='prepago'&&(!w||!['CREDIT','BOB','USDT'].includes(w.currency)||w.providerId!==p.id))throw Error('Saldo de proveedor inválido.');
     if(p.paymentMode==='directo_binance'&&(!w||w.currency!=='USDT'))throw Error('Método directo inválido.');
     providerIds.add(p.id);
   }
