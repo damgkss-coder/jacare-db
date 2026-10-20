@@ -1,3 +1,5 @@
+import {saveAccount,publicAccount,unseal} from './accounts.mjs';
+import {syncSaleAccounts} from './account-model.mjs';
 import {createQuoteService} from './binance.mjs';
 import {generate,modelName} from './gemini.mjs';
 import http from 'node:http';
@@ -9,7 +11,7 @@ import { configure,label } from './config.mjs';
 import { report,csv } from './analytics.mjs';
 import { scanProvider } from './providers.mjs';
 import { validateBackup } from './validation.mjs';
-const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/logo.png',['logo.png','image/png']]]);
+const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/account-messages.js',['account-messages.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/logo.png',['logo.png','image/png']]]);
 export function makeServer(store,config){
   const auth=createAuth({password:config.password,secret:config.secret,secure:config.origin.startsWith('https:')});
   const quote=createQuoteService(config.binanceFetch);const scans=new Map();let aiBusy=false;
@@ -32,7 +34,25 @@ export function makeServer(store,config){
       if(!auth.valid(req))return send(401,{error:'Inicia sesión para continuar.'});
       if(p==='/api/logout'&&mutation){res.setHeader('Set-Cookie',auth.logout());return send(200,{ok:true});}
       if(p==='/api/binance'&&req.method==='GET')return send(200,await quote());
-      if(p==='/api/state'&&req.method==='GET')return send(200,{...await store.read(),version:'4.2.0',demo:!!config.demo,aiEnabled:!!(config.aiEnabled&&config.apiKey)});
+      if(p==='/api/state'&&req.method==='GET'){const s=await store.read();return send(200,{...s,accounts:(s.accounts||[]).map(publicAccount),version:'4.3.0',demo:!!config.demo,aiEnabled:!!(config.aiEnabled&&config.apiKey)});}
+      if(p==='/api/accounts/import-sales'&&mutation){
+        return send(200,await store.change('accounts:import',null,async(s,c)=>{
+          const ops=c?(await c.query('SELECT data FROM operations ORDER BY created_at,id')).rows.map(r=>r.data):s.operations;
+          return {ok:true,count:syncSaleAccounts(s,ops)};
+        }));
+      }
+      if(p==='/api/accounts/save'&&mutation){
+        const b=await body();if(!Number.isInteger(b.revision))throw Error('Actualiza antes de guardar.');
+        return send(200,await store.change('accounts:save',b.revision,s=>saveAccount(s,b.data,config.secret)));
+      }
+      if(p==='/api/accounts/archive'&&mutation){
+        const b=await body();if(!Number.isInteger(b.revision))throw Error('Actualiza antes de guardar.');
+        return send(200,await store.change('accounts:archive',b.revision,s=>{const a=s.accounts?.find(a=>a.id===b.id);if(!a)throw Error('Cuenta no encontrada.');a.archived=!a.archived;}));
+      }
+      if(p==='/api/accounts/secret'&&mutation){
+        const b=await body(),s=await store.read(),a=s.accounts?.find(a=>a.id===b.id&&!a.archived&&!a.cancelled);
+        if(!a)throw Error('Cuenta no disponible.');return send(200,unseal(a,config.secret));
+      }
       if(p==='/api/report'&&req.method==='GET'){
         const month=url.searchParams.get('month')||'';if(month&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw Error('Mes inválido.');
         const backup=await store.backup(),rows=backup.operations;
@@ -49,7 +69,7 @@ export function makeServer(store,config){
       }
       if(p==='/api/legacy'&&req.method==='GET'){const s=await store.read();return send(200,s.legacy||null);}
       if(p==='/api/restore'&&mutation){
-        const b=await body();validateBackup(b);
+        const b=await body();validateBackup(b);for(const a of b.state.accounts||[])if(a.sealed)unseal(a,config.secret);
         if(config.demo)throw Error('La restauración está desactivada en la demo.');
         return send(200,await store.change('restore',null,async(s,c)=>{
           const {rows:[count]}=await c.query('SELECT count(*)::int AS n FROM operations');if(count.n||s.legacy)throw Error('Para restaurar usa una base vacía. La restauración no sobrescribe ventas existentes.');

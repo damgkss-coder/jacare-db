@@ -1,9 +1,11 @@
+import {validateAccounts} from './accounts.mjs';
 import { units } from './ledger.mjs';
 export function validateBackup(b){
   const s=b?.state;if(b?.format!=='jacare-v4'||s?.schemaVersion!==4||!Array.isArray(b.operations)||b.operations.length>20000)throw Error('Backup v4 inválido o demasiado grande.');
   for(const key of ['wallets','providers','offers'])if(!Array.isArray(s[key]))throw Error('Faltan registros del backup.');
   if(!s.settings||!Array.isArray(s.settings.rateHistory)||units(s.settings.rate)<=0n)throw Error('Tasa inválida.');
   if(s.clients!==undefined&&(!Array.isArray(s.clients)||s.clients.length>10000||s.clients.some(c=>typeof c.id!=='string'||typeof c.name!=='string'||typeof c.phone!=='string')))throw Error('Clientes inválidos.');
+  validateAccounts(s);
   const ids=new Set(),balances=new Map(),bases=new Map();
   const signed=v=>String(v).startsWith('-')?-units(String(v).slice(1)):units(v);
   for(const w of s.wallets){if(typeof w.id!=='string'||ids.has(w.id)||!['BOB','USDT','CREDIT'].includes(w.currency)||typeof w.name!=='string')throw Error('Billetera inválida.');ids.add(w.id);units(w.balance);if(w.currency==='CREDIT')units(w.basisUSDT);balances.set(w.id,0n);bases.set(w.id,0n);}

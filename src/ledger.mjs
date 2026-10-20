@@ -1,3 +1,4 @@
+import {addSaleAccount} from './account-model.mjs';
 // Motor financiero puro. Seis decimales, aritmética entera y salida serializable.
 // El repositorio debe ejecutarlo dentro de una transacción con bloqueo de filas.
 const SCALE = 1000000n;
@@ -152,6 +153,8 @@ export function applyOperation(original, command, meta) {
     const existing=state.clients.find(c=>op.client.phone?c.phone===op.client.phone:c.name.toLowerCase()===op.client.name.toLowerCase());
     if(!existing)state.clients.push({id:meta.id+'-client',...op.client});
   }
+  if(op.type==='sale')addSaleAccount(state,op);
+  if(op.type==='reversal'&&op.originalType==='sale')for(const a of state.accounts||[])if(a.saleId===op.reverses)a.cancelled=true;
   state.operations.push(op);
   return { state, operation: op, duplicate: false };
 }
