@@ -1,0 +1,24 @@
+-- Configuración, saldos y catálogo: un agregado pequeño, bloqueado al escribir.
+-- Las operaciones se conservan aparte: historial inmutable desde la aplicación.
+CREATE TABLE IF NOT EXISTS workspace (
+  id INTEGER PRIMARY KEY CHECK (id=1),
+  revision BIGINT NOT NULL DEFAULT 0,
+  data JSONB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS operations (
+  id TEXT PRIMARY KEY,
+  idempotency_key TEXT UNIQUE NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  data JSONB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS operations_created_idx ON operations (created_at DESC);
+CREATE TABLE IF NOT EXISTS audit (
+  id BIGSERIAL PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  action TEXT NOT NULL,
+  details JSONB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ai_usage (
+  day DATE PRIMARY KEY,
+  requests INTEGER NOT NULL CHECK (requests >= 0)
+);

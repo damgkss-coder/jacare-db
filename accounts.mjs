@@ -1,0 +1,57 @@
+import {createCipheriv,createDecipheriv,createHash,randomBytes,randomUUID} from 'node:crypto';
+import {units,decimal} from './ledger.mjs';
+const text=(v,max=300)=>{if(typeof v!=='string'||v.length>max)throw Error('Texto de cuenta inválido o demasiado largo.');return v.trim();};
+const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T12:00:00Z'))&&new Date(v+'T12:00:00Z').toISOString().slice(0,10)===v;
+// El contexto separa esta clave del uso del secreto como firma de sesión.
+function key(secret){return createHash('sha256').update('jacare-account-v1\0'+secret).digest();}
+export function seal(value,secret,id){
+ const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key(secret),iv);cipher.setAAD(Buffer.from(id));
+ const data=Buffer.concat([cipher.update(JSON.stringify(value),'utf8'),cipher.final()]);
+ return {v:1,iv:iv.toString('base64'),tag:cipher.getAuthTag().toString('base64'),data:data.toString('base64')};
+}
+export function unseal(a,secret){
+ if(!a.sealed)return {password:'',pin:''};
+ try{
+  const c=a.sealed,d=createDecipheriv('aes-256-gcm',key(secret),Buffer.from(c.iv,'base64'));d.setAAD(Buffer.from(a.id));d.setAuthTag(Buffer.from(c.tag,'base64'));
+  return JSON.parse(Buffer.concat([d.update(Buffer.from(c.data,'base64')),d.final()]).toString('utf8'));
+ }catch{throw Error('No se pudieron leer las credenciales. Comprueba que SESSION_SECRET sea el mismo con el que se guardaron.');}
+}
+export function publicAccount(a){const {sealed,...safe}=a;return safe;}
+export function saveAccount(state,b,secret){
+ state.accounts??=[];
+ let a=b.id?state.accounts.find(a=>a.id===b.id):null;
+ if(b.id&&!a)throw Error('Cuenta no encontrada.');
+ if(!a){if(state.accounts.length>=10000)throw Error('Límite de cuentas alcanzado.');a={id:randomUUID(),code:'P-'+randomBytes(4).toString('hex').toUpperCase(),saleId:'',createdAt:new Date().toISOString(),archived:false};}
+ if(a.cancelled)throw Error('La venta vinculada fue anulada. Crea otra cuenta si corresponde.');
+ const product=text(b.product),username=text(b.username||''),name=text(b.clientName||''),phone=text(b.phone||'',20);
+ if(!product)throw Error('Indica el producto.');
+ if(phone&&!/^\+[1-9]\d{6,14}$/.test(phone))throw Error('Escribe WhatsApp con código de país.');
+ if(!date(b.purchasedAt)||(b.expiresAt&&(!date(b.expiresAt)||b.expiresAt<b.purchasedAt)))throw Error('Las fechas de compra y vencimiento deben ser coherentes.');
+ const cost=units(b.cost),rate=units(b.rate);if(rate===0n)throw Error('La tasa debe ser positiva.');
+ if(!['BOB','USDT','CREDIT'].includes(b.currency))throw Error('Moneda inválida.');
+ if(b.currency==='CREDIT'&&a.currency!=='CREDIT')throw Error('Las cuentas nuevas usan BOB o USDT.');
+ const old=unseal(a,secret);
+ for(const k of ['password','pin'])if(b[k]!=null&&(typeof b[k]!=='string'||b[k].length>(k==='password'?500:40)))throw Error('Credencial demasiado larga.');
+ const password=b.clearPassword===true?'':b.password||old.password;
+ const pin=b.clearPin===true?'':b.pin||old.pin;
+ const keepValuation=a.saleId&&a.costBOB!=null&&units(a.cost)===cost&&units(a.rate)===rate&&a.currency===b.currency;
+ const costBOB=keepValuation?a.costBOB:b.currency==='BOB'?decimal(cost):b.currency==='USDT'?decimal((cost*rate+500000n)/1000000n):a.costBOB;
+ Object.assign(a,{product,username,client:{name,phone},purchasedAt:b.purchasedAt,expiresAt:b.expiresAt||'',cost:decimal(cost),currency:b.currency,rate:decimal(rate),costBOB,accountType:text(b.accountType||'Individual',150),updatedAt:new Date().toISOString(),hasPassword:!!password,hasPin:!!pin});
+ a.sealed=seal({password,pin},secret,a.id);
+ if(!state.accounts.some(x=>x.id===a.id))state.accounts.push(a);
+ return {ok:true,id:a.id};
+}
+export function validateAccounts(state){
+ if(state.accounts===undefined)return;
+ if(!Array.isArray(state.accounts)||state.accounts.length>10000)throw Error('Cuentas inválidas.');
+ const ids=new Set(),sales=new Set();
+ for(const a of state.accounts){
+  if(typeof a.id!=='string'||ids.has(a.id)||!date(a.purchasedAt)||(a.expiresAt&&(!date(a.expiresAt)||a.expiresAt<a.purchasedAt))||!['BOB','USDT','CREDIT'].includes(a.currency))throw Error('Ficha de cuenta inválida.');
+  ids.add(a.id);if(a.saleId){if(sales.has(a.saleId))throw Error('Venta vinculada duplicada.');sales.add(a.saleId);}
+  for(const k of ['product','username','code','accountType'])text(a[k],500);
+  if(!a.client||typeof a.client.name!=='string'||typeof a.client.phone!=='string')throw Error('Cliente de cuenta inválido.');
+  units(a.cost);if(units(a.rate)===0n)throw Error('Tasa de cuenta inválida.');units(a.costBOB);
+  if(a.password!==undefined||a.pin!==undefined)throw Error('El respaldo no debe tener contraseñas de cuentas en texto plano.');
+  if(a.sealed){const c=a.sealed;if(c.v!==1||typeof c.iv!=='string'||typeof c.tag!=='string'||typeof c.data!=='string'||c.data.length>5000||Buffer.from(c.iv,'base64').length!==12||Buffer.from(c.tag,'base64').length!==16)throw Error('Credenciales cifradas inválidas.');}
+ }
+}
