@@ -8,7 +8,7 @@ export function addSaleAccount(state,op){
   id:'account-'+op.id,saleId:op.id,code:'P-'+op.id.replace(/[^a-z0-9]/gi,'').slice(-8).toUpperCase(),
   product:op.product,username:'',client:{...op.client},providerId:op.providerId,
   purchasedAt:op.saleDate||op.date.slice(0,10),expiresAt:op.expiresAt||'',
-  cost:op.cost,currency,rate:op.rate,costBOB:currency==='BOB'?op.cost:(Number(op.costUSDT)*Number(op.rate)).toFixed(6),
+  cost:op.cost,currency,rate:op.rate,costBOB:op.costBOB||(currency==='BOB'?op.cost:(Number(op.costUSDT)*Number(op.rate)).toFixed(6)),
   accountType:'Por completar',archived:false,historical:!!op.historical,createdAt:op.recordedAt||op.date
  });
 }

@@ -1,3 +1,4 @@
+import {financialReport} from './finance.mjs';
 import {addSaleAccount} from './account-model.mjs';
 // Motor financiero puro. Seis decimales, aritmética entera y salida serializable.
 // El repositorio debe ejecutarlo dentro de una transacción con bloqueo de filas.
@@ -89,7 +90,27 @@ export function applyOperation(original, command, meta) {
     if (!historical && p.paymentMode === 'prepago' && (!['CREDIT','BOB','USDT'].includes(source.currency) || source.providerId !== p.id)) throw Error('El proveedor requiere su propia cuenta de saldo.');
     if (!historical && p.paymentMode === 'directo_binance' && source.currency !== 'USDT') throw Error('El pago directo requiere una billetera USDT.');
     if (!['BOB', 'USDT'].includes(destination.currency)) throw Error('El cobro debe recibirse en BOB o USDT.');
-    const cost = positive(command.cost), received = positive(command.received), fee = units(command.fee ?? '0');
+    const quantity=Number(command.quantity??1);
+    if(!Number.isInteger(quantity)||quantity<1||quantity>10000)throw Error('Cantidad inválida: de 1 a 10000 unidades.');
+    const cost = positive(command.cost)*BigInt(quantity), received = positive(command.received)*BigInt(quantity), fee = units(command.fee ?? '0');
+    // Precios por unidad; el importe BOB confirmado y los movimientos son totales.
+    op.quantity=quantity;op.unitCost=decimal(positive(command.cost));op.unitPrice=decimal(positive(command.received));
+    op.costEvidence=command.costEvidence||'commercial';
+    if(!['commercial','approximate','confirmed'].includes(op.costEvidence))throw Error('Tipo de costo inválido.');
+    if(command.paymentAt){
+      const stamp=String(command.paymentAt);
+      if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?-04:00$/.test(stamp)||!Number.isFinite(Date.parse(stamp))||Date.parse(stamp)>Date.parse(meta.date)+60000)throw Error('Hora de transferencia inválida (Bolivia).');
+      const local=new Date(Date.parse(stamp)-4*3600000).toISOString().slice(0,16);
+      if(local!==stamp.slice(0,16))throw Error('Fecha de transferencia inválida.');
+      op.paymentAt=stamp;
+    }
+    if(command.loanId){
+      if(historical)throw Error('Las ventas históricas no consumen préstamos actuales.');
+      const loan=state.loans?.find(l=>l.id===command.loanId);
+      if(!loan||loan.currency!==source.currency||units(loan.outstanding)===0n)throw Error('El préstamo debe estar pendiente y tener la moneda de salida.');
+      if(cost>units(loan.outstanding)-units(loan.used)+units(loan.repaidUsed??0))throw Error('El costo supera el principal disponible de ese préstamo.');
+      loan.used=decimal(units(loan.used)+cost);op.loanId=loan.id;
+    }
     if (fee >= received) throw Error('La comisión debe ser menor que el cobro.');
     op.client = { name: text(command.client?.name, 'Nombre del cliente'), phone: String(command.client?.phone ?? '').trim() };
     if (op.client.phone && !/^\+[1-9]\d{6,14}$/.test(op.client.phone)) throw Error('Usa un teléfono internacional con + y prefijo.');
@@ -100,13 +121,25 @@ export function applyOperation(original, command, meta) {
     if(!historical){credit(destination, received - fee, incomeUSD - feeUSD);
     entry(source, -cost, -costUSD); entry(destination, received - fee, incomeUSD - feeUSD);}
     const inBOB=destination.currency==='BOB'?received-fee:divide((received-fee)*rate,SCALE);
-    const costBOB=source.currency==='BOB'?cost:divide(costUSD*rate,SCALE);
+    const commercialCostBOB=source.currency==='BOB'?cost:divide(costUSD*rate,SCALE);
+    let costBOB=commercialCostBOB;
+    if(op.costEvidence!=='commercial'){
+      costBOB=positive(command.costBOB);
+      if(source.currency==='BOB'&&costBOB!==cost)throw Error('El costo BOB debe coincidir con la salida en bolivianos.');
+    }
+    op.costBOB=decimal(costBOB);op.incomeBOB=decimal(inBOB);op.commercialCostBOB=decimal(commercialCostBOB);
+    op.effectiveRate=source.currency==='USDT'?decimal(divide(costBOB*SCALE,cost)):null;
+    op.marginPct=decimal((inBOB-costBOB)*100n*SCALE/inBOB);
     op.profitBOB=decimal(inBOB-costBOB);op.costCurrency=source.currency;op.receivedCurrency=destination.currency;
     Object.assign(op, { cost: decimal(cost), received: decimal(received), fee: decimal(fee), costUSDT: decimal(costUSD), incomeUSDT: decimal(incomeUSD), feeUSDT: decimal(feeUSD), profitUSDT: decimal(incomeUSD - costUSD - feeUSD) });
+    // Resultado con costo explícito; los saldos conservan la moneda realmente movida.
+    op.accountingCostUSDT=decimal(divide(costBOB*SCALE,rate));
+    op.profitUSDT=decimal(incomeUSD-units(op.accountingCostUSDT)-feeUSD);
   } else if (command.type === 'reversal') {
     const target=state.operations.find(o=>o.id===command.targetId);
-    if(!target||['reversal','set_balance'].includes(target.type))throw Error('No se puede anular ese movimiento.');
+    if(!target||['reversal','set_balance','loan_receive','loan_repay','salary'].includes(target.type))throw Error('No se puede anular ese movimiento.');
     if(state.operations.some(o=>o.reverses===target.id))throw Error('El movimiento ya fue anulado.');
+    if(target.loanId){const loan=state.loans?.find(l=>l.id===target.loanId);if(!loan||units(loan.outstanding)===0n||units(loan.repaidUsed??0)>0n)throw Error('No se anula una venta financiada después de registrar devoluciones. Conserva el historial del préstamo.');loan.used=decimal(units(loan.used)-units(target.cost));}
     const signed=v=>String(v).startsWith('-')?-units(String(v).slice(1)):units(v);
     for(const e of target.entries){
       const w=state.wallets.find(w=>w.id===e.walletId);if(!w)throw Error('No existe el método original.');if(w.migratedTo)throw Error('Este saldo antiguo ya fue actualizado a dinero. Corrige el saldo actual en Capital.');
@@ -122,16 +155,53 @@ export function applyOperation(original, command, meta) {
     }
     op.reverses=target.id;op.originalType=target.type;op.rate=target.rate;op.historical=!!target.historical;
     op.note=text(command.note,'Motivo de anulación');
-    for(const key of ['incomeUSDT','costUSDT','feeUSDT','profitUSDT','profitBOB','exchangeDifferenceUSDT'])if(target[key]!=null)op[key]=decimal(-signed(target[key]));
-    if(target.type==='sale'){op.providerId=target.providerId;op.client=target.client;op.product=target.product;}
+    for(const key of ['incomeUSDT','costUSDT','feeUSDT','profitUSDT','profitBOB','incomeBOB','costBOB','accountingCostUSDT','exchangeDifferenceUSDT'])if(target[key]!=null)op[key]=decimal(-signed(target[key]));
+    if(target.type==='sale'){op.providerId=target.providerId;op.client=target.client;op.product=target.product;op.costEvidence=target.costEvidence;op.loanId=target.loanId;}
+  } else if (command.type === 'loan_receive') {
+    const w=wallet(state,command.walletId),amount=positive(command.amount);
+    if(!['BOB','USDT'].includes(w.currency)||w.providerId)throw Error('Recibe el préstamo en un banco o billetera líquida.');
+    const loan={id:meta.id,lender:text(command.lender,'Nombre del prestamista'),currency:w.currency,principal:decimal(amount),outstanding:decimal(amount),used:'0.000000',repaidUsed:'0.000000',repaidUsedBOB:'0.000000',repaidBOB:'0.000000',walletId:w.id,date:meta.date,note:String(command.note||'').slice(0,300)};
+    state.loans??=[];state.loans.push(loan);op.loanId=loan.id;op.amount=loan.principal;op.currency=w.currency;op.alreadyIncluded=command.alreadyIncluded===true;
+    if(!op.alreadyIncluded){const basis=valueUSDT(w,amount,rate);credit(w,amount,basis);entry(w,amount,basis);}
+    op.note='Préstamo recibido: '+loan.lender;
+  } else if (command.type === 'loan_repay') {
+    const loan=state.loans?.find(l=>l.id===command.loanId),w=wallet(state,command.walletId),amount=positive(command.amount);
+    if(!loan||w.currency!==loan.currency||w.providerId)throw Error('Devuelve el préstamo desde una cuenta líquida de la misma moneda.');
+    if(amount>units(loan.outstanding))throw Error('La devolución supera la deuda pendiente.');
+    const paidBOB=w.currency==='BOB'?amount:positive(command.repaymentBOB);
+    const basis=debit(w,amount,rate);entry(w,-amount,-basis);
+    const usedPending=units(loan.used)-units(loan.repaidUsed??0),usedPaid=amount<usedPending?amount:usedPending;
+    const usedCost=divide(paidBOB*usedPaid,amount);
+    loan.repaidUsed=decimal(units(loan.repaidUsed??0)+usedPaid);loan.repaidUsedBOB=decimal(units(loan.repaidUsedBOB??0)+usedCost);
+    op.repaidUsed=decimal(usedPaid);op.repaidUsedBOB=decimal(usedCost);
+    loan.outstanding=decimal(units(loan.outstanding)-amount);loan.repaidBOB=decimal(units(loan.repaidBOB)+paidBOB);
+    op.loanId=loan.id;op.amount=decimal(amount);op.currency=w.currency;op.repaymentBOB=decimal(paidBOB);op.note='Devolución de principal: '+loan.lender;
+    if(units(loan.outstanding)===0n){
+      loan.closedAt=meta.date;
+      const reversed=new Set(state.operations.filter(o=>o.reverses).map(o=>o.reverses));
+      const sales=state.operations.filter(o=>o.type==='sale'&&o.loanId===loan.id&&!reversed.has(o.id));
+      const originalCost=sales.reduce((sum,o)=>sum+units(o.costBOB),0n);
+      const replacement=units(loan.repaidUsedBOB);
+      op.loanSettlementBOB=decimal(originalCost-replacement);op.profitBOB=op.loanSettlementBOB;
+      const delta=originalCost-replacement;op.profitUSDT=decimal(delta<0n?-divide(-delta*SCALE,rate):divide(delta*SCALE,rate));
+    }
+  } else if (command.type === 'salary') {
+    const r=financialReport(state,state.operations),w=wallet(state,command.walletId),amount=positive(command.amount);
+    if(w.currency!=='BOB'||w.providerId)throw Error('Registra el retiro personal desde tu banco en BOB.');
+    if((state.loans||[]).some(l=>units(l.outstanding)>0n))throw Error('Liquida primero las deudas pendientes para liberar retiros personales.');
+    if(amount>units(r.salaryAvailableBOB))throw Error('El retiro supera el sueldo reservado disponible.');
+    const basis=debit(w,amount,rate);entry(w,-amount,-basis);op.salaryBOB=decimal(amount);op.note=text(command.note||'Retiro personal','Motivo');
   } else if (command.type === 'transfer') {
     const source = wallet(state, command.sourceId), destination = wallet(state, command.destinationId);
     if (source.id === destination.id) throw Error('El origen y el destino deben ser distintos.');
     if (source.currency === 'CREDIT') throw Error('Los créditos no son dinero líquido: no se pueden retirar como una transferencia.');
     const sent = positive(command.sent), received = positive(command.received), fee = units(command.fee ?? '0');
-    const sentUSD = debit(source, sent, rate), feeUSD = fee ? debit(source, fee, rate) : 0n;
+    const cross=source.currency!==destination.currency&&['BOB','USDT'].includes(destination.currency);
+    const transferRate=cross?(source.currency==='BOB'?divide(sent*SCALE,received):divide(received*SCALE,sent)):rate;
+    if(cross){op.rate=decimal(transferRate);op.transferRate=op.rate;}
+    const sentUSD = debit(source, sent, transferRate), feeUSD = fee ? debit(source, fee, transferRate) : 0n;
     // La recarga incorpora su costo pagado, no asigna paridad USD/USDT al crédito.
-    const receivedUSD = destination.currency === 'CREDIT' ? sentUSD : valueUSDT(destination, received, rate);
+    const receivedUSD = destination.currency === 'CREDIT'||cross ? sentUSD : valueUSDT(destination, received, rate);
     credit(destination, received, receivedUSD);
     entry(source, -(sent + fee), -(sentUSD + feeUSD)); entry(destination, received, receivedUSD);
     op.feeUSDT = decimal(feeUSD); op.exchangeDifferenceUSDT = decimal(receivedUSD - sentUSD);

@@ -34,7 +34,8 @@ export function saveAccount(state,b,secret){
  for(const k of ['password','pin'])if(b[k]!=null&&(typeof b[k]!=='string'||b[k].length>(k==='password'?500:40)))throw Error('Credencial demasiado larga.');
  const password=b.clearPassword===true?'':b.password||old.password;
  const pin=b.clearPin===true?'':b.pin||old.pin;
- const costBOB=b.currency==='BOB'?decimal(cost):b.currency==='USDT'?decimal((cost*rate+500000n)/1000000n):a.costBOB;
+ const keepValuation=a.saleId&&a.costBOB!=null&&units(a.cost)===cost&&units(a.rate)===rate&&a.currency===b.currency;
+ const costBOB=keepValuation?a.costBOB:b.currency==='BOB'?decimal(cost):b.currency==='USDT'?decimal((cost*rate+500000n)/1000000n):a.costBOB;
  Object.assign(a,{product,username,client:{name,phone},purchasedAt:b.purchasedAt,expiresAt:b.expiresAt||'',cost:decimal(cost),currency:b.currency,rate:decimal(rate),costBOB,accountType:text(b.accountType||'Individual',150),updatedAt:new Date().toISOString(),hasPassword:!!password,hasPin:!!pin});
  a.sealed=seal({password,pin},secret,a.id);
  if(!state.accounts.some(x=>x.id===a.id))state.accounts.push(a);
