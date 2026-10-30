@@ -6,10 +6,10 @@ export function addSaleAccount(state,op){
  const currency=op.costCurrency||source?.currency||'USDT';
  state.accounts.push({
   id:'account-'+op.id,saleId:op.id,code:'P-'+op.id.replace(/[^a-z0-9]/gi,'').slice(-8).toUpperCase(),
-  product:op.product,username:'',client:{...op.client},providerId:op.providerId,
+  inventoryId:op.inventoryId||'',slotNumber:op.slotNumber||null,product:op.product,username:'',client:{...op.client},providerId:op.providerId,
   purchasedAt:op.saleDate||op.date.slice(0,10),expiresAt:op.expiresAt||'',
   cost:op.cost,currency,rate:op.rate,costBOB:op.costBOB||(currency==='BOB'?op.cost:(Number(op.costUSDT)*Number(op.rate)).toFixed(6)),
-  accountType:'Por completar',archived:false,historical:!!op.historical,createdAt:op.recordedAt||op.date
+  accountType:op.inventoryId?'Perfil '+op.slotNumber:op.serviceType||'Por completar',archived:false,historical:!!op.historical,createdAt:op.recordedAt||op.date
  });
 }
 export function syncSaleAccounts(state,operations){

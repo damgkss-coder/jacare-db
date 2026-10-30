@@ -52,7 +52,7 @@ export function configure(s,type,b){
       if(!w){w={id:randomUUID(),name:p.name,currency:['BOB','USDT'].includes(b.currency)?b.currency:'USDT',providerId:p.id,balance:'0',archived:false};s.wallets.push(w);}
       w.name=p.name;p.walletId=w.id;
     }else if(mode==='directo_binance'){
-      const w=s.wallets.find(w=>w.id===b.walletId&&w.currency==='USDT'&&!w.archived);
+      const w=s.wallets.find(w=>w.id===b.walletId&&w.id!=='loan-petty'&&w.currency==='USDT'&&!w.archived);
       if(!w)throw Error('Selecciona una billetera USDT para el pago directo.');p.walletId=w.id;
     }else p.walletId='';
     p.scan={status:'manual',message:'Requiere revisión manual. No hay sesión autenticada.'};return;

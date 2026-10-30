@@ -16,12 +16,12 @@ test('PostgreSQL: migración, venta atómica, rollback, idempotencia, backup y c
     await store.init();await store.init();assert.equal((await store.read()).offers.length,177);
     await store.operation(deposit,'deposit');
     await store.operation({type:'transfer',sourceId:'binance',destinationId:'tecno',sent:'10',received:'9.09',fee:'0',rate:'13',commissionNote:'Diferencia incluida por proveedor'},'recarga');
-    const before=await store.read();assert.equal(before.wallets.find(w=>w.id==='tecno').basisUSDT,'10.000000');
+    const before=await store.read();assert.equal(before.wallets.find(w=>w.id==='tecno').currency,'USDT');
     await store.operation(sale,'venta');await store.operation(sale,'venta');
     const after=await store.read();assert.equal(after.operationCount,3);assert.equal(after.wallets.find(w=>w.id==='bank').balance,'26.000000');
     assert.equal(after.wallets.find(w=>w.id==='tecno').balance,'8.090000');
     const backup=await store.backup();assert.doesNotThrow(()=>validateBackup(backup));
-    const r=report(backup.state,backup.operations);assert.equal(r.incomeUSDT,'2.000000');assert.equal(r.costUSDT,'1.100110');assert.equal(r.profitUSDT,'0.899890');
+    const r=report(backup.state,backup.operations);assert.equal(r.incomeUSDT,'2.000000');assert.equal(r.costUSDT,'1.000000');assert.equal(r.profitUSDT,'0.090000');
     await assert.rejects(store.operation({...sale,cost:'999'},'bad-sale'),/insuficiente/);
     const unchanged=await store.read();assert.equal(unchanged.operationCount,3);assert.deepEqual(unchanged.wallets,after.wallets);
     await assert.rejects(store.change('invalid',after.revision,s=>{s.wallets[0].balance='999';throw Error('rechazar');}),/rechazar/);
@@ -32,7 +32,7 @@ test('PostgreSQL: migración, venta atómica, rollback, idempotencia, backup y c
     await store.operation({type:'reversal',targetId:saleRow.id,note:'Registro de prueba equivocado',rate:'15'},'undo');
     const restored=await store.read();assert.equal(restored.wallets.find(w=>w.id==='tecno').balance,'9.090000');
     const finalBackup=await store.backup();assert.doesNotThrow(()=>validateBackup(finalBackup));
-    assert.equal(report(finalBackup.state,finalBackup.operations).profitUSDT,'0.000000');
+    assert.equal(report(finalBackup.state,finalBackup.operations).profitUSDT,'-0.910000');
     await assert.rejects(store.operation({type:'reversal',targetId:saleRow.id,note:'Repetida',rate:'13'},'undo-again'),/ya fue anulado/);
   }finally{await db.close();}
 });

@@ -51,7 +51,7 @@ test('Aporte de créditos requiere valoración explícita y no genera ganancia',
 });
 test('No mezcla créditos de proveedores ni admite importes negativos',()=>{
   const state=initial(); state.wallets[2].providerId='otro';
-  assert.throws(()=>applyOperation(state,{...sale,providerId:'tecno'},meta()),/propia billetera/);
+  assert.throws(()=>applyOperation(state,{...sale,providerId:'tecno'},meta()),/propia cuenta/);
   for(const v of ['-1','NaN','Infinity','1e3','0.0000001']) assert.throws(()=>units(v));
 });
 test('Consumo final de créditos agota base de costo sin residuos',()=>{
@@ -74,3 +74,4 @@ test('Rechaza fechas imposibles y créditos sin costo',()=>{
   assert.throws(()=>applyOperation(initial(),{...sale,expiresAt:'2026-02-30'},meta()),/Vencimiento/);
   assert.throws(()=>applyOperation(initial(),{...sale,providerId:'tecno'},meta()),/insuficiente/);
 });
+

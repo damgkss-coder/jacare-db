@@ -34,7 +34,7 @@ export function makeServer(store,config){
       if(!auth.valid(req))return send(401,{error:'Inicia sesión para continuar.'});
       if(p==='/api/logout'&&mutation){res.setHeader('Set-Cookie',auth.logout());return send(200,{ok:true});}
       if(p==='/api/binance'&&req.method==='GET')return send(200,await quote());
-      if(p==='/api/state'&&req.method==='GET'){const s=await store.read();return send(200,{...s,accounts:(s.accounts||[]).map(publicAccount),version:'4.5.0',demo:!!config.demo,aiEnabled:!!(config.aiEnabled&&config.apiKey)});}
+      if(p==='/api/state'&&req.method==='GET'){const s=await store.read();return send(200,{...s,accounts:(s.accounts||[]).map(publicAccount),version:'4.6.0',demo:!!config.demo,aiEnabled:!!(config.aiEnabled&&config.apiKey)});}
       if(p==='/api/accounts/import-sales'&&mutation){
         return send(200,await store.change('accounts:import',null,async(s,c)=>{
           const ops=c?(await c.query('SELECT data FROM operations ORDER BY created_at,id')).rows.map(r=>r.data):s.operations;
