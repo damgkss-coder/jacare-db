@@ -195,6 +195,10 @@ export function applyOperation(original, command, meta) {
     if(amount>(refill?inUse:available))throw Error(refill?'El importe supera lo que falta reponer en caja chica.':'No queda ese importe de este préstamo en caja chica.');
     if(!refill&&w.currency!=='USDT')throw Error('Presta desde caja chica a una billetera USDT.');
     const cash=refill&&w.currency==='BOB'?positive(command.repaymentBOB):amount;
+    // La valoración del movimiento queda congelada; no es una ganancia ni cambia la deuda USDT.
+    const valuationRate=refill&&w.currency==='BOB'?divide(cash*SCALE,amount):command.valuationRate?positive(command.valuationRate):rate;
+    op.valuationRate=decimal(valuationRate);op.valuationBOB=decimal(refill&&w.currency==='BOB'?cash:divide(amount*valuationRate,SCALE));
+    op.valuationSource=refill&&w.currency==='BOB'?'actual_bob':command.valuationRate?'manual_reference':'commercial_reference';
     if(refill){const basis=debit(w,cash,rate);entry(w,-cash,-basis);credit(petty,amount,amount);entry(petty,amount,amount);loan.refilled=decimal(units(loan.refilled)+amount);}
     else{debit(petty,amount,rate);entry(petty,-amount,-amount);credit(w,amount,amount);entry(w,amount,amount);loan.drawn=decimal(units(loan.drawn)+amount);}
     Object.assign(op,{loanId:loan.id,amount:decimal(amount),currency:'USDT',sourceAmount:decimal(cash),sourceCurrency:w.currency,note:refill?'Capital repuesto en caja chica (la deuda con el prestamista continúa)':'Capital prestado desde caja chica al negocio'});
@@ -283,6 +287,7 @@ export function capital(state, exchangeRate) {
     else liquid += valueUSDT(w, units(w.balance), rate);
   }
   const inventoryBOB=inventoryTotal(state),inventoryUSDT=divide(inventoryBOB*SCALE,rate);
-  const total = liquid + retained + inventoryUSDT;
+  // Capital monetario: el inventario pendiente se informa aparte.
+  const total = liquid + retained;
   return { inventoryBOB:decimal(inventoryBOB),inventoryUSDT:decimal(inventoryUSDT),liquidUSDT: decimal(liquid), retainedUSDT: decimal(retained), totalUSDT: decimal(total), totalBOB: decimal(divide(total * rate, SCALE)) };
 }
