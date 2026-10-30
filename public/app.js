@@ -17,6 +17,8 @@ const provider=id=>state.providers.find(p=>p.id===id),wallet=id=>state.wallets.f
 const activeWallets=()=>state.wallets.filter(w=>!w.archived),activeProviders=()=>state.providers.filter(p=>!p.archived);
 const walletOptions=(selected,filter=()=>true)=>activeWallets().filter(filter).map(w=>opt(w.id,`${w.name} · ${currency(w.currency)}`,selected)).join('');
 const providerOptions=selected=>activeProviders().map(p=>opt(p.id,p.name,selected)).join('');
+// Cantidades enteras: el mínimo también debe ser entero para evitar stepMismatch.
+const integer=(name,label,value,min,max)=>`<label>${label}<input name="${name}" type="number" min="${min}" max="${max}" step="1" value="${esc(value)}" required></label>`;
 const amount=(name,label,value='',required=true)=>`<label>${label}<input name="${name}" type="number" min="${required?'0.000001':'0'}" step="0.000001" value="${esc(value)}" ${required?'required':''}></label>`;
 const field=(name,label,value='',type='text',required=false)=>`<label>${label}<input name="${name}" type="${type}" value="${esc(value)}" maxlength="${type==='url'?2048:150}" ${required?'required':''}></label>`;
 const textfield=(name,label,value='')=>`<label class="full">${label}<textarea name="${name}" maxlength="2000">${esc(value)}</textarea></label>`;
@@ -34,7 +36,7 @@ async function reload(){[state,summary]=await Promise.all([api('state'),api('rep
 function render(){
   hideAccountSecrets();
   if(!state)return login();
-  app.innerHTML=`<header><div class="topbar"><div class="brand"><img src="/logo.png" alt="JACARE STORE"><div>JACARE STORE<small>VERSIÓN 4.6 · VENTAS Y CAPITAL</small></div></div><div class="top-actions"><span class="pill">Tasa comercial: 1 USDT = ${money(state.settings.rate)} Bs</span>${button('refresh','↻ Actualizar')}${button('logout','Salir')}</div></div><nav aria-label="Navegación principal">${Object.entries(names).map(([id,name])=>button('nav',name,id,`class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}`)).join('')}</nav></header><main>${state.demo?'<div class="notice warning">DEMO TEMPORAL · Los datos se borran al reiniciar. No registres información real. Gemini está desactivado.</div>':''}${({overview,sales,accountsView,capitalView,finance,providersView,settings})[({accounts:'accountsView',capital:'capitalView',providers:'providersView'}[page]||page)]()}</main>`;
+  app.innerHTML=`<header><div class="topbar"><div class="brand"><img src="/logo.png" alt="JACARE STORE"><div>JACARE STORE<small>VERSIÓN 4.6.1 · VENTAS Y CAPITAL</small></div></div><div class="top-actions"><span class="pill">Tasa comercial: 1 USDT = ${money(state.settings.rate)} Bs</span>${button('refresh','↻ Actualizar')}${button('logout','Salir')}</div></div><nav aria-label="Navegación principal">${Object.entries(names).map(([id,name])=>button('nav',name,id,`class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}`)).join('')}</nav></header><main>${state.demo?'<div class="notice warning">DEMO TEMPORAL · Los datos se borran al reiniciar. No registres información real. Gemini está desactivado.</div>':''}${({overview,sales,accountsView,capitalView,finance,providersView,settings})[({accounts:'accountsView',capital:'capitalView',providers:'providersView'}[page]||page)]()}</main>`;
   $('#ai-toggle').hidden=false;
 }
 function chart(rows,line=false){
@@ -127,13 +129,13 @@ function inventoryForm(){
  openModal('Registrar compra de cuenta completa',`<form id="inventory-form" class="form">
  ${select('alreadyIncluded','¿La compra ya está descontada de tus saldos?',opt('true','Sí · compra anterior, saldos ya actualizados','true')+opt('false','No · descontar la compra ahora','true'))}${select('providerId','Distribuidor',providerOptions('gudfy'))}
  ${field('product','Nombre para identificar la cuenta (ej. Gemini Pro octubre)','','text',true)}${field('purchasedAt','Fecha de compra',today(),'date',true)}
- ${amount('months','Duración orientativa en meses','18')}${field('expiresAt','Vencimiento de la cuenta completa','','date',true)}
- ${amount('totalSlots','Espacios totales','6')}${amount('reservedSlots','Espacios para uso personal (no se venden)','1',false)}
+ ${integer('months','Duración orientativa en meses','18',1,120)}${field('expiresAt','Vencimiento de la cuenta completa','','date',true)}
+ ${integer('totalSlots','Espacios totales','6',1,100)}${integer('reservedSlots','Espacios para uso personal (no se venden)','1',0,99)}
  ${select('walletId','De dónde pagaste',walletOptions('bank',w=>w.id!=='loan-petty'&&w.currency!=='CREDIT'))}${select('currency','Moneda de la compra anterior',opt('BOB','Bolivianos','BOB')+opt('USDT','USDT','BOB'))}
  ${amount('cost','Precio TOTAL de la cuenta completa')}${amount('rate','Tasa comercial (si conviertes USDT)',state.settings.rate)}
  ${select('costEvidence','Costo en Bs',opt('confirmed','Tengo el costo confirmado','confirmed')+opt('commercial','Estimar con la tasa comercial','confirmed')+opt('approximate','Equivalente aproximado','confirmed'))}${amount('costBOB','Costo TOTAL confirmado / aproximado en Bs','',false)}
  <div class="notice full" id="inventory-preview" aria-live="polite"></div>${submit('Guardar compra y crear espacios')}</form>`);
- const f=$('#inventory-form');for(const key of ['totalSlots','reservedSlots','months'])f.elements[key].step='1';updateInventoryExpiry();inventoryPreview();
+ updateInventoryExpiry();inventoryPreview();
 }
 function updateInventoryExpiry(){const f=$('#inventory-form'),m=Number(f.elements.months.value),d=new Date(f.elements.purchasedAt.value+'T12:00:00Z');if(!Number.isFinite(d.getTime())||!Number.isInteger(m)||m<1||m>120)return;const day=d.getUTCDate();d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()+m);d.setUTCDate(Math.min(day,new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate()));f.elements.expiresAt.value=d.toISOString().slice(0,10);}
 function inventoryPreview(){const f=$('#inventory-form');if(!f)return;const old=f.elements.alreadyIncluded.value==='true',c=old?f.elements.currency.value:wallet(f.elements.walletId.value)?.currency,n=Number(f.elements.totalSlots.value)-Number(f.elements.reservedSlots.value),cost=Number(f.elements.cost.value),bob=c==='BOB'?cost:f.elements.costEvidence.value==='commercial'?cost*Number(f.elements.rate.value):Number(f.elements.costBOB.value);
