@@ -12,13 +12,15 @@ export function validateBackup(b){
   for(const w of s.wallets){if(typeof w.id!=='string'||ids.has(w.id)||!['BOB','USDT','CREDIT'].includes(w.currency)||typeof w.name!=='string')throw Error('Billetera inválida.');ids.add(w.id);units(w.balance);if(w.currency==='CREDIT')units(w.basisUSDT);balances.set(w.id,0n);bases.set(w.id,0n);}
   const opIds=new Set(),keys=new Set();
   for(const o of b.operations){
-    if(typeof o.id!=='string'||typeof o.idempotencyKey!=='string'||opIds.has(o.id)||keys.has(o.idempotencyKey)||!Number.isFinite(Date.parse(o.date))||!['sale','transfer','deposit','withdrawal','reversal','set_balance','loan_receive','loan_repay','loan_draw','loan_refill','inventory_purchase','salary'].includes(o.type)||typeof o.fingerprint!=='string'||!Array.isArray(o.entries))throw Error('Operación inválida.');
+    if(typeof o.id!=='string'||typeof o.idempotencyKey!=='string'||opIds.has(o.id)||keys.has(o.idempotencyKey)||!Number.isFinite(Date.parse(o.date))||!['sale','transfer','deposit','withdrawal','reversal','set_balance','loan_receive','loan_repay','loan_draw','loan_refill','inventory_purchase','salary','finance_baseline'].includes(o.type)||typeof o.fingerprint!=='string'||!Array.isArray(o.entries))throw Error('Operación inválida.');
     if(o.historical&&(o.entries.length||!['sale','reversal','inventory_purchase'].includes(o.type)))throw Error('Venta histórica con movimientos inválidos.');
     opIds.add(o.id);keys.add(o.idempotencyKey);signed(o.profitUSDT);units(o.rate);
     if(o.type==='sale'){for(const k of ['incomeUSDT','costUSDT','feeUSDT'])units(o[k]);if(typeof o.client?.name!=='string')throw Error('Cliente inválido.');}
     if(o.type==='reversal'){for(const k of ['incomeUSDT','costUSDT','feeUSDT'])if(o[k]!=null)signed(o[k]);if(typeof o.reverses!=='string')throw Error('Anulación inválida.');}
     for(const e of o.entries){const w=s.wallets.find(w=>w.id===e.walletId);if(!w||w.currency!==e.currency)throw Error('Movimiento sin billetera correspondiente.');balances.set(w.id,balances.get(w.id)+signed(e.delta));bases.set(w.id,bases.get(w.id)+signed(e.valueUSDT));}
   }
+  const baselines=b.operations.filter(o=>o.type==='finance_baseline');
+  if(baselines.length>1||Boolean(s.financeBaseline)!==(baselines.length===1)||(s.financeBaseline&&s.financeBaseline.date!==baselines[0]?.date))throw Error('El punto de inicio de la asesoría no coincide con su registro.');
   for(const w of s.wallets)if(balances.get(w.id)!==units(w.balance)||(w.currency==='CREDIT'&&bases.get(w.id)!==units(w.basisUSDT)))throw Error('Los saldos no coinciden con los movimientos del backup.');
   const providerIds=new Set();for(const p of s.providers){
     if(typeof p.id!=='string'||providerIds.has(p.id)||typeof p.name!=='string'||!['prepago','directo_binance','sin_configurar'].includes(p.paymentMode))throw Error('Proveedor inválido.');

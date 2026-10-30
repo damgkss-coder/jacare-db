@@ -62,6 +62,10 @@ export function applyOperation(original, command, meta) {
   function entry(w, delta, basis) { op.entries.push({ walletId: w.id, currency: w.currency, delta: decimal(delta), valueUSDT: decimal(basis) }); }
   if(command.type==='inventory_purchase'){
     purchaseInventory(state,command,op,{positive,wallet,debit,entry,rate,divide,text,today:meta.businessDate||meta.date.slice(0,10)});
+  } else if(command.type==='finance_baseline'){
+    if(state.financeBaseline)throw Error('La asesoría financiera ya tiene un punto de inicio.');
+    const opening={date:meta.date,wallets:state.wallets.filter(w=>!w.archived).map(w=>({id:w.id,name:w.name,currency:w.currency,balance:w.balance})),debts:(state.loans||[]).filter(l=>units(l.outstanding)>0n).map(l=>({id:l.id,lender:l.lender,currency:l.currency,outstanding:l.outstanding}))};
+    state.financeBaseline=opening;op.financeBaseline=opening;op.note='Punto de partida de asesoría: saldos y deudas actuales';
   } else if (command.type === 'set_balance') {
     let w=wallet(state,command.walletId);
     if(w.id==='loan-petty')throw Error('Registra préstamos o devoluciones para cambiar el saldo de la caja chica.');
@@ -235,6 +239,7 @@ export function applyOperation(original, command, meta) {
       const delta=originalCost-replacement;op.profitUSDT=decimal(delta<0n?-divide(-delta*SCALE,rate):divide(delta*SCALE,rate));
     }
   } else if (command.type === 'salary') {
+    if(!state.financeBaseline)throw Error('Inicia primero la asesoría desde tus saldos actuales.');
     const r=financialReport(state,state.operations),w=wallet(state,command.walletId),amount=positive(command.amount);
     if(w.currency!=='BOB'||w.providerId)throw Error('Registra el retiro personal desde tu banco en BOB.');
     if((state.loans||[]).some(l=>units(l.outstanding)>0n))throw Error('Liquida primero las deudas pendientes para liberar retiros personales.');
