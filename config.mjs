@@ -4,7 +4,7 @@ import { units,decimal } from './ledger.mjs';
 export const label=(v,max=150)=>{if(typeof v!=='string'||!v.trim()||v.length>max)throw Error('Texto requerido o demasiado largo.');return v.trim();};
 export function safeURL(value){if(!value)return '';const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password)throw Error('Usa una dirección HTTPS sin credenciales.');return u.href;}
 const amount=v=>decimal(units(v));
-export function configure(s,type,b){
+export function configure(s,type,b,actor=null){
   if(type==='restore-providers'){
     const seed=JSON.parse(readFileSync(new URL('./seed.json',import.meta.url),'utf8'));
     for(const id of ['tecno','tio','discount','gudfy']){
@@ -23,9 +23,11 @@ export function configure(s,type,b){
     s.clients??=[];
     const name=label(b.name),phone=String(b.phone||'').trim();
     if(phone&&!/^\+[1-9]\d{6,14}$/.test(phone))throw Error('Usa el teléfono con + y código de país.');
-    let c=b.id?s.clients.find(c=>c.id===b.id):s.clients.find(c=>phone?c.phone===phone:c.name.toLowerCase()===name.toLowerCase());
+    // Un vendedor solo ve y edita sus propios clientes; el administrador, todos.
+    const seller=actor&&actor.role!=='admin',pool=seller?s.clients.filter(c=>c.ownerId===actor.id):s.clients;
+    let c=b.id?pool.find(c=>c.id===b.id):pool.find(c=>phone?c.phone===phone:c.name.toLowerCase()===name.toLowerCase());
     if(b.id&&!c)throw Error('Cliente no encontrado.');
-    if(!c){if(s.clients.length>=10000)throw Error('Límite de clientes alcanzado.');c={id:randomUUID()};s.clients.push(c);}
+    if(!c){if(s.clients.length>=10000)throw Error('Límite de clientes alcanzado.');c={id:randomUUID(),...(actor?.id?{ownerId:actor.id}:{})};s.clients.push(c);}
     Object.assign(c,{name,phone});return;
   }
   if(type==='ai-model'){const model=label(b.model,100);if(!/^gemini-[a-z0-9.-]+$/.test(model)||/(tts|image|live|audio)/.test(model))throw Error('Selecciona un modelo de texto.');s.settings.aiModel=model;return;}
@@ -52,7 +54,7 @@ export function configure(s,type,b){
       if(!w){w={id:randomUUID(),name:p.name,currency:['BOB','USDT'].includes(b.currency)?b.currency:'USDT',providerId:p.id,balance:'0',archived:false};s.wallets.push(w);}
       w.name=p.name;p.walletId=w.id;
     }else if(mode==='directo_binance'){
-      const w=s.wallets.find(w=>w.id===b.walletId&&w.currency==='USDT'&&!w.archived);
+      const w=s.wallets.find(w=>w.id===b.walletId&&w.id!=='loan-petty'&&w.currency==='USDT'&&!w.archived);
       if(!w)throw Error('Selecciona una billetera USDT para el pago directo.');p.walletId=w.id;
     }else p.walletId='';
     p.scan={status:'manual',message:'Requiere revisión manual. No hay sesión autenticada.'};return;

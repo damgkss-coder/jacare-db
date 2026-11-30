@@ -53,7 +53,10 @@ npm start
 | NODE_VERSION | `24.19.0` |
 | DATABASE_URL | Cadena privada de conexión copiada de Neon |
 | APP_ORIGIN | URL HTTPS exacta de Render, sin `/` al final |
-| ADMIN_PASSWORD | Una contraseña exclusiva de al menos 16 caracteres para tu aplicación |
+| ADMIN_PASSWORD | Una contraseña exclusiva de al menos 16 caracteres para tu aplicación (usuario madre) |
+| ADMIN_USER | Nombre de usuario de la madre (por defecto `admin`) |
+| ADMIN_NAME | Nombre que se muestra para la madre (por defecto `Administrador`) |
+| TRUST_PROXY | `true` en Render, para limitar los intentos de acceso por IP real |
 | SESSION_SECRET | Usa «Generate» de Render si está disponible; si no, una cadena aleatoria de al menos 32 caracteres generada por tu gestor de contraseñas |
 | GEMINI_API_KEY | Tu clave privada de Google, cuando decidas activar el chat |
 | GEMINI_MODEL | `gemini-3.5-flash-lite`, o un modelo de texto disponible en tu proyecto con cuota gratuita |
@@ -64,7 +67,7 @@ También se incluye `render.yaml` para la opción Blueprint. Usa **un solo méto
 
 ## 5. Verificar antes de registrar ventas reales
 
-1. Abre la URL pública y entra con ADMIN_PASSWORD. Esa contraseña es para JACARE STORE, no la de Google.
+1. Abre la URL pública y entra con el usuario `admin` (o el que pusiste en ADMIN_USER) y ADMIN_PASSWORD. Esa contraseña es para JACARE STORE, no la de Google.
 2. Crea un aporte pequeño de prueba y comprueba que aparece. Anúlalo desde Capital para dejar los saldos nuevamente en cero.
 3. Cierra y vuelve a abrir la página. Comprueba que el historial se conserva.
 4. Entra desde tu celular usando la misma URL y contraseña. Debes ver los mismos datos.

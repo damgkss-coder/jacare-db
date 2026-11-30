@@ -1,4 +1,4 @@
-# JACARE STORE · versión 4
+# JACARE STORE · versión 4.8
 
 Aplicación privada de ventas y capital: frontend HTML/CSS/JavaScript, backend Node.js y base PostgreSQL externa. Preparada para Render Free + Neon Free. Esta versión ya no se abre con doble clic en un HTML: necesita el backend publicado o ejecutado localmente.
 
@@ -13,6 +13,20 @@ Aplicación privada de ventas y capital: frontend HTML/CSS/JavaScript, backend N
 - Lectura HTTP pública bajo demanda: Gudfy y Premium Latam devolvieron 12 tarjetas cada uno en la prueba del 19/10/2026. Se lee únicamente la URL configurada, no todas las páginas del sitio. Se conserva fecha, fuente y condiciones explícitas. Los precios «desde» requieren confirmar el precio unitario.
 - TecnoStream y Tío Streaming: **requieren revisión manual; login integrado no implementado ni validado**. DiscountZAR requiere revisión manual porque su página no expuso productos utilizables en esta lectura. No hay navegador remoto ni simulación de sesiones conectadas. Cada fallo queda aislado del resto de la aplicación.
 - Gemini está implementado mediante API, pero desactivado por defecto hasta configurar clave/modelo y confirmar cuota gratuita. **No se ha probado una llamada real con tu clave**.
+
+## Usuarios (novedad 4.8)
+
+- **Usuario madre**: se define en Render con `ADMIN_USER` (por defecto `admin`) y `ADMIN_PASSWORD`. Es el único que ve todo: capital, finanzas, respaldos, distribuidores, ajustes y la pestaña **Usuarios**. Si olvidas su contraseña, cámbiala en Render; no depende de la base de datos.
+- **Vendedores** (usuario 1, 2, 3…): los crea la madre en Usuarios → ＋ Usuario (usuario, nombre y contraseña de 10+ caracteres). Entran con su usuario y contraseña, registran **solo ventas**, y ven únicamente sus ventas, sus clientes y sus cuentas. No ven capital, deudas, respaldos ni credenciales de otros. No pueden anular ventas.
+- La pestaña **Usuarios** muestra por vendedor: ventas, ingresos, ganancia, última venta y último acceso (filtrable por mes). «Ver ventas» abre Ventas filtrada por ese vendedor. Una venta anulada se descuenta del vendedor que la hizo. Desactivar a un vendedor le quita el acceso de inmediato; no borra nada.
+- El capital sigue siendo **uno solo**: las ventas de los vendedores usan los mismos saldos y créditos de proveedor. Lo anterior a esta versión se atribuye al administrador.
+- Los usuarios viven en su propia tabla (`users`) y **no** entran en el respaldo JSON; tras restaurar en una base vacía hay que volver a crearlos.
+- El límite de intentos de acceso es por dirección IP real (detrás de Render se lee `X-Forwarded-For`; por eso `TRUST_PROXY=true`). No lo actives fuera de un proxy de confianza.
+- Un usuario puede escribir solo la contraseña (sin usuario) únicamente por compatibilidad con la API anterior; la pantalla de acceso pide ambos.
+
+## Restablecer saldos (novedad 4.8)
+
+Ajustes → **Restablecer saldos** (solo la madre). Escribe `RESTABLECER`; el navegador descarga antes un respaldo completo. Después: todas las cuentas de capital quedan en 0, sin préstamos, inventario de cuentas completas ni punto de partida de asesoría, y los reportes empiezan en blanco. **Se conservan**: cartera de clientes, fichas de cuentas (con sus credenciales cifradas), catálogo, distribuidores, tasa y usuarios. Las operaciones no se borran: pasan a la tabla `operations_archive` en la misma transacción. Las ventas ya archivadas siguen apareciendo enlazadas en sus fichas de cuenta, pero dejan de contar en los reportes. Luego registra tus saldos reales en Capital → Establecer saldo.
 
 ## Cómo publicar
 

@@ -1,3 +1,4 @@
+import {validateInventory} from './inventory.mjs';
 import {validateAccounts} from './accounts.mjs';
 import { units } from './ledger.mjs';
 export function validateBackup(b){
@@ -5,19 +6,21 @@ export function validateBackup(b){
   for(const key of ['wallets','providers','offers'])if(!Array.isArray(s[key]))throw Error('Faltan registros del backup.');
   if(!s.settings||!Array.isArray(s.settings.rateHistory)||units(s.settings.rate)<=0n)throw Error('Tasa inválida.');
   if(s.clients!==undefined&&(!Array.isArray(s.clients)||s.clients.length>10000||s.clients.some(c=>typeof c.id!=='string'||typeof c.name!=='string'||typeof c.phone!=='string')))throw Error('Clientes inválidos.');
-  validateAccounts(s);
+  validateAccounts(s);validateInventory(s,b.operations);
   const ids=new Set(),balances=new Map(),bases=new Map();
   const signed=v=>String(v).startsWith('-')?-units(String(v).slice(1)):units(v);
   for(const w of s.wallets){if(typeof w.id!=='string'||ids.has(w.id)||!['BOB','USDT','CREDIT'].includes(w.currency)||typeof w.name!=='string')throw Error('Billetera inválida.');ids.add(w.id);units(w.balance);if(w.currency==='CREDIT')units(w.basisUSDT);balances.set(w.id,0n);bases.set(w.id,0n);}
   const opIds=new Set(),keys=new Set();
   for(const o of b.operations){
-    if(typeof o.id!=='string'||typeof o.idempotencyKey!=='string'||opIds.has(o.id)||keys.has(o.idempotencyKey)||!Number.isFinite(Date.parse(o.date))||!['sale','transfer','deposit','withdrawal','reversal','set_balance','loan_receive','loan_repay','salary'].includes(o.type)||typeof o.fingerprint!=='string'||!Array.isArray(o.entries))throw Error('Operación inválida.');
-    if(o.historical&&(o.entries.length||!['sale','reversal'].includes(o.type)))throw Error('Venta histórica con movimientos inválidos.');
+    if(typeof o.id!=='string'||typeof o.idempotencyKey!=='string'||opIds.has(o.id)||keys.has(o.idempotencyKey)||!Number.isFinite(Date.parse(o.date))||!['sale','transfer','deposit','withdrawal','reversal','set_balance','loan_receive','loan_repay','loan_draw','loan_refill','inventory_purchase','salary','finance_baseline'].includes(o.type)||typeof o.fingerprint!=='string'||!Array.isArray(o.entries))throw Error('Operación inválida.');
+    if(o.historical&&(o.entries.length||!['sale','reversal','inventory_purchase'].includes(o.type)))throw Error('Venta histórica con movimientos inválidos.');
     opIds.add(o.id);keys.add(o.idempotencyKey);signed(o.profitUSDT);units(o.rate);
     if(o.type==='sale'){for(const k of ['incomeUSDT','costUSDT','feeUSDT'])units(o[k]);if(typeof o.client?.name!=='string')throw Error('Cliente inválido.');}
     if(o.type==='reversal'){for(const k of ['incomeUSDT','costUSDT','feeUSDT'])if(o[k]!=null)signed(o[k]);if(typeof o.reverses!=='string')throw Error('Anulación inválida.');}
     for(const e of o.entries){const w=s.wallets.find(w=>w.id===e.walletId);if(!w||w.currency!==e.currency)throw Error('Movimiento sin billetera correspondiente.');balances.set(w.id,balances.get(w.id)+signed(e.delta));bases.set(w.id,bases.get(w.id)+signed(e.valueUSDT));}
   }
+  const baselines=b.operations.filter(o=>o.type==='finance_baseline');
+  if(baselines.length>1||Boolean(s.financeBaseline)!==(baselines.length===1)||(s.financeBaseline&&s.financeBaseline.date!==baselines[0]?.date))throw Error('El punto de inicio de la asesoría no coincide con su registro.');
   for(const w of s.wallets)if(balances.get(w.id)!==units(w.balance)||(w.currency==='CREDIT'&&bases.get(w.id)!==units(w.basisUSDT)))throw Error('Los saldos no coinciden con los movimientos del backup.');
   const providerIds=new Set();for(const p of s.providers){
     if(typeof p.id!=='string'||providerIds.has(p.id)||typeof p.name!=='string'||!['prepago','directo_binance','sin_configurar'].includes(p.paymentMode))throw Error('Proveedor inválido.');
@@ -36,12 +39,18 @@ export function validateBackup(b){
     const receipt=b.operations.find(o=>o.id===l.id&&o.type==='loan_receive');
     if(!receipt||receipt.currency!==l.currency||units(receipt.amount)!==units(l.principal))throw Error('Principal sin registro de préstamo.');
     const repayments=b.operations.filter(o=>o.type==='loan_repay'&&o.loanId===l.id);
+    if(l.pool){
+      const related=b.operations.filter(o=>o.loanId===l.id),sum=(type,key='amount')=>related.filter(o=>o.type===type).reduce((n,o)=>n+units(o[key]),0n);
+      const paidBox=repayments.filter(o=>o.sourceWalletId==='loan-petty').reduce((n,o)=>n+units(o.amount),0n),paidOutside=repayments.filter(o=>o.sourceWalletId!=='loan-petty').reduce((n,o)=>n+units(o.amount),0n);
+      if(l.currency!=='USDT'||l.walletId!=='loan-petty'||sum('loan_draw')!==units(l.drawn)||sum('loan_refill')!==units(l.refilled)||paidBox!==units(l.poolReturned)||paidOutside!==units(l.paidOutside)||units(l.drawn)-units(l.refilled)-paidOutside<0n||units(l.principal)-units(l.drawn)+units(l.refilled)-paidBox<0n)throw Error('Caja chica no coincide con sus movimientos.');
+    }
     const paid=repayments.reduce((v,o)=>v+units(o.amount),0n),paidBOB=repayments.reduce((v,o)=>v+units(o.repaymentBOB),0n);
     const used=b.operations.filter(o=>o.type==='sale'&&o.loanId===l.id&&!b.operations.some(r=>r.reverses===o.id)).reduce((v,o)=>v+units(o.cost),0n);
     if(repayments.reduce((v,o)=>v+units(o.repaidUsed??0),0n)!==units(l.repaidUsed??0)||repayments.reduce((v,o)=>v+units(o.repaidUsedBOB??0),0n)!==units(l.repaidUsedBOB??0)||units(l.repaidUsed??0)>used)throw Error('La reposición del préstamo no coincide.');
     if(units(l.principal)-paid!==units(l.outstanding)||paidBOB!==units(l.repaidBOB)||used!==units(l.used)||used>units(l.principal))throw Error('El préstamo no coincide con el historial.');
   }
   for(const o of b.operations){if(o.loanId&&!loanIds.has(o.loanId))throw Error('Préstamo no encontrado.');if(o.type==='salary')units(o.salaryBOB);if(o.costBOB!=null&&o.type==='sale')units(o.costBOB);}
+  const petty=s.wallets.find(w=>w.id==='loan-petty');if(petty){const owedInBox=loans.filter(l=>l.pool).reduce((n,l)=>n+units(l.principal)-units(l.drawn)+units(l.refilled)-units(l.poolReturned),0n);if(petty.currency!=='USDT'||units(petty.balance)!==owedInBox)throw Error('El saldo de caja chica no coincide con los préstamos.');}
   const reversed=new Set();for(const o of b.operations.filter(o=>o.type==='reversal')){
     const target=b.operations.find(t=>t.id===o.reverses);if(!target||target.type==='reversal'||reversed.has(target.id))throw Error('Referencia de anulación inválida.');
     if(signed(o.profitUSDT)!==-signed(target.profitUSDT))throw Error('Resultado de anulación inválido.');reversed.add(target.id);

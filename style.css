@@ -6,3 +6,10 @@ dialog.review-dialog{max-width:1400px;width:96vw}.review-toolbar{display:flex;al
 
 /* Cuentas: días visibles y contraseñas bajo demanda. */
 .days-square{display:flex;width:66px;min-height:66px;border-radius:12px;align-items:center;justify-content:center;flex-direction:column;background:#143d2a;border:1px solid #3dba74;color:#a5ffd0}.days-square b{font-size:27px;line-height:1.15}.days-square small{font-size:10px;color:inherit}.days-square.soon{background:#493a13;border-color:#d8b451;color:#ffe5a0}.days-square.expired{background:#422326;border-color:#b86169;color:#ffc1c7}.days-square.neutral{background:#253238;border-color:#68808c;color:#c3d8e4}.password-cell{display:flex;align-items:center;gap:6px}.password-cell input{width:160px;margin:0}.password-cell button{min-width:42px}.whatsapp-button{background:#164b31;border-color:#2b9b60;color:#b5ffd5}.message-menu{display:grid;gap:12px}.message-menu button{text-align:left;padding:16px}.message-preview{min-height:330px;white-space:pre-wrap}input[type=checkbox]{width:auto;display:inline-block;vertical-align:middle;margin:0 7px 0 0}#account-form input[type=password]{min-width:0}.accounts-table td{vertical-align:middle}@media(max-width:650px){.days-square{width:55px;min-height:58px}.days-square b{font-size:24px}.password-cell input{width:130px}}@media print{.password-cell{display:none!important}}
+/* Formularios condicionales: hidden debe prevalecer sobre .form { display:grid }. */
+[hidden]{display:none!important}
+input[type="checkbox"]{display:inline-block;width:auto;margin:0 8px 0 0;vertical-align:middle}
+.inventory-panel{margin-bottom:24px}
+.inventory-panel details{padding:14px 0;border-bottom:1px solid var(--line)}
+.inventory-panel details:last-child{border-bottom:0}
+.inventory-panel summary{cursor:pointer;font-weight:650}

@@ -1,0 +1,57 @@
+import {accountMessage,whatsappLink} from '../public/account-messages.js';
+import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import fs from 'node:fs';
+import {parseHTML} from 'linkedom';import {MemoryStore} from '../src/store.mjs';import {report} from '../src/analytics.mjs';
+test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de datos',async()=>{
+  const {window,document}=parseHTML(fs.readFileSync(new URL('../public/index.html',import.meta.url),'utf8'));
+  const store=new MemoryStore(),state=await store.read(),r=report(state,[]);
+  // Completa el comportamiento de select nativo que no implementa LinkeDOM.
+  Object.defineProperty(window.HTMLSelectElement.prototype,'value',{configurable:true,get(){return [...this.options].find(o=>o.hasAttribute('selected'))?.value??this.options[0]?.value??'';},set(v){for(const o of this.options){if(o.value===String(v))o.setAttribute('selected','');else o.removeAttribute('selected');}}});
+  const dialog=document.querySelector('#modal');dialog.showModal=()=>dialog.open=true;dialog.close=()=>dialog.open=false;
+  // LinkeDOM no implementa HTMLFormControlsCollection. El navegador sí.
+  Object.defineProperty(window.HTMLElement.prototype,'elements',{get(){if(this.tagName!=='FORM')return undefined;return new Proxy({}, {get:(_,key)=>this.querySelector(`[name="${String(key)}"]`)});},configurable:true});
+  const context=vm.createContext({document,window,accountMessage,whatsappLink,console,Intl,Date,URL,AbortSignal,crypto:globalThis.crypto,FormData:globalThis.FormData,setTimeout,clearTimeout,setInterval:()=>0,sessionStorage:{getItem:()=>null,setItem(){},removeItem(){}},fetch:async url=>({ok:true,json:async()=>url.includes('/report')?r:state}),confirm:()=>false});
+  vm.runInContext(fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/,'')+';globalThis.ready=reload();',context);
+  await context.ready;
+  for(const p of ['overview','sales','accounts','capital','finance','providers','users','settings']){
+    vm.runInContext(`page='${p}';render();`,context);assert.equal(document.querySelectorAll('nav button').length,8);assert.ok(document.querySelector('h1'));
+    if(p==='providers')assert.equal(document.querySelectorAll('tbody tr').length,177);
+  }
+  // Vendedor: menú reducido, sin acciones de capital ni de anulación, y resumen propio.
+  vm.runInContext(`state.me={id:'u1',name:'Ana',role:'seller'};summary={seller:true,mine:{sales:2,incomeUSDT:'10.000000',costUSDT:'7.000000',profitUSDT:'3.000000',profitBOB:'39.000000',lastSaleAt:null}};page='overview';render();`,context);
+  assert.equal(document.querySelectorAll('nav button').length,4);assert.ok(!document.querySelector('nav').textContent.includes('Usuarios'));assert.ok(!document.querySelector('nav').textContent.includes('Capital'));
+  assert.ok(document.querySelector('main').textContent.includes('Tus ventas'));assert.equal(document.querySelector('#ai-toggle').hidden,true);
+  vm.runInContext(`page='sales';render();`,context);assert.equal(document.querySelector('[data-action="inventory-new"]'),null);assert.equal(document.querySelector('[data-action="reverse"]'),null);assert.equal(document.querySelector('#sale-user'),null);
+  vm.runInContext(`delete state.me;summary=${JSON.stringify(r)};page='overview';render();`,context);
+  for(const call of ['saleForm()','moneyForm("transfer")','moneyForm("deposit")','financeForm("loan_receive")','financeForm("salary")','providerForm("tecno")','offerForm("seed-0")']){vm.runInContext(call,context);assert.equal(dialog.open,true);assert.ok(document.querySelector('#modal form'));assert.ok(document.querySelector('#modal button.primary'));}
+  for(const call of ['balanceForm("bank")','clientForm()','clientsModal()','reviewProvider("tecno")']){vm.runInContext(call,context);assert.equal(dialog.open,true);}
+  assert.equal(document.querySelector('#provider-frame').getAttribute('src'),'https://streamingtecno.com/');
+  assert.equal(document.querySelector('#review-product-form [name="url"]').value,'https://streamingtecno.com/');
+  assert.equal(document.querySelectorAll('#review-product-form [name="variant"] option').length,4);
+  assert.throws(()=>vm.runInContext('reviewProvider("tecno", "javascript:alert(1)")',context),/HTTPS/);
+  vm.runInContext('saleForm()',context);assert.ok(document.querySelector('[data-action="save-client-only"]'));
+  state.wallets[0].name='<img src=x onerror=alert(1)>';
+  vm.runInContext('page="capital";render();',context);assert.equal(document.querySelectorAll('img').length,1);assert.ok(document.querySelector('main').textContent.includes('<img src=x'));
+  vm.runInContext('reviewProvider("gudfy")',context);assert.ok(document.querySelector('#gudfy-catalog'));assert.equal(document.querySelector('#provider-frame'),null);
+  vm.runInContext('saleForm()',context);assert.equal(document.querySelector('#sale-form [name="fee"]'),null);assert.ok(document.querySelector('#sale-form [name="historyMode"]'));
+  vm.runInContext('page="finance";render();',context);assert.ok(document.querySelector('main').textContent.includes('Capital prestado'));assert.ok(document.querySelector('[data-action="loan_receive"]'));
+  vm.runInContext('saleForm()',context);assert.ok(document.querySelector('[name="costEvidence"]'));assert.ok(document.querySelector('[name="costBOB"]'));assert.ok(document.querySelector('[name="quantity"]'));assert.ok(document.querySelector('[name="paymentAt"]'));
+  vm.runInContext('page="overview";render();',context);assert.ok(document.querySelector('main').textContent.includes('Capital total en BOB'));
+  state.accounts=[{id:'fixture',code:'P-TEST',product:'Netflix',username:'test@example.test',client:{name:'Karla',phone:'+59170000000'},purchasedAt:'2026-10-01',expiresAt:'2026-11-01',cost:'1',currency:'USDT',costBOB:'13',rate:'13',accountType:'Perfil 5',hasPassword:true}];
+  vm.runInContext('page="accounts";render();',context);assert.equal(document.querySelector('#secret-fixture').type,'password');assert.equal(document.querySelector('#secret-fixture').value,'');assert.ok(document.querySelector('.days-square'));assert.ok(document.querySelector('[data-action="account-whatsapp"]'));
+  vm.runInContext('accountForm("fixture")',context);assert.equal(document.querySelector('#account-form [name="password"]').value,'');assert.equal(document.querySelector('#account-form [name="pin"]').type,'password');
+  vm.runInContext('whatsappMenu("fixture")',context);assert.equal(document.querySelectorAll('[data-action="wa-template"]').length,3);
+  
+  await store.operation({type:'inventory_purchase',providerId:'gudfy',product:'Gemini completa',currency:'BOB',cost:'52',totalSlots:6,reservedSlots:1,alreadyIncluded:true,purchasedAt:'2026-10-24',expiresAt:'2028-04-24',rate:'13'},'inventory');
+  await store.operation({type:'loan_receive',toPetty:true,amount:'4',lender:'Prueba',rate:'13'},'pool');
+  const loaded=await store.read();state.inventory=loaded.inventory;state.loans=loaded.loans;state.wallets=loaded.wallets;
+  vm.runInContext('inventoryForm()',context);assert.equal(document.querySelector('[name="totalSlots"]').value,'6');assert.equal(document.querySelector('[name="reservedSlots"]').value,'1');assert.equal(document.querySelector('[name="walletId"]').disabled,true);
+  document.querySelector('[name="cost"]').value='52';vm.runInContext('inventoryPreview()',context);assert.match(document.querySelector('#inventory-preview').textContent,/10[.,]40/);
+  vm.runInContext('page="accounts";render()',context);assert.ok(document.querySelector('[data-action="inventory-sell"]'));
+  vm.runInContext('saleForm(state.inventory[0].id,2)',context);assert.equal(document.querySelector('[name="saleKind"]').value,'profile');assert.equal(document.querySelector('[name="slotNumber"]').value,'2');assert.equal(document.querySelector('[name="cost"]').disabled,true);assert.equal(document.querySelector('[name="inventoryId"]').disabled,false);assert.equal(document.querySelector('[name="loanId"]'),null);
+  document.querySelector('[name="received"]').value='35';document.querySelector('[name="historyMode"]').value='history';vm.runInContext('salePreview()',context);assert.match(document.querySelector('#sale-preview').textContent,/24[.,]60/);assert.equal(document.querySelector('[name="saleDate"]').disabled,false);assert.match(document.querySelector('#sale-preview').textContent,/Saldos actuales intactos/);
+  vm.runInContext('saleForm()',context);document.querySelector('[name="providerId"]').value='gudfy';vm.runInContext('saleProviderChanged()',context);assert.equal(document.querySelector('[name="product"]').required,true);assert.equal(document.querySelector('[name="offerId"]').required,undefined);
+  vm.runInContext('financeForm("loan_repay",state.loans[0].id)',context);assert.equal(document.querySelector('[name="walletId"]').value,'bank');assert.equal(document.querySelector('[name="repaymentBOB"]').required,true);assert.equal(document.querySelector('[name="alreadyIncluded"]').disabled,true);
+  document.querySelector('[name="walletId"]').value='binance';vm.runInContext('loanFormPreview()',context);assert.equal(document.querySelector('[name="repaymentBOB"]').disabled,true);
+  vm.runInContext('page="overview";render()',context);assert.match(document.querySelector('main').textContent,/Asesoría financiera · todas tus ventas/);
+  vm.runInContext('login()',context);assert.equal(document.querySelector('input[name="password"]').type,'password');assert.equal(document.querySelector('#ai-toggle').hidden,true);
+});

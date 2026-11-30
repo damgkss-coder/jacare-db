@@ -17,6 +17,12 @@ services:
         sync: false
       - key: ADMIN_PASSWORD
         sync: false
+      - key: ADMIN_USER
+        value: admin
+      - key: ADMIN_NAME
+        value: Administrador
+      - key: TRUST_PROXY
+        value: "true"
       - key: SESSION_SECRET
         generateValue: true
       - key: GEMINI_API_KEY
