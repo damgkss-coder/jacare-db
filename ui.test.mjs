@@ -16,6 +16,10 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
     vm.runInContext(`page='${p}';render();`,context);assert.equal(document.querySelectorAll('nav button').length,8);assert.ok(document.querySelector('h1'));
     if(p==='providers')assert.equal(document.querySelectorAll('tbody tr').length,177);
   }
+  // Bandeja de importación: se ve para la madre (con el texto escapado) y nunca para un vendedor.
+  vm.runInContext(`state.inbox=[{id:'i1',receivedAt:new Date().toISOString(),source:'telegram',title:'<img src=x onerror=alert(1)>',text:'<b>Netflix</b> 35',status:'nuevo',candidates:[]}];state.integrations={telegramBot:true,extension:false};page='providers';render();`,context);
+  assert.ok(document.querySelector('[data-action="inbox-extract"]'));assert.ok(document.querySelector('[data-action="import-open"]'));assert.equal(document.querySelector('main img'),null);
+  vm.runInContext(`importForm();`,context);assert.ok(document.querySelector('#import-form textarea'));vm.runInContext(`modal.close();page='settings';render();`,context);assert.ok(document.querySelector('[data-action="tg-setup"]'));
   // Vendedor: menú reducido, sin acciones de capital ni de anulación, y resumen propio.
   vm.runInContext(`state.me={id:'u1',name:'Ana',role:'seller'};summary={seller:true,mine:{sales:2,incomeUSDT:'10.000000',costUSDT:'7.000000',profitUSDT:'3.000000',profitBOB:'39.000000',lastSaleAt:null}};page='overview';render();`,context);
   assert.equal(document.querySelectorAll('nav button').length,4);assert.ok(!document.querySelector('nav').textContent.includes('Usuarios'));assert.ok(!document.querySelector('nav').textContent.includes('Capital'));

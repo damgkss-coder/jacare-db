@@ -24,6 +24,17 @@ Aplicación privada de ventas y capital: frontend HTML/CSS/JavaScript, backend N
 - El límite de intentos de acceso es por dirección IP real (detrás de Render se lee `X-Forwarded-For`; por eso `TRUST_PROXY=true`). No lo actives fuera de un proxy de confianza.
 - Un usuario puede escribir solo la contraseña (sin usuario) únicamente por compatibilidad con la API anterior; la pantalla de acceso pide ambos.
 
+## Importar precios (novedad 4.9)
+
+Todo lo que entra queda **por confirmar** en «Observaciones» del distribuidor; nada se guarda como oferta hasta que lo revisas. Usa Gemini (cuenta para tu límite diario `AI_DAILY_LIMIT`) y puede equivocarse con un precio: revisa antes de guardar. Solo la cuenta madre importa; los vendedores ven el catálogo ya confirmado.
+
+1. **Pegar o subir una lista**: Distribuidores → *Importar lista*.
+2. **Canal público de Telegram**: en el distribuidor escribe el nombre del canal (solo si es público); en su ventana de conexión pulsa *Leer canal*. Lee los 40 mensajes recientes de la vista web pública; sin cuenta ni bot.
+3. **Bot de Telegram propio** (para reenviarle los mensajes de otros bots): crea el bot con @BotFather y define en Render `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (24+ caracteres al azar) y `TELEGRAM_OWNER_ID` (tu número de usuario de Telegram, p. ej. con @userinfobot; solo tú puedes alimentarlo). Después, Ajustes → *Conectar el bot*. Reenvíale los mensajes del proveedor y aparecen en la **bandeja** de Distribuidores. Un bot no puede leer los chats de otros bots: por eso se reenvía.
+4. **Extensión del navegador** (carpeta `extension/`): define `IMPORT_TOKEN` en Render (32+ caracteres al azar). En Chrome/Edge: `chrome://extensions` → modo desarrollador → *Cargar descomprimida* → carpeta `extension`. En su ventana pon la dirección de tu app y el token. En cualquier página (ya con tu sesión iniciada en el proveedor) pulsa *Enviar esta página*; si seleccionaste texto, envía solo eso. La extensión no guarda contraseñas de proveedores y solo tiene permiso sobre tu app.
+
+Límites: no se leen chats privados ni cuentas de Telegram, ni se inicia sesión en proveedores. La bandeja guarda los 30 elementos más recientes. Si cambias de modelo de Gemini, ajústalo en Ajustes.
+
 ## Restablecer saldos (novedad 4.8)
 
 Ajustes → **Restablecer saldos** (solo la madre). Escribe `RESTABLECER`; el navegador descarga antes un respaldo completo. Después: todas las cuentas de capital quedan en 0, sin préstamos, inventario de cuentas completas ni punto de partida de asesoría, y los reportes empiezan en blanco. **Se conservan**: cartera de clientes, fichas de cuentas (con sus credenciales cifradas), catálogo, distribuidores, tasa y usuarios. Las operaciones no se borran: pasan a la tabla `operations_archive` en la misma transacción. Las ventas ya archivadas siguen apareciendo enlazadas en sus fichas de cuenta, pero dejan de contar en los reportes. Luego registra tus saldos reales en Capital → Establecer saldo.

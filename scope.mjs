@@ -7,14 +7,14 @@ export function scopeState(user, s) {
   const mine = new Set(s.operations.filter(o => o.type === 'sale' && ownsOperation(user, o)).map(o => o.id));
   const saleKeys = new Set(), norm = v => String(v || '').trim().toLowerCase();
   for (const o of s.operations) if (mine.has(o.id)) { if (o.client?.phone) saleKeys.add('p:' + o.client.phone); if (o.client?.name) saleKeys.add('n:' + norm(o.client.name)); }
-  const { loans, financeBaseline, legacy, ...rest } = s;
+  const { loans, financeBaseline, legacy, inbox, ...rest } = s;
   return {
     ...rest,
     // Sin saldos del negocio: solo lo necesario para elegir dónde se cobra.
     wallets: s.wallets.map(w => w.providerId ? w : { ...w, balance: '0.000000', hiddenBalance: true }),
     clients: (s.clients || []).filter(c => c.ownerId === user.id || saleKeys.has('p:' + c.phone) || saleKeys.has('n:' + norm(c.name))),
     accounts: (s.accounts || []).filter(a => a.ownerId === user.id || mine.has(a.saleId)),
-    loans: [], financeBaseline: null, legacy: null
+    loans: [], financeBaseline: null, legacy: null, inbox: []
   };
 }
 export const canSeeAccount = (user, account) => isAdmin(user) || account?.ownerId === user.id;

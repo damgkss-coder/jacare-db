@@ -7,6 +7,7 @@ export const today = () => new Intl.DateTimeFormat('en-CA',{timeZone:'America/La
 export function resetCapitalState(s){
   for(const w of s.wallets){w.balance='0.000000';if(w.currency==='CREDIT'||w.basisUSDT!==undefined)w.basisUSDT='0.000000';}
   s.loans=[];s.inventory=[];s.financeBaseline=null;
+  if(Array.isArray(s.settings?.rateHistory))s.settings.rateHistory=s.settings.rateHistory.slice(-1);
 }
 export class Store {
   constructor(pool) { this.pool=pool; }
