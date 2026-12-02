@@ -6,7 +6,8 @@ const max=(a,b)=>a>b?a:b;
 export function financialReport(state,operations){
  const reversed=new Set(operations.filter(o=>o.reverses).map(o=>o.reverses));
  const baseline=state.financeBaseline?.date?Date.parse(state.financeBaseline.date):null;
- const afterBaseline=o=>baseline===null||Date.parse(o.date)>baseline;
+ // Las ventas anteriores se fechan en el día de la venta; para el punto de partida cuenta cuándo se registraron.
+ const afterBaseline=o=>baseline===null||Date.parse(o.recordedAt||o.date)>=baseline;
  const sales=operations.filter(o=>o.type==='sale'&&!reversed.has(o.id)&&afterBaseline(o));
  let income=0n,historicalIncome=0n,currentIncome=0n,cost=0n,eligible=0n,pending=0n,withdrawn=0n,settlement=0n,expenses=0n;
  for(const o of sales){

@@ -1,10 +1,11 @@
+import { CHANNEL } from './importer.mjs';
 import {readFileSync} from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { units,decimal } from './ledger.mjs';
 export const label=(v,max=150)=>{if(typeof v!=='string'||!v.trim()||v.length>max)throw Error('Texto requerido o demasiado largo.');return v.trim();};
 export function safeURL(value){if(!value)return '';const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password)throw Error('Usa una dirección HTTPS sin credenciales.');return u.href;}
 const amount=v=>decimal(units(v));
-export function configure(s,type,b){
+export function configure(s,type,b,actor=null){
   if(type==='restore-providers'){
     const seed=JSON.parse(readFileSync(new URL('./seed.json',import.meta.url),'utf8'));
     for(const id of ['tecno','tio','discount','gudfy']){
@@ -23,9 +24,11 @@ export function configure(s,type,b){
     s.clients??=[];
     const name=label(b.name),phone=String(b.phone||'').trim();
     if(phone&&!/^\+[1-9]\d{6,14}$/.test(phone))throw Error('Usa el teléfono con + y código de país.');
-    let c=b.id?s.clients.find(c=>c.id===b.id):s.clients.find(c=>phone?c.phone===phone:c.name.toLowerCase()===name.toLowerCase());
+    // Un vendedor solo ve y edita sus propios clientes; el administrador, todos.
+    const seller=actor&&actor.role!=='admin',pool=seller?s.clients.filter(c=>c.ownerId===actor.id):s.clients;
+    let c=b.id?pool.find(c=>c.id===b.id):pool.find(c=>phone?c.phone===phone:c.name.toLowerCase()===name.toLowerCase());
     if(b.id&&!c)throw Error('Cliente no encontrado.');
-    if(!c){if(s.clients.length>=10000)throw Error('Límite de clientes alcanzado.');c={id:randomUUID()};s.clients.push(c);}
+    if(!c){if(s.clients.length>=10000)throw Error('Límite de clientes alcanzado.');c={id:randomUUID(),...(actor?.id?{ownerId:actor.id}:{})};s.clients.push(c);}
     Object.assign(c,{name,phone});return;
   }
   if(type==='ai-model'){const model=label(b.model,100);if(!/^gemini-[a-z0-9.-]+$/.test(model)||/(tts|image|live|audio)/.test(model))throw Error('Selecciona un modelo de texto.');s.settings.aiModel=model;return;}
@@ -44,6 +47,9 @@ export function configure(s,type,b){
     if(!p){if(s.providers.length>=100)throw Error('Límite de 100 proveedores.');p={id:randomUUID(),archived:false};s.providers.push(p);}
     const mode=b.paymentMode;if(!['prepago','directo_binance','sin_configurar'].includes(mode))throw Error('Regla de pago inválida.');
     p.name=label(b.name);p.url=safeURL(b.url);p.loginRequired=Boolean(b.loginRequired);
+    const channel=String(b.telegramChannel||'').trim().replace(/^https?:\/\/t\.me\/(s\/)?/i,'').replace(/^@/,'').replace(/\/.*$/,'');
+    if(channel&&!CHANNEL.test(channel))throw Error('Canal de Telegram inválido: escribe solo el nombre público del canal (5 a 32 letras, números o guion bajo).');
+    p.telegramChannel=channel;
     const pct=amount(b.commissionPct||'0');if(units(pct)>=units('100'))throw Error('Comisión fuera de rango.');
     p.commissionPct=pct;p.commissionKnown=Boolean(b.commissionKnown);
     p.paymentMode=mode;

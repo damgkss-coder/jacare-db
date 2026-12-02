@@ -24,3 +24,18 @@ export function csv(operations){
   const cell=v=>'"'+String(v??'').replace(/^[=+\-@\t\r]/,"'$&").replaceAll('"','""')+'"';
   return '\ufeff'+[['Fecha','Anterior (sin mover saldos)','Tipo','Producto','Cliente','Ingreso USDT','Costo USDT','Comisión USDT','Ganancia USDT','Tasa comercial BOB/USDT','Cantidad','Costo BOB','Tipo de costo','Tasa efectiva','Ganancia BOB','Hora de transferencia','Préstamo'],...operations.map(o=>[o.date,o.historical?'Sí':'No',o.type,o.product,o.client?.name,o.incomeUSDT,o.costUSDT,o.feeUSDT,o.profitUSDT,o.rate,o.quantity??1,o.costBOB,o.costEvidence,o.effectiveRate,o.profitBOB,o.paymentAt,o.loanId])].map(row=>row.map(cell).join(',')).join('\r\n');
 }
+// Ventas por usuario. Las anulaciones restan al usuario de la venta original; lo anterior al multiusuario cuenta como administrador.
+export function userSummaries(operations,month=''){
+  const byId=new Map(operations.map(o=>[o.id,o])),out=Object.create(null);
+  for(const o of operations){
+    if(!(o.type==='sale'||(o.type==='reversal'&&o.originalType==='sale')))continue;
+    if(month&&o.date.slice(0,7)!==month)continue;
+    const target=o.type==='reversal'?byId.get(o.reverses):o,id=target?.userId||'admin';
+    const x=out[id]??={sales:0,incomeUSDT:0n,costUSDT:0n,profitUSDT:0n,profitBOB:0n,lastSaleAt:null};
+    x.sales+=o.type==='reversal'?-1:1;
+    x.incomeUSDT+=signed(o.incomeUSDT);x.costUSDT+=signed(o.accountingCostUSDT??o.costUSDT);x.profitUSDT+=signed(o.profitUSDT);
+    x.profitBOB+=o.profitBOB!=null?signed(o.profitBOB):signed(o.profitUSDT)*BigInt(String(o.rate).replace('.',''))/1000000n;
+    const at=o.recordedAt||o.date;if(o.type==='sale'&&(!x.lastSaleAt||at>x.lastSaleAt))x.lastSaleAt=at;
+  }
+  return Object.fromEntries(Object.entries(out).map(([id,x])=>[id,{sales:x.sales,incomeUSDT:decimal(x.incomeUSDT),costUSDT:decimal(x.costUSDT),profitUSDT:decimal(x.profitUSDT),profitBOB:decimal(x.profitBOB),lastSaleAt:x.lastSaleAt}]));
+}

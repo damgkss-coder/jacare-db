@@ -17,11 +17,11 @@ export function unseal(a,secret){
  }catch{throw Error('No se pudieron leer las credenciales. Comprueba que SESSION_SECRET sea el mismo con el que se guardaron.');}
 }
 export function publicAccount(a){const {sealed,...safe}=a;return safe;}
-export function saveAccount(state,b,secret){
+export function saveAccount(state,b,secret,actor=null){
  state.accounts??=[];
  let a=b.id?state.accounts.find(a=>a.id===b.id):null;
  if(b.id&&!a)throw Error('Cuenta no encontrada.');
- if(!a){if(state.accounts.length>=10000)throw Error('Límite de cuentas alcanzado.');a={id:randomUUID(),code:'P-'+randomBytes(4).toString('hex').toUpperCase(),saleId:'',createdAt:new Date().toISOString(),archived:false};}
+ if(!a){if(state.accounts.length>=10000)throw Error('Límite de cuentas alcanzado.');a={id:randomUUID(),code:'P-'+randomBytes(4).toString('hex').toUpperCase(),saleId:'',createdAt:new Date().toISOString(),archived:false,...(actor?.id&&actor.id!=='admin'?{ownerId:actor.id}:{})};}
  if(a.cancelled)throw Error('La venta vinculada fue anulada. Crea otra cuenta si corresponde.');
  const product=text(b.product),username=text(b.username||''),name=text(b.clientName||''),phone=text(b.phone||'',20);
  if(!product)throw Error('Indica el producto.');

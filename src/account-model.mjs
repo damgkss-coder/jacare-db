@@ -9,7 +9,7 @@ export function addSaleAccount(state,op){
   inventoryId:op.inventoryId||'',slotNumber:op.slotNumber||null,product:op.product,username:'',client:{...op.client},providerId:op.providerId,
   purchasedAt:op.saleDate||op.date.slice(0,10),expiresAt:op.expiresAt||'',
   cost:op.cost,currency,rate:op.rate,costBOB:op.costBOB||(currency==='BOB'?op.cost:(Number(op.costUSDT)*Number(op.rate)).toFixed(6)),
-  accountType:op.inventoryId?'Perfil '+op.slotNumber:op.serviceType||'Por completar',archived:false,historical:!!op.historical,createdAt:op.recordedAt||op.date
+  accountType:op.inventoryId?'Perfil '+op.slotNumber:op.serviceType||'Por completar',archived:false,historical:!!op.historical,createdAt:op.recordedAt||op.date,...(op.userId?{ownerId:op.userId}:{})
  });
 }
 export function syncSaleAccounts(state,operations){

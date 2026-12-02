@@ -22,3 +22,18 @@ CREATE TABLE IF NOT EXISTS ai_usage (
   day DATE PRIMARY KEY,
   requests INTEGER NOT NULL CHECK (requests >= 0)
 );
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  username TEXT UNIQUE NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  data JSONB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS operations_archive (
+  archive_id BIGSERIAL PRIMARY KEY,
+  archived_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  reason TEXT NOT NULL,
+  id TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  data JSONB NOT NULL
+);

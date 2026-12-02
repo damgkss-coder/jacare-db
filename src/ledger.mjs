@@ -58,7 +58,7 @@ export function applyOperation(original, command, meta) {
   }
   const state = structuredClone(original), rate = positive(command.rate);
   const op = { id: text(meta.id, 'Identificador'), date: meta.date, idempotencyKey: key,
-    fingerprint, type: command.type, rate: decimal(rate), entries: [], profitUSDT: '0.000000' };
+    fingerprint, type: command.type, rate: decimal(rate), entries: [], profitUSDT: '0.000000', ...(meta.userId ? { userId: meta.userId, userName: String(meta.userName || '').slice(0, 100) } : {}) };
   function entry(w, delta, basis) { op.entries.push({ walletId: w.id, currency: w.currency, delta: decimal(delta), valueUSDT: decimal(basis) }); }
   if(command.type==='inventory_purchase'){
     purchaseInventory(state,command,op,{positive,wallet,debit,entry,rate,divide,text,today:meta.businessDate||meta.date.slice(0,10)});
@@ -277,7 +277,7 @@ export function applyOperation(original, command, meta) {
   if(op.type==='sale'){
     state.clients??=[];
     const existing=state.clients.find(c=>op.client.phone?c.phone===op.client.phone:c.name.toLowerCase()===op.client.name.toLowerCase());
-    if(!existing)state.clients.push({id:meta.id+'-client',...op.client});
+    if(!existing)state.clients.push({id:meta.id+'-client',...op.client,...(meta.userId?{ownerId:meta.userId}:{})});
   }
   if(op.type==='sale')addSaleAccount(state,op);
   if(op.type==='reversal'&&op.originalType==='sale')for(const a of state.accounts||[])if(a.saleId===op.reverses)a.cancelled=true;
