@@ -6,6 +6,7 @@ import {validateBackup} from '../src/validation.mjs';
 import {PGlite} from '@electric-sql/pglite';
 const sale={type:'sale',providerId:'gudfy',destinationId:'bank',cost:'7',received:'100',quantity:'1',costEvidence:'confirmed',costBOB:'84.35',rate:'13',product:'Servicio de prueba',client:{name:'Cliente de prueba',phone:''}};
 const balance=(s,id)=>s.wallets.find(w=>w.id===id).balance;
+const baseline=s=>s.operation({type:'finance_baseline',rate:'13'},'baseline');
 const fund=(s,amount='20',walletId='binance',key='fund')=>s.operation({type:'deposit',walletId,amount,rate:'13',note:'Capital'},key);
 async function result(s){const b=await s.backup();validateBackup(b);return {b,r:report(b.state,b.operations)};}
 test('7 USDT / 84.35 BOB / venta 100: tasa 12.05, margen 15.65 y reparto exacto',async()=>{
@@ -17,7 +18,7 @@ test('7 USDT / 84.35 BOB / venta 100: tasa 12.05, margen 15.65 y reparto exacto'
  assert.deepEqual([f.salaryBOB,f.expansionBOB,f.warrantyBOB,f.marketingBOB],['6.260000','4.700000','3.130000','1.560000']);assert.equal(f.businessBoxBOB,'93.740000');
 });
 test('Aproximado pendiente; venta anterior confirmada sí alimenta asesoría sin mover saldos',async()=>{
- const s=new MemoryStore();await fund(s);await s.operation({...sale,costEvidence:'approximate'},'approx');
+ const s=new MemoryStore();await baseline(s);await fund(s);await s.operation({...sale,costEvidence:'approximate'},'approx');
  await s.operation({...sale,historical:true,saleDate:'2026-01-01'},'history');
  const {r}=await result(s);assert.equal(r.finance.profitBOB,'31.300000');assert.equal(r.finance.pendingProfitBOB,'15.650000');assert.equal(r.finance.salaryAvailableBOB,'6.260000');
  await assert.rejects(s.operation({type:'salary',walletId:'bank',amount:'6.27',rate:'13'},'salary'),/supera/);
@@ -29,7 +30,7 @@ test('Cantidad multiplica precios una vez; el costo BOB se introduce como total'
  await assert.rejects(s.operation({...sale,cost:'1',costBOB:'0'},'invalid2'),/positivo/);
 });
 test('Pérdidas, retiro limitado, idempotencia y anulación ajustan reservas sin duplicar gastos',async()=>{
- const s=new MemoryStore();await fund(s);await s.operation(sale,'sale');
+ const s=new MemoryStore();await baseline(s);await fund(s);await s.operation(sale,'sale');
  const cmd={type:'salary',walletId:'bank',amount:'6.26',rate:'13'};await s.operation(cmd,'salary');await s.operation(cmd,'salary');
  assert.equal(balance(await s.read(),'bank'),'93.740000');assert.equal((await result(s)).r.profitBOB,'15.650000');
  await assert.rejects(s.operation({...cmd,amount:'0.01'},'over'),/supera/);
@@ -72,7 +73,7 @@ test('Venta BOB exige costo consistente; hora imposible/futura no guarda nada',a
 test('PostgreSQL persiste préstamo, cierre, ajuste y sueldo; rollback conserva deuda y dinero',async()=>{
  const db=new PGlite();await db.waitReady;const query=async(sql,args)=>!args&&sql.includes('CREATE TABLE')?{rows:await db.exec(sql)}:db.query(sql,args);
  const s=new Store({query,connect:async()=>({query,release(){}})});
- try{await s.init();await s.operation({type:'loan_receive',walletId:'binance',amount:'7',lender:'A',rate:'13'},'loan');const l=(await s.read()).loans[0];
+ try{await s.init();await baseline(s);await s.operation({type:'loan_receive',walletId:'binance',amount:'7',lender:'A',rate:'13'},'loan');const l=(await s.read()).loans[0];
  await s.operation({...sale,loanId:l.id},'sale');const before=await s.backup();
  await assert.rejects(s.operation({type:'loan_repay',walletId:'binance',loanId:l.id,amount:'7',repaymentBOB:'91',rate:'13'},'no-money'),/insuficiente/);assert.deepEqual(await s.backup().then(b=>b.state),before.state);
  await s.operation({type:'transfer',sourceId:'bank',destinationId:'binance',sent:'84.35',received:'7',rate:'13'},'recharge');

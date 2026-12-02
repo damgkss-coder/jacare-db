@@ -12,10 +12,20 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   const context=vm.createContext({document,window,accountMessage,whatsappLink,console,Intl,Date,URL,AbortSignal,crypto:globalThis.crypto,FormData:globalThis.FormData,setTimeout,clearTimeout,setInterval:()=>0,sessionStorage:{getItem:()=>null,setItem(){},removeItem(){}},fetch:async url=>({ok:true,json:async()=>url.includes('/report')?r:state}),confirm:()=>false});
   vm.runInContext(fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/,'')+';globalThis.ready=reload();',context);
   await context.ready;
-  for(const p of ['overview','sales','accounts','capital','finance','providers','settings']){
-    vm.runInContext(`page='${p}';render();`,context);assert.equal(document.querySelectorAll('nav button').length,7);assert.ok(document.querySelector('h1'));
+  for(const p of ['overview','sales','accounts','capital','finance','providers','users','settings']){
+    vm.runInContext(`page='${p}';render();`,context);assert.equal(document.querySelectorAll('nav button').length,8);assert.ok(document.querySelector('h1'));
     if(p==='providers')assert.equal(document.querySelectorAll('tbody tr').length,177);
   }
+  // Bandeja de importación: se ve para la madre (con el texto escapado) y nunca para un vendedor.
+  vm.runInContext(`state.inbox=[{id:'i1',receivedAt:new Date().toISOString(),source:'telegram',title:'<img src=x onerror=alert(1)>',text:'<b>Netflix</b> 35',status:'nuevo',candidates:[]}];state.integrations={telegramBot:true,extension:false};page='providers';render();`,context);
+  assert.ok(document.querySelector('[data-action="inbox-extract"]'));assert.ok(document.querySelector('[data-action="import-open"]'));assert.equal(document.querySelector('main img'),null);
+  vm.runInContext(`importForm();`,context);assert.ok(document.querySelector('#import-form textarea'));vm.runInContext(`modal.close();page='settings';render();`,context);assert.ok(document.querySelector('[data-action="tg-setup"]'));
+  // Vendedor: menú reducido, sin acciones de capital ni de anulación, y resumen propio.
+  vm.runInContext(`state.me={id:'u1',name:'Ana',role:'seller'};summary={seller:true,mine:{sales:2,incomeUSDT:'10.000000',costUSDT:'7.000000',profitUSDT:'3.000000',profitBOB:'39.000000',lastSaleAt:null}};page='overview';render();`,context);
+  assert.equal(document.querySelectorAll('nav button').length,4);assert.ok(!document.querySelector('nav').textContent.includes('Usuarios'));assert.ok(!document.querySelector('nav').textContent.includes('Capital'));
+  assert.ok(document.querySelector('main').textContent.includes('Tus ventas'));assert.equal(document.querySelector('#ai-toggle').hidden,true);
+  vm.runInContext(`page='sales';render();`,context);assert.equal(document.querySelector('[data-action="inventory-new"]'),null);assert.equal(document.querySelector('[data-action="reverse"]'),null);assert.equal(document.querySelector('#sale-user'),null);
+  vm.runInContext(`delete state.me;summary=${JSON.stringify(r)};page='overview';render();`,context);
   for(const call of ['saleForm()','moneyForm("transfer")','moneyForm("deposit")','financeForm("loan_receive")','financeForm("salary")','providerForm("tecno")','offerForm("seed-0")']){vm.runInContext(call,context);assert.equal(dialog.open,true);assert.ok(document.querySelector('#modal form'));assert.ok(document.querySelector('#modal button.primary'));}
   for(const call of ['balanceForm("bank")','clientForm()','clientsModal()','reviewProvider("tecno")']){vm.runInContext(call,context);assert.equal(dialog.open,true);}
   assert.equal(document.querySelector('#provider-frame').getAttribute('src'),'https://streamingtecno.com/');
