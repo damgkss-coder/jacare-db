@@ -1,9 +1,16 @@
 {
   "manifest_version": 3,
-  "name": "JACARE · enviar precios",
-  "version": "1.0.0",
-  "description": "Envía el texto visible (o lo seleccionado) de la página actual a la bandeja de JACARE STORE.",
-  "action": { "default_popup": "popup.html", "default_title": "Enviar a JACARE" },
-  "permissions": ["activeTab", "scripting", "storage"],
-  "optional_host_permissions": ["https://*/*"]
+  "name": "JACARE · sincronización de proveedores",
+  "version": "1.1.0",
+  "description": "Envía manualmente páginas y sincroniza el contenido visible de TecnoPlataformas mientras Brave está abierto.",
+  "action": { "default_popup": "popup.html", "default_title": "JACARE · proveedores" },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["activeTab", "scripting", "storage", "tabs"],
+  "host_permissions": ["https://tecnoplataformas.com/*", "https://www.tecnoplataformas.com/*"],
+  "optional_host_permissions": ["https://*/*"],
+  "content_scripts": [{
+    "matches": ["https://tecnoplataformas.com/*", "https://www.tecnoplataformas.com/*"],
+    "js": ["supplier-content.js"],
+    "run_at": "document_idle"
+  }]
 }

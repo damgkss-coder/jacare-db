@@ -1,10 +1,11 @@
 <!doctype html>
 <html lang="es"><head><meta charset="utf-8"><title>JACARE</title>
-<style>body{font:14px system-ui,sans-serif;width:320px;margin:12px;color:#1c1c1e}h1{font-size:16px;margin:0 0 8px}label{display:block;margin:8px 0 2px;font-size:12px;color:#555}input{width:100%;box-sizing:border-box;padding:6px}button{margin-top:10px;padding:8px 12px;width:100%;cursor:pointer}#status{margin-top:8px;font-size:13px;min-height:1.2em}.ok{color:#0a7d33}.err{color:#b00020}details{margin-top:10px}</style></head>
+<style>body{font:14px system-ui,sans-serif;width:330px;margin:12px;color:#1c1c1e}h1{font-size:16px;margin:0 0 8px}label{display:block;margin:8px 0 2px;font-size:12px;color:#555}input{width:100%;box-sizing:border-box;padding:6px}button{margin-top:10px;padding:8px 12px;width:100%;cursor:pointer}#status{margin-top:8px;font-size:13px;min-height:1.2em}.ok{color:#0a7d33}.err{color:#b00020}details{margin-top:10px}.toggle{display:flex;gap:8px;align-items:flex-start;margin:12px 0;font-size:13px}.toggle input{width:auto;margin-top:3px}</style></head>
 <body>
-<h1>Enviar a JACARE</h1>
+<h1>JACARE · proveedores</h1>
 <button id="send">Enviar esta página (o lo seleccionado)</button>
-<div id="status" role="status"></div>
+<label class="toggle"><input id="autoSync" type="checkbox"><span><b>Sincronizar TecnoPlataformas automáticamente</b><br>Revisa la página abierta cada minuto y envía solo cambios detectados.</span></label>
+<div id="status" role="status">La sincronización solo funciona mientras Brave esté abierto y la página del proveedor esté cargada.</div>
 <details id="cfg"><summary>Configuración</summary>
 <label for="url">Dirección de tu JACARE (https://…)</label><input id="url" placeholder="https://tu-app.onrender.com">
 <label for="token">Token de importación (IMPORT_TOKEN)</label><input id="token" type="password" autocomplete="off">

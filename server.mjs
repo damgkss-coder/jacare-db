@@ -126,6 +126,28 @@ export function makeServer(store,config){
         if(!admin&&(b.command?.type!=='sale'||b.command.loanId))return send(403,{error:'Los vendedores solo pueden registrar ventas.'});
         return send(200,await store.operation(b.command,label(b.key,100),me));
       }
+      if(p==='/api/offers/bulk'&&mutation){
+        const b=await body();
+        if(!admin)return forbid();
+        if(!Number.isInteger(b.revision))throw Error('Actualiza la página antes de guardar.');
+        if(!Array.isArray(b.offers)||!b.offers.length||b.offers.length>60)throw Error('Selecciona entre 1 y 60 ofertas.');
+        return send(200,await store.change('offers:bulk',b.revision,s=>{
+          const p2=s.providers.find(x=>x.id===b.providerId&&!x.archived);if(!p2)throw Error('Proveedor no disponible.');
+          let created=0,updated=0;
+          const key=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+          for(const raw of b.offers){
+            const product=String(raw.product||'').trim(),variant=String(raw.variant||'Por confirmar').trim();
+            if(!product)throw Error('Cada producto seleccionado necesita un nombre.');
+            const existing=s.offers.find(o=>!o.archived&&o.providerId===p2.id&&key(o.product)===key(product)&&key(o.variant)===key(variant));
+            const unit=['dias','meses','unico','pendiente'].includes(raw.unit)?raw.unit:'pendiente';
+            const duration=raw.duration===''||raw.duration==null?null:String(raw.duration);
+            const safeUnit=(['dias','meses'].includes(unit)&&!duration)?'pendiente':unit;
+            configure(s,'offer',{...raw,id:existing?.id||'',providerId:p2.id,product,variant,unit:safeUnit,duration:safeUnit==='pendiente'?'':duration});
+            if(existing)updated++;else created++;
+          }
+          return {ok:true,created,updated};
+        },me));
+      }
       if(p==='/api/config'&&mutation){
         const b=await body();if(!admin&&b.type!=='client')return forbid();
         if(admin&&!Number.isInteger(b.revision))throw Error('Actualiza la página antes de guardar.');

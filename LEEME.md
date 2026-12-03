@@ -31,7 +31,7 @@ Todo lo que entra queda **por confirmar** en «Observaciones» del distribuidor;
 1. **Pegar o subir una lista**: Distribuidores → *Importar lista*.
 2. **Canal público de Telegram**: en el distribuidor escribe el nombre del canal (solo si es público); en su ventana de conexión pulsa *Leer canal*. Lee los 40 mensajes recientes de la vista web pública; sin cuenta ni bot.
 3. **Bot de Telegram propio** (para reenviarle los mensajes de otros bots): crea el bot con @BotFather y define en Render `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (24+ caracteres al azar) y `TELEGRAM_OWNER_ID` (tu número de usuario de Telegram, p. ej. con @userinfobot; solo tú puedes alimentarlo). Después, Ajustes → *Conectar el bot*. Reenvíale los mensajes del proveedor y aparecen en la **bandeja** de Distribuidores. Un bot no puede leer los chats de otros bots: por eso se reenvía.
-4. **Extensión del navegador** (carpeta `extension/`): define `IMPORT_TOKEN` en Render (32+ caracteres al azar). En Chrome/Edge: `chrome://extensions` → modo desarrollador → *Cargar descomprimida* → carpeta `extension`. En su ventana pon la dirección de tu app y el token. En cualquier página (ya con tu sesión iniciada en el proveedor) pulsa *Enviar esta página*; si seleccionaste texto, envía solo eso. La extensión no guarda contraseñas de proveedores y solo tiene permiso sobre tu app.
+4. **Extensión del navegador** (carpeta `extension/`): define `IMPORT_TOKEN` en Render (32+ caracteres al azar). En Brave abre `brave://extensions` → activa *Modo de desarrollador* → *Cargar descomprimida* → selecciona la carpeta `extension`. En la ventana de JACARE configura la dirección de tu app y el token. Para TecnoPlataformas, inicia sesión normalmente en `https://tecnoplataformas.com/home` y activa *Sincronizar TecnoPlataformas automáticamente* en la extensión. Mientras Brave esté abierto y la página del proveedor permanezca cargada, la extensión revisa el texto visible cada minuto y envía a la bandeja solo cuando detecta cambios. También puedes usar *Enviar esta página* para una captura manual. La extensión no guarda contraseñas de proveedores ni realiza compras. La sincronización no funciona con Brave cerrado, no recorre por sí sola enlaces/páginas que no abras y puede requerir volver a iniciar sesión si el proveedor caduca la sesión.
 
 Límites: no se leen chats privados ni cuentas de Telegram, ni se inicia sesión en proveedores. La bandeja guarda los 30 elementos más recientes. Si cambias de modelo de Gemini, ajústalo en Ajustes.
 
@@ -99,3 +99,13 @@ Se verificaron SQL, rollback, reintentos, anulaciones, API local autenticada, bl
 Render Free puede suspenderse por inactividad; el primer acceso puede tardar. No guarda archivos persistentes, por lo que todas las escrituras usan Neon. Los planes gratuitos tienen cuotas y pueden cambiar. No se prometen disponibilidad permanente ni conservación indefinida: mantén las cuentas activas y backups descargados.
 
 Fuentes oficiales: https://render.com/docs/free · https://neon.com/docs/manage/accounts · https://ai.google.dev/gemini-api/docs/billing · https://ai.google.dev/gemini-api/docs/models
+
+## Importación masiva de ofertas (actualización)
+
+En Distribuidores, abre el proveedor que tiene ofertas pendientes y utiliza **Importar varias opciones**. La pantalla permite seleccionar o deseleccionar filas, corregir nombre, modalidad, precio, moneda y duración, y guardar el lote en una sola operación.
+
+- Solo se guardan las filas seleccionadas.
+- Los campos no informados (garantía, stock, perfiles y dispositivos) permanecen pendientes/vacíos; no se inventan datos.
+- Si ya existe una opción activa del mismo proveedor con el mismo producto y modalidad, se actualiza esa opción y se conserva el historial de precios en lugar de crear un duplicado.
+- La importación es una anotación de precio observado, no confirma stock propio ni ejecuta compras.
+- El endpoint exige sesión de administrador y revisión de versión para evitar escrituras con datos desactualizados.
