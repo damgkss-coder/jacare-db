@@ -46,6 +46,7 @@ export function configure(s,type,b,actor=null){
     let p=s.providers.find(p=>p.id===b.id);
     if(!p){if(s.providers.length>=100)throw Error('Límite de 100 proveedores.');p={id:randomUUID(),archived:false};s.providers.push(p);}
     const mode=b.paymentMode;if(!['prepago','directo_binance','sin_configurar'].includes(mode))throw Error('Regla de pago inválida.');
+    const oldUrl=p.url,oldLoginRequired=p.loginRequired;
     p.name=label(b.name);p.url=safeURL(b.url);p.loginRequired=Boolean(b.loginRequired);
     const channel=String(b.telegramChannel||'').trim().replace(/^https?:\/\/t\.me\/(s\/)?/i,'').replace(/^@/,'').replace(/\/.*$/,'');
     if(channel&&!CHANNEL.test(channel))throw Error('Canal de Telegram inválido: escribe solo el nombre público del canal (5 a 32 letras, números o guion bajo).');
@@ -61,7 +62,9 @@ export function configure(s,type,b,actor=null){
       const w=s.wallets.find(w=>w.id===b.walletId&&w.id!=='loan-petty'&&w.currency==='USDT'&&!w.archived);
       if(!w)throw Error('Selecciona una billetera USDT para el pago directo.');p.walletId=w.id;
     }else p.walletId='';
-    p.scan={status:'manual',message:'Requiere revisión manual. No hay sesión autenticada.'};return;
+    if(!p.scan||(p.scan.status==='public'&&!p.scan.candidates?.length&&(p.url!==oldUrl||p.loginRequired!==oldLoginRequired)))p.scan={status:'manual',message:'Requiere revisión manual. No hay sesión autenticada.'};
+    if(p.url!==oldUrl||p.loginRequired!==oldLoginRequired)delete p.publicScan;
+    return;
   }
   if(type==='offer'){
     const existing=s.offers.find(o=>o.id===b.id);
