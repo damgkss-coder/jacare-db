@@ -23,6 +23,10 @@ services:
         value: Administrador
       - key: IMPORT_TOKEN
         sync: false
+      - key: CANBOSO_API_KEY
+        sync: false
+      - key: CANBOSO_API_BASE_URL
+        value: https://canboso.com
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: TELEGRAM_WEBHOOK_SECRET

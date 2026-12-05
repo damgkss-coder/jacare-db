@@ -100,6 +100,34 @@ Render Free puede suspenderse por inactividad; el primer acceso puede tardar. No
 
 Fuentes oficiales: https://render.com/docs/free · https://neon.com/docs/manage/accounts · https://ai.google.dev/gemini-api/docs/billing · https://ai.google.dev/gemini-api/docs/models
 
+## Centro de integraciones API (configuración desde JACARE)
+
+En Ajustes → Centro de integraciones puedes registrar proveedores con una API REST sin editar el código para cada alta. El formulario solicita:
+- Nombre y dominio base HTTPS público.
+- Método de autenticación: clave en parámetro de consulta, encabezado personalizado o Bearer.
+- Endpoints GET de catálogo y, opcionalmente, de saldo.
+- Ruta JSON donde viene la lista (admite rutas anidadas como `data.items`).
+- Rutas de campos JSON para ID, nombre, descripción, precio, stock y moneda.
+- Clave API, que se cifra en servidor con AES-256-GCM y `SESSION_SECRET`.
+
+El formulario viene precargado con los datos conocidos de Canboso. Para otros proveedores debes reemplazar cada ruta y método con los datos de su documentación. Después pulsa Guardar conexión cifrada, Probar y, finalmente, sincronizar con un distribuidor existente de JACARE. El resultado entra como observación por confirmar.
+
+**Límites:** esta plantilla genérica solo admite APIs REST con respuestas JSON y consultas GET para catálogo/saldo. No soporta todavía OAuth, firmas HMAC, tokens que caducan/renuevan, paginación, filtros especiales, GraphQL, SOAP ni APIs que exigen parámetros POST. Si el proveedor usa uno de esos mecanismos, necesita un adaptador específico. No pegues una clave en el campo si no conoces su método de autenticación.
+
+## API directa de Canboso (integración inicial de solo lectura)
+
+La integración inicial consulta el catálogo y el saldo de Canboso Buyer API desde el backend, sin exponer la clave al navegador y sin ejecutar compras.
+
+1. Si compartiste una clave en un chat o captura, revócala y genera una nueva. La variable `CANBOSO_API_KEY` en Render queda como alternativa, pero no es necesaria si guardas la clave desde el panel.
+2. En JACARE → Ajustes → Centro de integraciones pega la clave nueva y pulsa **Guardar clave de forma segura**. El backend la cifra con AES-256-GCM usando `SESSION_SECRET` antes de guardarla en PostgreSQL; el navegador nunca recibe la clave guardada.
+3. Pulsa **Probar conexión y saldo**. Esta acción consulta productos y saldo, sin ejecutar compras.
+4. En Distribuidores crea un proveedor llamado **Canboso** si todavía no existe. Después selecciónalo en Centro de integraciones y pulsa **Sincronizar catálogo**.
+5. Los resultados aparecen en Distribuidores → Observaciones por confirmar. Usa Importar varias opciones para revisar y guardar los productos.
+
+La integración consulta `GET /api/v2/telegram-buyer/products?key=...` y `GET /api/v2/telegram-buyer/balance?key=...`. La respuesta de productos se normaliza usando los campos conocidos de la API (`_id`, `product_name`, `description`, `walletCurrency`, `walletPricing`, `usdPricing` y `stats.available`). Los precios en monedas no compatibles quedan pendientes; no se convierten por suposición. El saldo solo se consulta para verificar la cuenta y no modifica las billeteras contables de JACARE.
+
+**Alcance actual:** solo lectura. El endpoint de compra no está conectado y no se envían compras ni se descuenta saldo de Canboso. Stock externo queda como observación de proveedor y nunca se transforma en inventario propio automáticamente. La credencial se cifra con `SESSION_SECRET`; si cambias esa variable, las claves guardadas dejarán de poder descifrarse. Conserva la misma variable al desplegar nuevas versiones. La respuesta real y todos los campos opcionales deben confirmarse con la cuenta del usuario antes de ampliar el conector.
+
 ## Importación masiva de ofertas (actualización)
 
 En Distribuidores, abre el proveedor que tiene ofertas pendientes y utiliza **Importar varias opciones**. La pantalla permite seleccionar o deseleccionar filas, corregir nombre, modalidad, precio, moneda y duración, y guardar el lote en una sola operación.
