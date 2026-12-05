@@ -2,7 +2,9 @@ const get = id => document.getElementById(id);
 const [catalog, status, search, category, mode, cart, details, title, body] =
   ['catalog','status','search','category','mode','cart','details','details-title','detail-body'].map(get);
 const picked = new Map(), variants = new Map();
-let listings = [], loaded = false;
+let listings = [], loaded = false, preview = false, order;
+const previewDialog=get('preview-checkout'), checkoutOpen=get('preview-checkout-open');
+const steps=['Pedido de prueba creado','Confirmación simulada','Entrega simulada'];
 const availability = {
   available:'Stock propio',
   unavailable:'Sin stock propio',
@@ -37,6 +39,7 @@ function focusAction(key) {
 function renderCart() {
   cart.replaceChildren();
   const chosen=[...picked.values()], n=chosen.length;
+  checkoutOpen.disabled=!preview||!n;
   get('badge').textContent=String(n);
   get('mobile-order').hidden=!n;
   document.body.classList.toggle('with-mobile-order',Boolean(n));
@@ -111,6 +114,35 @@ function render() {
   });
   catalog.replaceChildren(...articles);
 }
+function renderTracking(){
+  get('preview-tracking').textContent=order?order.reference+' · '+steps[order.step]:'Sin pedido en esta visita.';
+  get('preview-advance').hidden=!order||order.step>=steps.length-1;
+}
+checkoutOpen.addEventListener('click',()=>{
+  if(!preview||!picked.size)return;
+  const selected=[...picked.values()];
+  get('preview-summary').replaceChildren(...selected.map(p=>make('li',service(p)+' · '+variant(p)+' · '+price(p))));
+  const totals=new Map();
+  for(const p of selected){
+    const [whole,fraction='']=String(p.price).split('.');
+    const micros=BigInt(whole)*1000000n+BigInt(fraction.padEnd(6,'0'));
+    totals.set(p.currency,(totals.get(p.currency)||0n)+micros);
+  }
+  get('preview-total').textContent='Total de prueba: '+[...totals].map(([currency,total])=>{
+    const whole=(total/1000000n).toLocaleString('es-BO');
+    const fraction=String(total%1000000n).padStart(6,'0').replace(/0+$/,'').padEnd(2,'0');
+    return (currency==='BOB'?'Bs ':'')+whole+','+fraction+(currency==='BOB'?'':' '+currency);
+  }).join(' + ');
+  previewDialog.showModal();
+});
+get('preview-create').addEventListener('click',()=>{
+  if(!preview||!previewDialog.open||!picked.size)return;
+  order={reference:'DEMO-'+globalThis.crypto.randomUUID().slice(0,8).toUpperCase(),step:0};
+  previewDialog.close();picked.clear();renderCart();render();renderTracking();get('selection-title').focus();
+});
+get('preview-advance').addEventListener('click',()=>{
+  if(preview&&order&&order.step<steps.length-1){order.step++;renderTracking();}
+});
 search.addEventListener('input',render);category.addEventListener('change',render);mode.addEventListener('change',render);
 get('mobile-order-open').addEventListener('click',()=>get('selection-title').focus({preventScroll:true}));
 renderCart();
@@ -120,10 +152,15 @@ try {
   const payload=await response.json();
   if(!Array.isArray(payload.listings))throw Error('catálogo no válido');
   listings=payload.listings.filter(p=>p&&asText(p.name)&&asText(p.id)&&Object.hasOwn(availability,p.availability)&&
-    ['stock','on_request'].includes(p.mode)&&['BOB','USD','USDT'].includes(p.currency)&&Number.isFinite(Number(p.price))&&Number(p.price)>0)
+    ['stock','on_request'].includes(p.mode)&&['BOB','USD','USDT'].includes(p.currency)&&/^(?:0|[1-9][0-9]{0,7})(?:\.[0-9]{1,6})?$/.test(String(p.price))&&Number(p.price)>0)
     .map(p=>({...p,category:asText(p.category)||'Otros',description:asText(p.description),durationText:asText(p.durationText),guarantee:asText(p.guarantee)}));
   for(const value of [...new Set(listings.map(p=>p.category))].filter(Boolean).sort((a,b)=>a.localeCompare(b,'es'))){
     const option=make('option',value);option.value=value;category.append(option);
+  }
+  preview=payload.mode==='preview';
+  if(preview){
+    get('shop-notice').textContent='Vista de prueba pública. '+(payload.examples?'El catálogo muestra productos, stock y precios ficticios. ':'Los productos publicados son solo para consulta. ')+'No se cobran ni entregan productos.';
+    get('preview-order').hidden=false;renderCart();renderTracking();
   }
   loaded=true;render();
 } catch {

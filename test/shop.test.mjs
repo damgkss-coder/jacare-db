@@ -111,3 +111,33 @@ test('interfaz: busca, abre detalles y cambia una selección solo local',async()
     delete globalThis.document;globalThis.fetch=originalFetch;
   }
 });
+
+test('previsualización pública: ejemplos aislados y solo fichas expresamente publicadas',async(t)=>{
+  const store=new MemoryStore();store.state.shop={listings:[{...stock,id:'draft',published:false}]};
+  const initial=structuredClone(store.state);
+  const cfg={origin:'http://127.0.0.1',password:'password-sintetico-123456',secret:'secreto-sintetico-no-se-usa-en-produccion',shopEnabled:false,shopPreview:true};
+  const server=makeServer(store,cfg);
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  cfg.origin+=':'+server.address().port;
+  const page=await fetch(cfg.origin+'/shop');
+  assert.equal(page.status,200);
+  assert.equal(page.headers.get('x-robots-tag'),'noindex, nofollow');
+  const read=()=>fetch(cfg.origin+'/api/shop/catalog').then(r=>r.json());
+  const examples=await read();
+  assert.equal(examples.mode,'preview');
+  assert.equal(examples.examples,true);
+  assert.equal(examples.listings.length,5);
+  assert.ok(examples.listings.every(p=>p.id.startsWith('demo-')));
+  assert.doesNotMatch(JSON.stringify(examples),/SYNTHETIC_NON_PUBLIC|Servicio Sintético/);
+  assert.equal((await fetch(cfg.origin+'/api/state')).status,401);
+  assert.equal((await fetch(cfg.origin+'/api/shop/admin')).status,401);
+  for(const p of ['/api/shop/demo/order','/api/shop/demo/pay'])
+    assert.equal((await fetch(cfg.origin+p,{method:'POST'})).status,404);
+  assert.deepEqual(store.state,initial);
+  store.state.shop.listings.push(stock);
+  const actual=await read();
+  assert.equal(actual.examples,false);
+  assert.deepEqual(actual.listings.map(p=>p.id),['demo-stock']);
+  assert.doesNotMatch(JSON.stringify(actual),/SYNTHETIC_NON_PUBLIC|internal-provider|draft/);
+});

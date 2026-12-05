@@ -25,7 +25,7 @@
       <div class="hero-mark" aria-hidden="true"><img src="/logo.png" alt=""></div>
       <span class="hero-label" aria-hidden="true">JACARE / DIGITAL DROP</span>
     </section>
-    <p class="notice">Esta vista no recibe pagos ni crea pedidos. Los planes bajo pedido requieren confirmar disponibilidad.</p>
+    <p id="shop-notice" class="notice">Esta vista no recibe pagos ni crea pedidos. Los planes bajo pedido requieren confirmar disponibilidad.</p>
     <div class="layout">
       <section id="catalogo" aria-labelledby="catalog-title">
         <div class="heading"><div><p class="eyebrow">PLANES DIGITALES</p><h2 id="catalog-title">Explora los servicios</h2></div><span id="status" role="status">Cargando catálogo…</span></div>
@@ -40,12 +40,26 @@
         <p class="eyebrow">TU LISTA</p><h2 id="selection-title" tabindex="-1">Mi selección</h2>
         <p class="muted">Esta lista es temporal. No reserva stock, no genera pedidos y no acepta pagos.</p>
         <ul id="cart" class="selection-list"></ul>
+        <section id="preview-order" hidden aria-labelledby="preview-order-title">
+          <h3 id="preview-order-title">Pedido de prueba</h3>
+          <p class="muted">No introduzcas datos personales. Nada se envía ni se guarda en JACARE STORE.</p>
+          <button id="preview-checkout-open" class="primary" type="button" disabled>Ir al checkout de prueba</button>
+          <div id="preview-tracking" class="preview-tracking" role="status"></div>
+          <button id="preview-advance" class="secondary" type="button" hidden>Simular siguiente paso</button>
+        </section>
         <p id="selection-feedback" class="sr-only" role="status"></p>
       </aside>
     </div>
     <dialog id="details" aria-labelledby="details-title">
       <form method="dialog"><button class="secondary" type="submit">Cerrar</button></form>
       <p class="eyebrow">FICHA DEL PRODUCTO</p><h2 id="details-title"></h2><div id="detail-body"></div>
+    </dialog>
+    <dialog id="preview-checkout" aria-labelledby="preview-checkout-title">
+      <form method="dialog"><button class="secondary" type="submit">Cerrar</button></form>
+      <p class="eyebrow">SIMULACIÓN</p><h2 id="preview-checkout-title">Checkout de prueba</h2>
+      <ul id="preview-summary"></ul><p id="preview-total"></p>
+      <p class="muted">Esto no cobra, reserva ni envía productos.</p>
+      <button id="preview-create" class="primary" type="button">Crear pedido de prueba</button>
     </dialog>
     <noscript><p>Activa JavaScript para consultar el catálogo.</p></noscript>
   </main>

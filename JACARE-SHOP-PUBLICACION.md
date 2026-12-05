@@ -15,3 +15,13 @@
 3. Sincronizar primero un piloto y generar borradores. Revisar derechos de reventa, modalidades, vigencia, garantía y precio final. La referencia de cambio protegida permite calcular el precio fuera de esta vista pública, pero no se publica costo ni se infiere margen.
 4. Acordar una primera selección de fichas con precio final. Solo con autorización para el cambio de producción, desplegar la versión revisada y habilitar `PUBLIC_SHOP_ENABLED=true` en el servicio Render existente. Verificar el catálogo como visitante y comprobar que el panel siga requiriendo inicio de sesión.
 5. Para retirar temporalmente la tienda sin borrar fichas, deshabilitar `PUBLIC_SHOP_ENABLED` tras la aprobación correspondiente. Nunca conectar el botón de pago simulado con dinero o stock reales.
+
+## Vista pública para probar
+
+`PUBLIC_SHOP_PREVIEW=true` abre `/shop` en modo de prueba sin cambiar
+`PUBLIC_SHOP_ENABLED`. Muestra el catálogo apto para publicación; si no hay
+fichas publicadas, muestra ejemplos rotulados como ficticios. Nunca convierte
+borradores en fichas públicas. La vista solicita no indexación. Checkout,
+referencia y seguimiento son simulados y temporales en la pestaña: no piden
+datos personales, no escriben en PostgreSQL ni llaman a bancos o proveedores.
+Para cerrarla, desactivar `PUBLIC_SHOP_PREVIEW` y aplicar la configuración.
