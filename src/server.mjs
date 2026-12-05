@@ -12,6 +12,7 @@ import { report,csv,userSummaries } from './analytics.mjs';
 import { ADMIN_ID,publicUser,normalizeUsername,checkPassword,hashPassword,verifyPassword } from './users.mjs';
 import { isAdmin,scopeState,canSeeAccount,operationsOf } from './scope.mjs';
 import { randomUUID,createHash,timingSafeEqual } from 'node:crypto';
+import { sealIntegrationSecret,openIntegrationSecret } from './integration-secrets.mjs';
 import { extractOffers,fetchChannel,channelText,CHANNEL } from './importer.mjs';
 import { scanProvider } from './providers.mjs';
 import { createCanbosoClient } from './canboso.mjs';
@@ -87,7 +88,7 @@ export function makeServer(store,config){
       if(p==='/api/state'&&req.method==='GET'){
         const s=scopeState(me,await store.read(admin?null:me.id));
         const users=admin?(await store.listUsers()).map(u=>({id:u.id,name:u.name,username:u.username,active:u.active!==false})):[];
-        return send(200,{...s,accounts:(s.accounts||[]).map(publicAccount),me:{id:me.id,username:me.username,name:me.name,role:me.role},users,version:'4.9.0',demo:!!config.demo,aiEnabled:admin&&!!(config.aiEnabled&&config.apiKey),integrations:admin?{telegramBot:!!(config.telegramToken&&config.telegramSecret&&config.telegramOwnerId),extension:!!config.importToken,canboso:!!config.canbosoApiKey}:{}});
+        return send(200,{...s,accounts:(s.accounts||[]).map(publicAccount),me:{id:me.id,username:me.username,name:me.name,role:me.role},users,version:'4.9.0',demo:!!config.demo,aiEnabled:admin&&!!(config.aiEnabled&&config.apiKey),integrations:admin?{telegramBot:!!(config.telegramToken&&config.telegramSecret&&config.telegramOwnerId),extension:!!config.importToken,canboso:!!(config.canbosoApiKey||s.settings?.integrations?.canboso?.secret),canbosoUpdatedAt:s.settings?.integrations?.canboso?.updatedAt||null}:{}});
       }
       if(p==='/api/accounts/import-sales'&&mutation){
         return send(200,await store.change('accounts:import',null,async(s,c)=>{
@@ -184,12 +185,32 @@ export function makeServer(store,config){
         const b=await body();if(typeof b.id!=='string')throw Error('Usuario no encontrado.');
         await store.updateUser(b.id,u=>({...u,active:b.active===true}));return send(200,{ok:true});
       }
+      if(p==='/api/integrations/canboso/save'&&mutation){
+        const b=await body(),apiKey=String(b.apiKey||'').trim();
+        if(apiKey.length<16||apiKey.length>500)throw Error('La clave API no parece válida. Revisa el valor e inténtalo de nuevo.');
+        const sealed=sealIntegrationSecret(apiKey,config.secret);
+        await store.change('integration:canboso:save',null,s=>{
+          s.settings??={};s.settings.integrations??={};
+          s.settings.integrations.canboso={secret:sealed,updatedAt:new Date().toISOString()};
+        },me);
+        return send(200,{ok:true,configured:true});
+      }
+      if(p==='/api/integrations/canboso/test'&&mutation){
+        const s=await store.read(),saved=s.settings?.integrations?.canboso?.secret;
+        const apiKey=saved?openIntegrationSecret(saved,config.secret):config.canbosoApiKey;
+        if(!apiKey)throw Error('Primero guarda la clave API de Canboso.');
+        const client=createCanbosoClient({apiKey,baseUrl:config.canbosoBaseUrl});
+        const products=await client.products(),balance=await client.balance();
+        return send(200,{ok:true,productCount:products.length,balance});
+      }
       if(p==='/api/canboso/sync'&&mutation){
-        if(!config.canbosoApiKey)throw Error('Configura CANBOSO_API_KEY en Render antes de conectar Canboso.');
-        const b=await body(),s=await store.read(),provider=s.providers.find(x=>x.id===b.providerId&&!x.archived);
+        const b=await body(),s=await store.read(),savedKey=s.settings?.integrations?.canboso?.secret;
+        const apiKey=savedKey?openIntegrationSecret(savedKey,config.secret):config.canbosoApiKey;
+        if(!apiKey)throw Error('Guarda primero la clave API de Canboso en Ajustes → Centro de integraciones.');
+        const provider=s.providers.find(x=>x.id===b.providerId&&!x.archived);
         if(!provider)throw Error('Selecciona primero el distribuidor Canboso en el formulario.');
         if(!/canboso/i.test(provider.name))throw Error('El distribuidor seleccionado debe ser Canboso. Crea o renombra ese distribuidor en Distribuidores.');
-        const client=createCanbosoClient({apiKey:config.canbosoApiKey,baseUrl:config.canbosoBaseUrl});
+        const client=createCanbosoClient({apiKey,baseUrl:config.canbosoBaseUrl});
         const candidates=await client.products();
         if(!candidates.length)throw Error('Canboso respondió sin productos disponibles.');
         await setScan(provider.id,'Catálogo recibido directamente desde Canboso Buyer API. '+candidates.length+' productos observados. Los campos están pendientes de revisión; no se realizaron compras.',candidates);
