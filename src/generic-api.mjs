@@ -34,7 +34,7 @@ function field(value,defaultValue){return clean(value||defaultValue,120);}
 export function normalizeGenericProduct(raw,mapping,providerName){
  const id=clean(getPath(raw,mapping.id),180),name=clean(getPath(raw,mapping.name),150);
  if(!name)return null;
- const rawPrice=getPath(raw,mapping.price),n=Number(rawPrice),price=rawPrice!==null&&rawPrice!==undefined&&rawPrice!==''&&Number.isFinite(n)&&n>0&&n<1e9?String(Math.round(n*1e6)/1e6):null;
+ const rawPrice=getPath(raw,mapping.price),n=Number(rawPrice);let price=rawPrice!==null&&rawPrice!==undefined&&rawPrice!==''&&Number.isFinite(n)&&n>0&&n<1e9?String(Math.round(n*1e6)/1e6):null;
  const currency= mapping.currencyMode==='field'?clean(getPath(raw,mapping.currency),12).toUpperCase():mapping.currencyMode;
  const validCurrency=['USD','USDT','BOB','CREDIT'].includes(currency)?currency:null;
  if(!validCurrency)price=null;
