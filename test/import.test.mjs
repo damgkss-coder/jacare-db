@@ -88,5 +88,11 @@ test('Centro de integraciones: guarda clave cifrada, prueba Canboso y no devuelv
   assert.equal(JSON.stringify(state).includes('integrations:{"canboso"'),false);
   const tested=await admin.call('integrations/canboso/test',{});assert.equal(tested.status,200);
   const result=await tested.json();assert.equal(result.productCount,1);assert.equal(result.balance.balance,100);
+  const initial=await admin.json('state'),provider=initial.providers[0];
+  await admin.call('config',{type:'provider',revision:initial.revision,data:{id:provider.id,name:'Canboso',url:'https://canboso.com',paymentMode:'sin_configurar',currency:'USDT',commissionPct:'0',commissionKnown:false,loginRequired:false,telegramChannel:''}});
+  const synced=await admin.call('canboso/sync',{providerId:provider.id});assert.equal(synced.status,200);
+  const syncedState=await admin.json('state'),canboso=syncedState.providers.find(p=>p.id===provider.id);
+  assert.equal(canboso.scan.candidates.length,1);assert.equal(canboso.scan.candidates[0].stock,'8');
+
  }finally{await app.close();}
 });
