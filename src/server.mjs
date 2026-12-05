@@ -16,6 +16,7 @@ import { sealIntegrationSecret,openIntegrationSecret } from './integration-secre
 import { extractOffers,fetchChannel,channelText,CHANNEL } from './importer.mjs';
 import { scanProvider } from './providers.mjs';
 import { createCanbosoClient } from './canboso.mjs';
+import { createGenericApiClient,validateGenericConfig } from './generic-api.mjs';
 import { validateBackup } from './validation.mjs';
 const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/account-messages.js',['account-messages.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/logo.png',['logo.png','image/png']]]);
 export function makeServer(store,config){
@@ -87,10 +88,12 @@ export function makeServer(store,config){
       if(p==='/api/binance'&&req.method==='GET')return send(200,await quote());
       if(p==='/api/state'&&req.method==='GET'){
         const s=scopeState(me,await store.read(admin?null:me.id));
-        const canbosoConfigured=admin&&!!(config.canbosoApiKey||s.settings?.integrations?.canboso?.secret),canbosoUpdatedAt=s.settings?.integrations?.canboso?.updatedAt||null;
+        const integrationConfigs=s.settings?.integrations||{};
+        const canbosoConfigured=admin&&!!(config.canbosoApiKey||integrationConfigs.canboso?.secret),canbosoUpdatedAt=integrationConfigs.canboso?.updatedAt||null;
+        const genericProviders=admin?Object.values(integrationConfigs.providers||{}).map(x=>({id:x.id,name:x.name,baseUrl:x.baseUrl,authMode:x.authMode,productPath:x.productPath,balancePath:x.balancePath,updatedAt:x.updatedAt,configured:!!x.secret})):[];
         if(s.settings?.integrations)delete s.settings.integrations;
         const users=admin?(await store.listUsers()).map(u=>({id:u.id,name:u.name,username:u.username,active:u.active!==false})):[];
-        return send(200,{...s,accounts:(s.accounts||[]).map(publicAccount),me:{id:me.id,username:me.username,name:me.name,role:me.role},users,version:'4.9.0',demo:!!config.demo,aiEnabled:admin&&!!(config.aiEnabled&&config.apiKey),integrations:admin?{telegramBot:!!(config.telegramToken&&config.telegramSecret&&config.telegramOwnerId),extension:!!config.importToken,canboso:canbosoConfigured,canbosoUpdatedAt}:{}});
+        return send(200,{...s,accounts:(s.accounts||[]).map(publicAccount),me:{id:me.id,username:me.username,name:me.name,role:me.role},users,version:'4.9.0',demo:!!config.demo,aiEnabled:admin&&!!(config.aiEnabled&&config.apiKey),integrations:admin?{telegramBot:!!(config.telegramToken&&config.telegramSecret&&config.telegramOwnerId),extension:!!config.importToken,canboso:canbosoConfigured,canbosoUpdatedAt,genericProviders}:{}});
       }
       if(p==='/api/accounts/import-sales'&&mutation){
         return send(200,await store.change('accounts:import',null,async(s,c)=>{
@@ -186,6 +189,36 @@ export function makeServer(store,config){
       if(p==='/api/users/active'&&mutation){
         const b=await body();if(typeof b.id!=='string')throw Error('Usuario no encontrado.');
         await store.updateUser(b.id,u=>({...u,active:b.active===true}));return send(200,{ok:true});
+      }
+      if(p==='/api/integrations/generic/save'&&mutation){
+        const b=await body(),apiKey=String(b.apiKey||'').trim();
+        if(apiKey.length<8||apiKey.length>1000)throw Error('Introduce una clave API válida (8 a 1000 caracteres).');
+        const settings=validateGenericConfig(b),sealed=sealIntegrationSecret(apiKey,config.secret);
+        const id=String(b.id||randomUUID());
+        await store.change('integration:generic:save',null,s=>{
+          s.settings??={};s.settings.integrations??={};s.settings.integrations.providers??={};
+          const previous=s.settings.integrations.providers[id]||{};
+          s.settings.integrations.providers[id]={...settings,id,secret:sealed,updatedAt:new Date().toISOString(),createdAt:previous.createdAt||new Date().toISOString()};
+        },me);
+        return send(200,{ok:true,id,name:settings.name});
+      }
+      if(p==='/api/integrations/generic/test'&&mutation){
+        const b=await body(),s=await store.read(),settings=s.settings?.integrations?.providers?.[String(b.id||'')];
+        if(!settings?.secret)throw Error('Guarda primero la configuración y la clave API.');
+        const apiKey=openIntegrationSecret(settings.secret,config.secret),client=createGenericApiClient({settings,apiKey});
+        const products=await client.products(),balance=await client.balance();
+        return send(200,{ok:true,productCount:products.length,balance});
+      }
+      if(p==='/api/integrations/generic/sync'&&mutation){
+        const b=await body(),s=await store.read(),settings=s.settings?.integrations?.providers?.[String(b.integrationId||'')];
+        if(!settings?.secret)throw Error('No se encontró la integración guardada.');
+        const provider=s.providers.find(x=>x.id===b.providerId&&!x.archived);
+        if(!provider)throw Error('Selecciona el distribuidor existente en JACARE.');
+        const apiKey=openIntegrationSecret(settings.secret,config.secret),client=createGenericApiClient({settings,apiKey});
+        const candidates=await client.products();
+        if(!candidates.length)throw Error('La API respondió sin productos normalizables.');
+        await setScan(provider.id,'Catálogo recibido mediante la API de '+settings.name+'. '+candidates.length+' productos observados. Revisa antes de importar; no se realizaron compras.',candidates);
+        return send(200,{ok:true,count:candidates.length});
       }
       if(p==='/api/integrations/canboso/save'&&mutation){
         const b=await body(),apiKey=String(b.apiKey||'').trim();
