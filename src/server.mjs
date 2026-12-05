@@ -87,8 +87,10 @@ export function makeServer(store,config){
       if(p==='/api/binance'&&req.method==='GET')return send(200,await quote());
       if(p==='/api/state'&&req.method==='GET'){
         const s=scopeState(me,await store.read(admin?null:me.id));
+        const canbosoConfigured=admin&&!!(config.canbosoApiKey||s.settings?.integrations?.canboso?.secret),canbosoUpdatedAt=s.settings?.integrations?.canboso?.updatedAt||null;
+        if(s.settings?.integrations)delete s.settings.integrations;
         const users=admin?(await store.listUsers()).map(u=>({id:u.id,name:u.name,username:u.username,active:u.active!==false})):[];
-        return send(200,{...s,accounts:(s.accounts||[]).map(publicAccount),me:{id:me.id,username:me.username,name:me.name,role:me.role},users,version:'4.9.0',demo:!!config.demo,aiEnabled:admin&&!!(config.aiEnabled&&config.apiKey),integrations:admin?{telegramBot:!!(config.telegramToken&&config.telegramSecret&&config.telegramOwnerId),extension:!!config.importToken,canboso:!!(config.canbosoApiKey||s.settings?.integrations?.canboso?.secret),canbosoUpdatedAt:s.settings?.integrations?.canboso?.updatedAt||null}:{}});
+        return send(200,{...s,accounts:(s.accounts||[]).map(publicAccount),me:{id:me.id,username:me.username,name:me.name,role:me.role},users,version:'4.9.0',demo:!!config.demo,aiEnabled:admin&&!!(config.aiEnabled&&config.apiKey),integrations:admin?{telegramBot:!!(config.telegramToken&&config.telegramSecret&&config.telegramOwnerId),extension:!!config.importToken,canboso:canbosoConfigured,canbosoUpdatedAt}:{}});
       }
       if(p==='/api/accounts/import-sales'&&mutation){
         return send(200,await store.change('accounts:import',null,async(s,c)=>{
