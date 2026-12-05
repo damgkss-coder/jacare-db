@@ -1,7 +1,8 @@
 import {parseHTML} from 'linkedom';
+import {publicProductUrl} from './offer-links.mjs';
 // Conector HTTP ligero: solo dominios conocidos, sin navegador permanente ni credenciales.
 // JSON-LD produce candidatos para revisar, nunca inventa duración, garantía o stock.
-const allowed = new Set(['streamingtecno.com','gudfy.com','provstreaming.vendraly.com','www.discountzar.com','premium-latam-31.marketflixmedia.com']);
+const allowed = new Set(['streamingtecno.com','gudfy.com','provstreaming.vendraly.com','www.discountzar.com','premium-latam-31.marketflixmedia.com','cuentasbo.com','www.cuentasbo.com','www.aflixamarketplace.com','aflixamarketplace.com']);
 export function extractSiteCards(html,source){
   const host=new URL(source).hostname,{document}=parseHTML(html),rows=[];
   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
@@ -15,15 +16,17 @@ export function extractSiteCards(html,source){
     const plan=chips.find(c=>/\b\d+\s*(mes|día|dia|año)/i.test(c))||'';
     const access=text(card,'.mp-offer-type'),guarantee=text(card,'.mp-mod-warranty')||'Por confirmar';
     const from=/desde/i.test(priceText);
-    rows.push({product:product.slice(0,150),price:from?null:match[1].replace(',','.'),priceLabel:priceText,currency:'USD',url:new URL(relative,source).href,variant:clean(access+' · '+plan).slice(0,150),...duration(plan),guarantee,stock:null,seller:text(card,'.mp-card-seller-link'),profiles:null,devices:null,notes:(from?'Precio desde: no es un precio unitario confirmado. ':'')+chips.join(' · ')});
+    const url=publicProductUrl(relative,source);if(!url)continue;
+    rows.push({product:product.slice(0,150),price:from?null:match[1].replace(',','.'),priceLabel:priceText,currency:'USD',url,variant:clean(access+' · '+plan).slice(0,150),...duration(plan),guarantee,stock:null,seller:text(card,'.mp-card-seller-link'),profiles:null,devices:null,notes:(from?'Precio desde: no es un precio unitario confirmado. ':'')+chips.join(' · ')});
   }
   if(host==='premium-latam-31.marketflixmedia.com')for(const priceEl of document.querySelectorAll('.fs-15 .text-primary')){
     const match=clean(priceEl.textContent).match(/^(\d+(?:,\d{1,2})?)\s*Bs$/i);if(!match)continue;
     const card=priceEl.parentElement.parentElement,a=card.querySelector('h3 a[href*="/product/"]');if(!a)continue;
+    const url=publicProductUrl(a.getAttribute('href'),source);if(!url)continue;
     const name=clean(a.textContent),simple=name.normalize('NFD').replace(/[\u0300-\u036f]/g,'');
     const warranty=simple.match(/garantia\s*(\d+\s*(?:dias|dia|meses|mes|anos|ano))/i);
     const servicePart=simple.split(/garantia/i)[0];
-    rows.push({product:name.slice(0,150),variant:name.slice(0,150),price:match[1].replace(',','.'),currency:'BOB',url:new URL(a.getAttribute('href'),source).href,...duration(servicePart),guarantee:warranty?warranty[1]:'Por confirmar',stock:null,seller:text(card,'a[href*="/shop/"]'),profiles:null,devices:null,notes:'Observación de la página pública indicada. Confirmar disponibilidad y condiciones antes de comprar.'});
+    rows.push({product:name.slice(0,150),variant:name.slice(0,150),price:match[1].replace(',','.'),currency:'BOB',url,...duration(servicePart),guarantee:warranty?warranty[1]:'Por confirmar',stock:null,seller:text(card,'a[href*="/shop/"]'),profiles:null,devices:null,notes:'Observación de la página pública indicada. Confirmar disponibilidad y condiciones antes de comprar.'});
   }
   return rows.slice(0,80);
 }
@@ -35,7 +38,12 @@ export function extractProducts(html,source){
     if([v['@type']].flat().includes('Product')&&typeof v.name==='string'){
       for(const offer of [v.offers].flat().filter(Boolean)){
         if(!/^\d+(\.\d{1,6})?$/.test(String(offer.price))||!['BOB','USD','USDT'].includes(offer.priceCurrency))continue;
-        found.push({product:v.name.slice(0,150),price:String(offer.price),currency:offer.priceCurrency,url:source,variant:'Por confirmar',guarantee:'Por confirmar',stock:null});
+        const productUrl=publicProductUrl(v.url,source)||publicProductUrl(offer.url,source)||publicProductUrl(source,source);
+        const purchaseUrl=publicProductUrl(offer.url,source);
+        const a=typeof offer.availability==='string'?offer.availability.match(/^https?:\/\/schema\.org\/(InStock|OutOfStock|SoldOut|Discontinued)$/i)?.[1]?.toLowerCase():null;
+        const availabilitySignal=a==='instock'?'available':a==='outofstock'||a==='soldout'?'out_of_stock':a==='discontinued'?'unavailable':null;
+        const variant=typeof v.model==='string'?v.model.slice(0,150):'Por confirmar';
+        found.push({product:v.name.slice(0,150),price:String(offer.price),currency:offer.priceCurrency,url:productUrl||source,purchaseUrl:purchaseUrl===productUrl?'':purchaseUrl,variant,guarantee:'Por confirmar',stock:null,availabilitySignal:productUrl?availabilitySignal:null});
       }
     }
     for(const value of Object.values(v))if(typeof value==='object')visit(value);

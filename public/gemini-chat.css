@@ -1,0 +1,52 @@
+/* Gemini is an isolated read-only conversation panel, not an app-wide modal. */
+#ai-toggle[hidden],#ai-panel[hidden],#ai-progress[hidden]{display:none!important}
+#ai-toggle{
+  position:fixed;z-index:8;bottom:max(1rem,env(safe-area-inset-bottom));right:max(1rem,env(safe-area-inset-right));display:inline-flex;gap:.55rem;align-items:center;justify-content:center;
+  width:auto;height:auto;min-height:46px;padding:.6rem .95rem;border-radius:16px;border:1px solid #674890;background:#251c36;color:#e4caff;font-weight:750;font-size:14px;box-shadow:0 8px 30px #04080bb8
+}
+#ai-toggle:hover,#ai-close:hover,#ai-send:not(:disabled):hover{border-color:#cda2ff;background:#3d2958}
+#ai-panel{
+  position:fixed;z-index:9;right:max(1rem,env(safe-area-inset-right));bottom:calc(4.35rem + env(safe-area-inset-bottom));width:min(410px,calc(100vw - 2rem));max-height:min(650px,calc(100dvh - 5.35rem));
+  display:flex;flex-direction:column;overflow:hidden;background:#101923;border:1px solid #534367;border-radius:21px;color:#edf4f9;box-shadow:0 18px 74px #010305bb;padding:0
+}
+#ai-panel .ai-header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 16px;background:#161e2b;border-bottom:1px solid #2e3948}
+#ai-panel .ai-header h2{font-size:1.12rem;line-height:1.25;color:#e4caff;margin:0 0 3px}
+#ai-panel .ai-header small,#ai-panel .ai-privacy{font-size:.75rem;color:#bac4cd}
+#ai-close,#ai-send{border:1px solid #62477d;border-radius:11px;background:#2b2040;color:#f2e3ff;font-weight:750;min-height:42px}
+#ai-close{height:42px;width:43px;flex:none;padding:0;font-size:1.55rem}
+#ai-panel .ai-privacy{flex:none;padding:8px 16px;margin:0;border:0;border-bottom:1px solid #2e3948;border-radius:0;background:#111a25}
+#ai-panel .ai-privacy summary{cursor:pointer;color:#d8c5ec;padding:0}
+#ai-panel .ai-privacy p{margin:7px 0 1px;line-height:1.45}
+#ai-messages{
+  flex:1 1 288px;min-height:94px;max-height:none;overflow:auto;margin:0;padding:14px 15px 12px;overscroll-behavior:contain;
+  display:flex;flex-direction:column;gap:10px;scrollbar-width:thin;scrollbar-color:#66537a #101923
+}
+#ai-messages .ai-bubble{flex:none;align-self:flex-start;max-width:93%;min-width:0;border:1px solid #344352;border-radius:13px;padding:9px 11px;background:#1b2935;color:#eff5fa}
+#ai-messages .ai-bubble--user{align-self:flex-end;background:#2a2241;border-color:#534178;color:#f0e5fd}
+#ai-messages .ai-bubble--error{background:#3b2635;border-color:#79445b;color:#ffcbd7}
+#ai-messages .ai-byline{display:block;font-size:.7rem;font-weight:800;color:#cda2ff;margin-bottom:4px}
+#ai-messages .ai-copy{font-size:.85rem;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+#ai-messages .ai-copy p,#ai-messages .ai-copy ul,#ai-messages .ai-copy ol{margin:0 0 .45rem}
+#ai-messages .ai-copy > :last-child{margin-bottom:0}
+#ai-messages .ai-copy ul,#ai-messages .ai-copy ol{padding-inline-start:1.2rem}
+#ai-messages .ai-answer-heading{font-weight:750;color:#f1ddff}
+#ai-messages code{white-space:break-spaces;background:#0b1521;color:#e3cff9;border-radius:4px;padding:0 3px}
+#ai-progress{display:flex;gap:8px;align-items:center;margin:0;padding:3px 16px 8px;font-size:.78rem;color:#e0c6fa}
+#ai-progress span{width:8px;height:8px;border-radius:50%;background:#cda2ff;animation:gemini-breathe 1.2s linear infinite alternate}
+@keyframes gemini-breathe{from{opacity:.35}to{opacity:1}}
+#ai-form{display:block;flex:none;margin:0;padding:9px 14px 13px;border-top:1px solid #2e3948}
+#ai-form label{display:block;color:#d9dee7;margin-bottom:5px}
+#ai-form .ai-compose{display:flex;align-items:flex-end;gap:8px}
+#ai-question{margin:0;padding:9px 10px;min-height:47px;max-height:120px;line-height:1.35;background:#0b1521;border:1px solid #495867;border-radius:10px;color:#eef1fa;font-size:16px}
+#ai-send{flex:none;margin:0;min-height:47px;padding:6px 12px}
+#ai-panel :focus-visible,#ai-toggle:focus-visible{outline:2px solid #cda2ff;outline-offset:2px}
+@media(max-width:620px){
+  #ai-panel{left:max(.5rem,env(safe-area-inset-left));right:max(.5rem,env(safe-area-inset-right));width:auto;bottom:calc(3.9rem + env(safe-area-inset-bottom));max-height:calc(100dvh - 4.5rem)}
+  #ai-toggle{bottom:max(.6rem,env(safe-area-inset-bottom));right:max(.65rem,env(safe-area-inset-right))}
+}
+@media(max-height:470px){
+  #ai-messages{min-height:46px}
+  #ai-panel .ai-header,#ai-panel .ai-privacy,#ai-form{padding-block:5px}
+}
+@media(prefers-reduced-motion:reduce){#ai-progress span{animation:none}}
+@media print{#ai-panel,#ai-toggle{display:none!important}}

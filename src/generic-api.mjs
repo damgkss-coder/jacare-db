@@ -1,5 +1,6 @@
 import {lookup} from 'node:dns/promises';
 import {isIP} from 'node:net';
+import {offerUrl} from './offer-links.mjs';
 
 const MAX_BODY=2_000_000,MAX_ROWS=500;
 const clean=(v,n=200)=>String(v??'').trim().slice(0,n);
@@ -39,11 +40,15 @@ export function normalizeGenericProduct(raw,mapping,providerName){
  const currency= mapping.currencyMode==='field'?clean(getPath(raw,mapping.currency),12).toUpperCase():mapping.currencyMode;
  const validCurrency=['USD','USDT','BOB','CREDIT'].includes(currency)?currency:null;
  if(!validCurrency)price=null;
- const rawStock=getPath(raw,mapping.stock),stockNumber=rawStock===''||rawStock==null?null:Number(rawStock);
+ const rawStock=getPath(raw,mapping.stock);
+ const stockNumber=typeof rawStock==='number'||typeof rawStock==='string'&&/^\d+$/.test(rawStock.trim())?Number(rawStock):null;
  const stock=Number.isInteger(stockNumber)&&stockNumber>=0&&stockNumber<=1e9?String(stockNumber):'';
+ const explicit=mapping.available?getPath(raw,mapping.available):undefined;
+ const availabilitySignal=explicit===false&&!(Number(stock)>0)?'unavailable':explicit===true&&stock===''?'available':null;
+ const link=field=>{if(!field)return '';try{return offerUrl(getPath(raw,field));}catch{return '';}};
  const description=clean(getPath(raw,mapping.description),1800);
  const notes=[id?providerName+' product ID: '+id:providerName+' product ID: not supplied',description?'Description: '+description:''].filter(Boolean).join(' | ');
- return {product:name,variant:id?'ID '+id.slice(0,147):'Por confirmar',guarantee:'Por confirmar',duration:null,unit:'pendiente',price,currency:validCurrency,priceLabel:price?'':'Precio pendiente o campo no reconocido',stock,seller:providerName,url:'',profiles:null,devices:null,sourceId:id,description,notes};
+ return {product:name,variant:id?'ID '+id.slice(0,147):'Por confirmar',guarantee:'Por confirmar',duration:null,unit:'pendiente',price,currency:validCurrency,priceLabel:price?'':'Precio pendiente o campo no reconocido',stock,seller:providerName,url:link(mapping.sourceUrl),purchaseUrl:link(mapping.purchaseUrl),availabilitySignal,profiles:null,devices:null,sourceId:id,description,notes};
 }
 export function validateGenericConfig(input){
  const name=clean(input.name,80);if(!name)throw Error('Escribe el nombre del proveedor.');
@@ -55,11 +60,15 @@ export function validateGenericConfig(input){
  if(!/^[A-Za-z0-9._-]+$/.test(authName))throw Error('El nombre del parámetro o encabezado de autenticación no es válido.');
  const productsPath=clean(input.productsPath||'products',200);
  const saved=input.mapping||{},currencyMode=input.currencyMode??saved.currencyMode;
+ const optional=(value)=>{const field=clean(value,120);if(field&&!/^[A-Za-z0-9_.]+$/.test(field))throw Error('Revisa las rutas opcionales del catálogo.');return field||undefined;};
  const mapping={
   id:field(input.mapId??saved.id,'id'),name:field(input.mapName??saved.name,'name'),description:field(input.mapDescription??saved.description,'description'),
   price:field(input.mapPrice??saved.price,'price'),stock:field(input.mapStock??saved.stock,'stock'),
   currencyMode:['USD','USDT','BOB','CREDIT','field'].includes(currencyMode)?currencyMode:'USD',
-  currency:field(input.mapCurrency??saved.currency,'currency')
+  currency:field(input.mapCurrency??saved.currency,'currency'),
+  ...(optional(input.mapSourceUrl??saved.sourceUrl)?{sourceUrl:optional(input.mapSourceUrl??saved.sourceUrl)}:{}),
+  ...(optional(input.mapPurchaseUrl??saved.purchaseUrl)?{purchaseUrl:optional(input.mapPurchaseUrl??saved.purchaseUrl)}:{}),
+  ...(optional(input.mapAvailable??saved.available)?{available:optional(input.mapAvailable??saved.available)}:{})
  };
  if(!/^[A-Za-z0-9_.]+$/.test(productsPath)||Object.values(mapping).some(v=>!v))throw Error('Revisa las rutas de campos JSON; usa nombres separados por puntos.');
  return {name,baseUrl,productPath,balancePath,authMode,authName,productsPath,mapping};
@@ -78,9 +87,9 @@ export function createGenericApiClient({settings,apiKey,fetcher=fetch,resolver=l
   const reader=response.body?.getReader();let text='';
   if(reader){let total=0;while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>MAX_BODY){await reader.cancel();throw Error('La respuesta de la API supera 2 MB.');}text+=new TextDecoder().decode(value,{stream:true});}}
   else text=await response.text();
-  let data;try{data=JSON.parse(text);}catch{throw Error('La API no devolvió JSON válido (HTTP '+response.status+').');}
-  if(!response.ok)throw Error(clean(data?.message||data?.error||'La API respondió HTTP '+response.status+'.',300));
-  if(data?.success===false||data?.ok===false)throw Error(clean(data.message||data.error||'El proveedor rechazó la consulta.',300));
+  let data;try{data=JSON.parse(text);}catch{throw Object.assign(Error('La API no devolvió JSON válido (HTTP '+response.status+').'),{status:response.status});}
+  if(!response.ok)throw Object.assign(Error('La API respondió HTTP '+response.status+'.'),{status:response.status});
+  if(data?.success===false||data?.ok===false)throw Error('El proveedor rechazó la consulta.');
   return data;
  }
  return {

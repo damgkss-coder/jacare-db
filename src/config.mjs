@@ -1,3 +1,4 @@
+import {mergeOfferLinks} from './offer-links.mjs';
 import { CHANNEL } from './importer.mjs';
 import {readFileSync} from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -5,7 +6,7 @@ import { units,decimal } from './ledger.mjs';
 export const label=(v,max=150)=>{if(typeof v!=='string'||!v.trim()||v.length>max)throw Error('Texto requerido o demasiado largo.');return v.trim();};
 export function safeURL(value){if(!value)return '';const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password)throw Error('Usa una dirección HTTPS sin credenciales.');return u.href;}
 const amount=v=>decimal(units(v));
-export function configure(s,type,b,actor=null){
+export function configure(s,type,b,actor=null,options={}){
   if(type==='restore-providers'){
     const seed=JSON.parse(readFileSync(new URL('./seed.json',import.meta.url),'utf8'));
     for(const id of ['tecno','tio','discount','gudfy']){
@@ -69,7 +70,8 @@ export function configure(s,type,b,actor=null){
   if(type==='offer'){
     const existing=s.offers.find(o=>o.id===b.id);
     const o=existing||{id:randomUUID(),history:[],archived:false};
-    if(!s.providers.some(p=>p.id===b.providerId&&!p.archived))throw Error('Proveedor no disponible.');
+    const supplier=s.providers.find(p=>p.id===b.providerId&&!p.archived);if(!supplier)throw Error('Proveedor no disponible.');
+    const links=mergeOfferLinks(existing?.providerId===b.providerId?existing:null,b,supplier.url,{imported:options.importedOffer===true});
     if(!existing&&s.offers.length>=5000)throw Error('Límite de 5000 opciones.');
     const currency=b.currency;if(!['BOB','USDT','USD','CREDIT'].includes(currency))throw Error('Moneda inválida.');
     const price=b.price===''||b.price==null?null:amount(b.price);
@@ -79,11 +81,11 @@ export function configure(s,type,b,actor=null){
     if(['dias','meses'].includes(b.unit)&&!duration)throw Error('Indica la duración.');
     const stock=b.stock===''||b.stock==null?null:Number(b.stock);
     if(stock!==null&&(!/^\d{1,10}$/.test(String(b.stock))||stock>1e9))throw Error('Stock inválido.');
-    Object.assign(o,{providerId:b.providerId,product:label(b.product),variant:label(b.variant||'Por confirmar'),guarantee:label(b.guarantee||'Por confirmar'),category:label(b.category||'Otros'),duration,unit:b.unit,price,currency,profiles:nullableInt(b.profiles),devices:nullableInt(b.devices),stock,seller:String(b.seller||'').slice(0,150),url:safeURL(b.url),notes:String(b.notes||'').slice(0,2000),checkedAt:new Date().toISOString()});
+    Object.assign(o,{providerId:b.providerId,product:label(b.product),variant:label(b.variant||'Por confirmar'),guarantee:label(b.guarantee||'Por confirmar'),category:label(b.category||'Otros'),duration,unit:b.unit,price,currency,profiles:nullableInt(b.profiles),devices:nullableInt(b.devices),stock,seller:String(b.seller||'').slice(0,150),...links,notes:String(b.notes||'').slice(0,2000),checkedAt:new Date().toISOString()});
     if(b.sourceId!=null)o.sourceId=String(b.sourceId).trim().slice(0,180);
     if(b.description!=null)o.description=String(b.description).trim().slice(0,1800);
     if(!existing)s.offers.push(o);
-    o.history.push({price,currency,stock:o.stock,date:o.checkedAt,url:o.url});if(o.history.length>100)o.history.shift();return;
+    o.history.push({price,currency,stock:o.stock,date:o.checkedAt,url:o.url,purchaseUrl:o.purchaseUrl});if(o.history.length>100)o.history.shift();return;
   }
   if(type==='archive'){
     if(!['wallets','providers','offers'].includes(b.collection))throw Error('Colección inválida.');
