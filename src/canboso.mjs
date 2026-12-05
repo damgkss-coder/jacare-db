@@ -25,7 +25,7 @@ export function normalizeCanbosoProduct(raw={}) {
   const price=usdPrice||((sourceCurrency&&walletPrice)?walletPrice:null);
   const priceCurrency=usdPrice?'USD':(price?sourceCurrency:'USD');
   const availableRaw=raw.stats?.available??raw.available;
-  const available=availableRaw===null||availableRaw===undefined||availableRaw===''?null:Number(availableRaw);
+  const available=typeof availableRaw==='number'||typeof availableRaw==='string'&&/^\d{1,10}$/.test(availableRaw.trim())?Number(availableRaw):null;
   const stock=Number.isInteger(available)&&available>=0&&available<=1e9?String(available):'';
   const description=clean(raw.description||raw.description_raw,1800);
   const notes=[
@@ -58,9 +58,14 @@ export function createCanbosoClient({apiKey,baseUrl=DEFAULT_BASE_URL,fetcher=fet
     url.searchParams.set('key',key);
     const response=await fetcher(url,{method:'GET',headers:{Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(15000)});
     let payload;
-    try{payload=await response.json();}catch{throw Error('Canboso no devolvió JSON válido (HTTP '+response.status+').');}
-    if(!response.ok)throw Error(clean(payload?.message||payload?.error||'Canboso respondió HTTP '+response.status+'.',300));
-    if(payload?.success===false)throw Error(clean(payload.message||'Canboso rechazó la consulta.',300));
+    try{payload=await response.json();}catch{throw Object.assign(Error('Canboso no devolvió JSON válido.'),{status:response.status});}
+    if(!response.ok)throw Object.assign(Error('Canboso respondió HTTP '+response.status+'.'),{status:response.status});
+    if(payload?.success===false){
+      const code=String(payload.code??payload.errorCode??'').toUpperCase();
+      const rejected=['401','403','UNAUTHORIZED','FORBIDDEN','INVALID_API_KEY'].includes(code)||
+        /^(?:api )?key invalid\.?$|^invalid (?:api )?key\.?$/i.test(String(payload.message||'').trim());
+      throw Object.assign(Error(rejected?'Canboso rechazó la clave API (key invalid).':'Canboso rechazó la consulta.'),{status:rejected?401:422});
+    }
     return payload;
   }
   return {

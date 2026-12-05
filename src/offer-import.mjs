@@ -38,7 +38,7 @@ export function importOffers(state,providerId,offers){
       const safeUnit=(['dias','meses'].includes(unit)&&!duration)?'pendiente':unit;
       // Configure validates every field before inserting or changing any offer.
       configure(state,'offer',{...raw,id:existing?.id||'',providerId,product,variant,
-        sourceId:sourceId||undefined,unit:safeUnit,duration:safeUnit==='pendiente'?'':duration});
+        sourceId:sourceId||undefined,unit:safeUnit,duration:safeUnit==='pendiente'?'':duration},null,{importedOffer:true});
       const target=existing||state.offers.at(-1);
       indexOne(bySource,target.sourceId,target);
       indexOne(byName,nameKey,target);

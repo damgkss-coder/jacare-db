@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {configure} from '../src/config.mjs';
+import {importOffers} from '../src/offer-import.mjs';
+import {linkView,offerUrl,checkOfferUrl} from '../src/offer-links.mjs';
+import {extractProducts} from '../src/providers.mjs';
+import {normalizeGenericProduct,validateGenericConfig} from '../src/generic-api.mjs';
+const base='https://cuentasbo.com/tienda/';
+const item='https://cuentasbo.com/producto/a/';
+const direct='https://cuentasbo.com/producto/a-comprar/';
+const other='https://cuentasbo.com/producto/a-nuevo/';
+const setup=()=>({providers:[{id:'p',url:base}],offers:[]});
+const row=(x={})=>({sourceId:'test',providerId:'p',product:'Servicio',variant:'Individual',price:'25',currency:'BOB',unit:'pendiente',...x});
+test('importaciones vacías o generales conservan la ficha específica, compra y comprobación',()=>{
+ const s=setup();
+ importOffers(s,'p',[row({url:item,purchaseUrl:direct})]);
+ const o=s.offers[0];
+ o.linkCheck={url:direct,status:'reachable',checkedAt:'2026-01-01T00:00:00Z'};
+ importOffers(s,'p',[row({url:base,purchaseUrl:''})]);
+ importOffers(s,'p',[row({url:'',purchaseUrl:base,price:'28'})]);
+ assert.equal(o.url,item);assert.equal(o.purchaseUrl,direct);
+ assert.equal(linkView(o,base).status,'reachable');
+ assert.equal(o.history.at(-1).purchaseUrl,direct);
+ configure(s,'offer',row({id:o.id,url:item,purchaseUrl:other}));
+ assert.equal(linkView(o,base).productUrl,other);assert.equal(o.linkCheck,null);
+ assert.throws(()=>configure(s,'offer',row({id:o.id,purchaseUrl:base})),/página general/);
+});
+test('un origen general sigue visible para revisión; no acepta URLs privadas ni parámetros con credenciales',()=>{
+ assert.equal(linkView({url:base},base).status,'review');
+ assert.equal(linkView({url:'https://cuentasbo.com/categoria/streaming/'},base).productUrl,'');
+ assert.throws(()=>offerUrl('https://a:b@cuentasbo.com/producto/a'),/HTTPS sin credenciales/);
+ assert.throws(()=>offerUrl(item+'?access_token=bad'),/HTTPS sin credenciales/);
+});
+test('datos estructurados de producto usan su publicación propia y solo estados explícitos',()=>{
+ const doc=(payload)=>'<script type="application/ld+json">'+JSON.stringify(payload)+'</script>';
+ const sample={'@type':'Product',name:'Demo',url:'/producto/a/',model:'Perfil',offers:{price:'4',priceCurrency:'BOB',url:'/producto/a-comprar/',availability:'https://schema.org/OutOfStock'}};
+ const [p]=extractProducts(doc(sample),base);
+ assert.equal(p.url,item);assert.equal(p.purchaseUrl,direct);assert.equal(p.stock,null);
+ assert.equal(p.availabilitySignal,'out_of_stock');
+ const [q]=extractProducts(doc({...sample,url:'https://other.test/producto/a',offers:{price:'4',priceCurrency:'BOB',availability:'https://schema.org/InStock'}}),base);
+ assert.equal(q.url,base);assert.equal(q.availabilitySignal,null);
+});
+test('la comprobación solo consulta orígenes publicados y distingue 410 de estados inconclusos',async()=>{
+ const resolver=async()=>[{address:'93.184.216.34',family:4}];
+ assert.equal(await checkOfferUrl(item,{resolver,head:async(u,addr)=>{assert.equal(u.href,item);assert.equal(addr.address,'93.184.216.34');return 410;}}),'unavailable');
+ assert.equal(await checkOfferUrl(item,{resolver,head:async()=>405}),'review');
+ assert.equal(await checkOfferUrl(item,{resolver,head:async()=>200}),'reachable');
+ let fetchCalled=false;
+ const head=async()=>{fetchCalled=true;return 200;};
+ assert.equal(await checkOfferUrl(item,{resolver:async()=>[{address:'127.0.0.1',family:4}],head}),'review');
+ assert.equal(await checkOfferUrl('https://other.test/producto/a',{resolver,head}),'review');
+ assert.equal(fetchCalled,false);
+});
+test('mapeo REST no convierte booleanos ni blancos en stock cero y conserva enlaces distintos',()=>{
+ const {mapping}=validateGenericConfig({name:'Demo',productPath:'/api/catalogo',authMode:'bearer',mapSourceUrl:'web.product',mapPurchaseUrl:'web.buy',mapAvailable:'live'});
+ for(const stock of [false,'  ',[],null,undefined])assert.equal(normalizeGenericProduct({name:'Demo',stock},mapping,'Demo').stock,'');
+ const sample=normalizeGenericProduct({name:'Demo',web:{product:item,buy:direct},live:false},mapping,'Demo');
+ assert.equal(sample.url,item);assert.equal(sample.purchaseUrl,direct);assert.equal(sample.availabilitySignal,'unavailable');
+ assert.equal(normalizeGenericProduct({name:'Demo',stock:0},mapping,'Demo').stock,'0');
+});
+
+test('HTTP de ofertas protege la comprobación y no cambia existencias ni catálogo público',async t=>{
+ const {MemoryStore}=await import('../src/store.mjs');const {makeServer}=await import('../src/server.mjs');
+ const store=new MemoryStore();store.state.providers.push({id:'p',name:'Cuentas Bo',url:base});
+ configure(store.state,'offer',row({url:item,purchaseUrl:direct,stock:3}));
+ const id=store.state.offers.at(-1).id,invent=structuredClone(store.state.inventory);
+ const pw='fixture-password-321',cfg={origin:'http://127.0.0.1',password:pw,secret:'fixture-secret-never-use-in-production',offerLinkCheck:async url=>{assert.equal(url,direct);return 'unavailable';}};
+ const server=makeServer(store,cfg);
+ await new Promise(ok=>server.listen(0,'127.0.0.1',ok));cfg.origin+=':'+server.address().port;
+ t.after(()=>new Promise(ok=>server.close(ok)));
+ const req=(url,body,cookie)=>fetch(cfg.origin+url,{method:body===undefined?'GET':'POST',headers:{Origin:cfg.origin,'Content-Type':'application/json','X-Jacare-Request':'1',...(cookie?{Cookie:cookie}:{})},body:body===undefined?undefined:JSON.stringify(body)});
+ assert.equal((await req('/api/offers/link-check',{id})).status,401);
+ const cookie=(await req('/api/login',{username:'admin',password:pw})).headers.get('set-cookie').split(';')[0];
+ await req('/api/users/save',{username:'lector',name:'Lector',password:pw},cookie);
+ const seller=(await req('/api/login',{username:'lector',password:pw})).headers.get('set-cookie').split(';')[0];
+ assert.equal((await req('/api/offers/link-check',{id},seller)).status,403);
+ assert.equal((await (await req('/api/offers/link-check',{id},cookie)).json()).status,'unavailable');
+ const after=await (await req('/api/state',undefined,cookie)).json(),offer=after.offers.find(o=>o.id===id);
+ assert.equal(offer.links.productUrl,direct);assert.equal(offer.links.status,'unavailable');
+ assert.equal(offer.availability.status,'pending');assert.equal(offer.stock,3);assert.deepEqual(store.state.inventory,invent);
+ assert.equal((await req('/shop')).status,404);
+});
