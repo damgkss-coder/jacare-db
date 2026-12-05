@@ -104,15 +104,15 @@ Fuentes oficiales: https://render.com/docs/free · https://neon.com/docs/manage/
 
 La integración inicial consulta el catálogo y el saldo de Canboso Buyer API desde el backend, sin exponer la clave al navegador y sin ejecutar compras.
 
-1. En Render → Environment agrega `CANBOSO_API_KEY` con la clave privada de comprador de Canboso. No la guardes en GitHub ni en el frontend. Si compartiste una clave en un chat o captura, revócala y crea otra.
-2. Mantén `CANBOSO_API_BASE_URL=https://canboso.com`.
-3. En JACARE → Distribuidores crea un proveedor llamado **Canboso** si todavía no existe.
-4. En Ajustes → API de Canboso selecciona ese proveedor y pulsa **Consultar catálogo ahora**.
+1. Si compartiste una clave en un chat o captura, revócala y genera una nueva. La variable `CANBOSO_API_KEY` en Render queda como alternativa, pero no es necesaria si guardas la clave desde el panel.
+2. En JACARE → Ajustes → Centro de integraciones pega la clave nueva y pulsa **Guardar clave de forma segura**. El backend la cifra con AES-256-GCM usando `SESSION_SECRET` antes de guardarla en PostgreSQL; el navegador nunca recibe la clave guardada.
+3. Pulsa **Probar conexión y saldo**. Esta acción consulta productos y saldo, sin ejecutar compras.
+4. En Distribuidores crea un proveedor llamado **Canboso** si todavía no existe. Después selecciónalo en Centro de integraciones y pulsa **Sincronizar catálogo**.
 5. Los resultados aparecen en Distribuidores → Observaciones por confirmar. Usa Importar varias opciones para revisar y guardar los productos.
 
 La integración consulta `GET /api/v2/telegram-buyer/products?key=...` y `GET /api/v2/telegram-buyer/balance?key=...`. La respuesta de productos se normaliza usando los campos conocidos de la API (`_id`, `product_name`, `description`, `walletCurrency`, `walletPricing`, `usdPricing` y `stats.available`). Los precios en monedas no compatibles quedan pendientes; no se convierten por suposición. El saldo solo se consulta para verificar la cuenta y no modifica las billeteras contables de JACARE.
 
-**Alcance actual:** solo lectura. El endpoint de compra no está conectado y no se envían compras ni se descuenta saldo de Canboso. Stock externo queda como observación de proveedor y nunca se transforma en inventario propio automáticamente. La respuesta real y todos los campos opcionales deben confirmarse con la cuenta del usuario antes de ampliar el conector.
+**Alcance actual:** solo lectura. El endpoint de compra no está conectado y no se envían compras ni se descuenta saldo de Canboso. Stock externo queda como observación de proveedor y nunca se transforma en inventario propio automáticamente. La credencial se cifra con `SESSION_SECRET`; si cambias esa variable, las claves guardadas dejarán de poder descifrarse. Conserva la misma variable al desplegar nuevas versiones. La respuesta real y todos los campos opcionales deben confirmarse con la cuenta del usuario antes de ampliar el conector.
 
 ## Importación masiva de ofertas (actualización)
 
