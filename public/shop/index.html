@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Explora el catálogo digital de JACARE SHOP y compara los planes publicados.">
+  <title>JACARE SHOP | Catálogo digital</title>
+  <link rel="stylesheet" href="/shop/shop.css">
+  <script type="module" src="/shop/shop.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <a class="brand" href="#inicio"><img src="/logo.png" alt="" width="38" height="38"><span>JACARE <b>SHOP</b></span></a>
+    <nav aria-label="Principal"><a href="#catalogo">Catálogo</a><a href="#pedido">Mi selección <span id="badge">0</span></a></nav>
+  </header>
+  <main id="inicio">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-inner">
+        <p class="eyebrow"><span></span> JACARE DIGITAL</p>
+        <h1 id="hero-title">ENTRA AL<br><span class="accent">MODO PRO.</span></h1>
+        <p class="intro">Streaming, diseño y productividad. Compara las variantes publicadas y guarda tus planes favoritos en esta página.</p>
+        <a class="primary hero-btn" href="#catalogo">Explorar catálogo</a>
+      </div>
+      <div class="hero-mark" aria-hidden="true"><img src="/logo.png" alt=""></div>
+      <span class="hero-label" aria-hidden="true">JACARE / DIGITAL DROP</span>
+    </section>
+    <p class="notice">Esta vista no recibe pagos ni crea pedidos. Los planes bajo pedido requieren confirmar disponibilidad.</p>
+    <div class="layout">
+      <section id="catalogo" aria-labelledby="catalog-title">
+        <div class="heading"><div><p class="eyebrow">PLANES DIGITALES</p><h2 id="catalog-title">Explora los servicios</h2></div><span id="status" role="status">Cargando catálogo…</span></div>
+        <div class="filters">
+          <label>Buscar<input id="search" type="search" placeholder="Servicio, perfil o cuenta…"></label>
+          <label>Categoría<select id="category"><option value="">Todas</option></select></label>
+          <label>Modalidad<select id="mode"><option value="">Todas</option><option value="stock">Stock propio</option><option value="on_request">Bajo pedido</option></select></label>
+        </div>
+        <div id="catalog" class="grid"></div>
+      </section>
+      <aside id="pedido" class="panel" aria-labelledby="selection-title">
+        <p class="eyebrow">TU LISTA</p><h2 id="selection-title" tabindex="-1">Mi selección</h2>
+        <p class="muted">Esta lista es temporal. No reserva stock, no genera pedidos y no acepta pagos.</p>
+        <ul id="cart" class="selection-list"></ul>
+        <p id="selection-feedback" class="sr-only" role="status"></p>
+      </aside>
+    </div>
+    <dialog id="details" aria-labelledby="details-title">
+      <form method="dialog"><button class="secondary" type="submit">Cerrar</button></form>
+      <p class="eyebrow">FICHA DEL PRODUCTO</p><h2 id="details-title"></h2><div id="detail-body"></div>
+    </dialog>
+    <noscript><p>Activa JavaScript para consultar el catálogo.</p></noscript>
+  </main>
+  <div id="mobile-order" class="mobile-order" hidden>
+    <div class="mobile-order-summary"><span id="mobile-plan"></span><strong id="mobile-total"></strong></div>
+    <a id="mobile-order-open" class="primary" href="#pedido">Ver mi selección</a>
+  </div>
+  <footer>JACARE SHOP · Catálogo digital</footer>
+</body>
+</html>

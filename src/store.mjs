@@ -28,6 +28,11 @@ export class Store {
       await c.query('COMMIT');return {...r.data,revision:Number(r.revision),operations:rows.map(r=>r.data),operationCount:count.total};
     }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
   }
+  async readShopCatalog(){
+    // Una lectura coherente de las dos piezas necesarias, sin consultar operaciones, clientes ni credenciales.
+    const {rows:[r]}=await this.pool.query("SELECT data#>'{shop,listings}' AS listings, data->'inventory' AS inventory, data->'offers' AS offers, data->'providers' AS providers FROM workspace WHERE id=1");
+    return r?Object.fromEntries(Object.entries(r).filter(([,v])=>v!==null)):{};
+  }
   async change(action, revision, fn, actor=null) {
     const c=await this.pool.connect();
     try {
@@ -101,6 +106,7 @@ export class MemoryStore {
     if(userId){const mine=new Set(s.operations.filter(o=>o.userId===userId).map(o=>o.id));s.operations=s.operations.filter(o=>mine.has(o.id)||mine.has(o.reverses));}
     return {...s,operationCount:s.operations.length};
   }
+  async readShopCatalog(){return structuredClone({listings:this.state.shop?.listings,inventory:this.state.inventory,offers:this.state.offers,providers:this.state.providers});}
   async change(action,revision,fn,actor=null){const run=this.tail.then(async()=>{const next=structuredClone(this.state);if(revision!=null&&revision!==next.revision)throw Error('Los datos cambiaron.');const result=await fn(next);next.revision++;this.state=next;return result||{ok:true};});this.tail=run.catch(()=>{});return run;}
   async operation(command,key,actor=null){return this.change('operation',null,s=>{const r=applyOperation(s,command,{id:randomUUID(),idempotencyKey:key,date:new Date().toISOString(),businessDate:today(),userId:actor?.id,userName:actor?.name});s.inventory=r.state.inventory||s.inventory||[];s.loans=r.state.loans||s.loans||[];s.financeBaseline=r.state.financeBaseline||s.financeBaseline||null;s.accounts=r.state.accounts||s.accounts||[];s.wallets=r.state.wallets;s.providers=r.state.providers;s.clients=r.state.clients||s.clients||[];s.operations=r.state.operations;return {ok:true,duplicate:r.duplicate,id:r.operation.id};},actor);}
   async allOperations(){return structuredClone(this.state.operations);}

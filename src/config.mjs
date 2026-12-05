@@ -46,6 +46,7 @@ export function configure(s,type,b,actor=null){
     let p=s.providers.find(p=>p.id===b.id);
     if(!p){if(s.providers.length>=100)throw Error('Límite de 100 proveedores.');p={id:randomUUID(),archived:false};s.providers.push(p);}
     const mode=b.paymentMode;if(!['prepago','directo_binance','sin_configurar'].includes(mode))throw Error('Regla de pago inválida.');
+    const oldUrl=p.url,oldLoginRequired=p.loginRequired;
     p.name=label(b.name);p.url=safeURL(b.url);p.loginRequired=Boolean(b.loginRequired);
     const channel=String(b.telegramChannel||'').trim().replace(/^https?:\/\/t\.me\/(s\/)?/i,'').replace(/^@/,'').replace(/\/.*$/,'');
     if(channel&&!CHANNEL.test(channel))throw Error('Canal de Telegram inválido: escribe solo el nombre público del canal (5 a 32 letras, números o guion bajo).');
@@ -61,19 +62,27 @@ export function configure(s,type,b,actor=null){
       const w=s.wallets.find(w=>w.id===b.walletId&&w.id!=='loan-petty'&&w.currency==='USDT'&&!w.archived);
       if(!w)throw Error('Selecciona una billetera USDT para el pago directo.');p.walletId=w.id;
     }else p.walletId='';
-    p.scan={status:'manual',message:'Requiere revisión manual. No hay sesión autenticada.'};return;
+    if(!p.scan||(p.scan.status==='public'&&!p.scan.candidates?.length&&(p.url!==oldUrl||p.loginRequired!==oldLoginRequired)))p.scan={status:'manual',message:'Requiere revisión manual. No hay sesión autenticada.'};
+    if(p.url!==oldUrl||p.loginRequired!==oldLoginRequired)delete p.publicScan;
+    return;
   }
   if(type==='offer'){
-    let o=s.offers.find(o=>o.id===b.id);
+    const existing=s.offers.find(o=>o.id===b.id);
+    const o=existing||{id:randomUUID(),history:[],archived:false};
     if(!s.providers.some(p=>p.id===b.providerId&&!p.archived))throw Error('Proveedor no disponible.');
-    if(!o){if(s.offers.length>=5000)throw Error('Límite de 5000 opciones.');o={id:randomUUID(),history:[],archived:false};s.offers.push(o);}
+    if(!existing&&s.offers.length>=5000)throw Error('Límite de 5000 opciones.');
     const currency=b.currency;if(!['BOB','USDT','USD','CREDIT'].includes(currency))throw Error('Moneda inválida.');
     const price=b.price===''||b.price==null?null:amount(b.price);
     if(price!==null&&units(price)===0n)throw Error('El precio debe ser positivo o quedar pendiente.');
     const nullableInt=v=>{if(v===''||v==null)return null;if(!/^\d{1,6}$/.test(String(v)))throw Error('Cantidad inválida.');return Number(v);};
     const duration=nullableInt(b.duration);if(!['dias','meses','unico','pendiente'].includes(b.unit))throw Error('Plazo inválido.');
     if(['dias','meses'].includes(b.unit)&&!duration)throw Error('Indica la duración.');
-    Object.assign(o,{providerId:b.providerId,product:label(b.product),variant:label(b.variant||'Por confirmar'),guarantee:label(b.guarantee||'Por confirmar'),category:label(b.category||'Otros'),duration,unit:b.unit,price,currency,profiles:nullableInt(b.profiles),devices:nullableInt(b.devices),stock:nullableInt(b.stock),seller:String(b.seller||'').slice(0,150),url:safeURL(b.url),notes:String(b.notes||'').slice(0,2000),checkedAt:new Date().toISOString()});
+    const stock=b.stock===''||b.stock==null?null:Number(b.stock);
+    if(stock!==null&&(!/^\d{1,10}$/.test(String(b.stock))||stock>1e9))throw Error('Stock inválido.');
+    Object.assign(o,{providerId:b.providerId,product:label(b.product),variant:label(b.variant||'Por confirmar'),guarantee:label(b.guarantee||'Por confirmar'),category:label(b.category||'Otros'),duration,unit:b.unit,price,currency,profiles:nullableInt(b.profiles),devices:nullableInt(b.devices),stock,seller:String(b.seller||'').slice(0,150),url:safeURL(b.url),notes:String(b.notes||'').slice(0,2000),checkedAt:new Date().toISOString()});
+    if(b.sourceId!=null)o.sourceId=String(b.sourceId).trim().slice(0,180);
+    if(b.description!=null)o.description=String(b.description).trim().slice(0,1800);
+    if(!existing)s.offers.push(o);
     o.history.push({price,currency,stock:o.stock,date:o.checkedAt,url:o.url});if(o.history.length>100)o.history.shift();return;
   }
   if(type==='archive'){

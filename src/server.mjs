@@ -5,9 +5,11 @@ import {generate,modelName} from './gemini.mjs';
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { createAuth } from './auth.mjs';
 import { Store, today } from './store.mjs';
 import { configure,label } from './config.mjs';
+import { importOffers,MAX_BULK_OFFERS } from './offer-import.mjs';
 import { report,csv,userSummaries } from './analytics.mjs';
 import { ADMIN_ID,publicUser,normalizeUsername,checkPassword,hashPassword,verifyPassword } from './users.mjs';
 import { isAdmin,scopeState,canSeeAccount,operationsOf } from './scope.mjs';
@@ -18,7 +20,11 @@ import { scanProvider } from './providers.mjs';
 import { createCanbosoClient } from './canboso.mjs';
 import { createGenericApiClient,validateGenericConfig } from './generic-api.mjs';
 import { validateBackup } from './validation.mjs';
-const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/account-messages.js',['account-messages.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/logo.png',['logo.png','image/png']]]);
+import { integrationFor, publicConnections, recordCatalog } from './provider-connection.mjs';
+import { publicShopCatalog } from './shop.mjs';
+import { makeShopDrafts,saveShopListing,shopAdminView,validateRestoredShop } from './shop-admin.mjs';
+const shopFiles=new Map([['/shop',['shop/index.html','text/html; charset=utf-8']],['/shop/',['shop/index.html','text/html; charset=utf-8']],['/shop/shop.js',['shop/shop.js','text/javascript; charset=utf-8']],['/shop/shop.css',['shop/shop.css','text/css; charset=utf-8']]]);
+const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/shop-admin.js',['shop-admin.js','text/javascript; charset=utf-8']],['/account-messages.js',['account-messages.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/logo.png',['logo.png','image/png']]]);
 export function makeServer(store,config){
   const auth=createAuth({password:config.password,secret:config.secret,secure:config.origin.startsWith('https:'),adminUser:config.adminUser||'admin',adminDisplay:config.adminName||'Administrador',trustProxy:!!config.trustProxy,findUser:name=>store.getUserByUsername(name)});
   const quote=createQuoteService(config.binanceFetch);const scans=new Map(),inboxRate={t:0,n:0};let aiBusy=false;
@@ -33,6 +39,13 @@ export function makeServer(store,config){
     aiBusy=true;try{if(!await store.reserveAI(config.aiLimit||20))throw Error('Se alcanzó el límite diario de Gemini (AI_DAILY_LIMIT).');return await fn();}finally{aiBusy=false;}
   };
   const setScan=(providerId,message,candidates)=>store.change('import:scan',null,s=>{const p=s.providers.find(x=>x.id===providerId&&!x.archived);if(!p)throw Error('Proveedor no disponible.');p.scan={status:'import',checkedAt:new Date().toISOString(),message,candidates};});
+  const saveApiCatalog=(providerId,link,snapshot,result,actor)=>store.change('import:api-catalog',null,s=>{
+    const p=s.providers.find(x=>x.id===providerId&&!x.archived);if(!p)throw Error('Proveedor no disponible.');
+    const active=integrationFor(s.settings?.integrations,config,link);
+    if(active.version!==snapshot.version||!isDeepStrictEqual(active.secret,snapshot.secret))throw Error('La configuración de la API cambió. Vuelve a comprobarla.');
+    recordCatalog(p,link,active.version,result);
+  },actor);
+  const shopDemo=process.env.NODE_ENV!=='production'&&config.demo===true&&config.shopEnabled===true?config.shopDemoCheckout:null;
   return http.createServer(async(req,res)=>{
     res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src https:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
@@ -41,7 +54,27 @@ export function makeServer(store,config){
     try{
       const url=new URL(req.url,config.origin),p=url.pathname;
       if(req.method==='GET'&&p==='/health')return send(200,{ok:true});
+      if(shopFiles.has(p)||p==='/api/shop/catalog'){
+        if(config.shopEnabled!==true)return send(404,{error:'Ruta no disponible.'});
+        if(req.method!=='GET'){res.setHeader('Allow','GET');return send(405,{error:'Método no permitido.'});}
+        if(shopFiles.has(p)){const [file,type]=shopFiles.get(p),asset=shopDemo?file.replace('shop/','shop/demo/'):file;return send(200,await readFile(new URL('../public/'+asset,import.meta.url)),type);}
+        if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'Solicitud externa bloqueada.'});
+        try{return send(200,{...publicShopCatalog(await store.readShopCatalog(),today()),...(shopDemo?{demoCheckout:true}:{})});}
+        catch{return send(503,{error:'El catálogo no está disponible por el momento.'});}
+      }
       if(req.method==='GET'&&files.has(p)){const [file,type]=files.get(p);return send(200,await readFile(new URL('../public/'+file,import.meta.url)),type);}
+      if(p==='/api/shop/demo/order'||p==='/api/shop/demo/pay'){
+        if(!shopDemo)return send(404,{error:'Ruta no disponible.'});
+        if(req.method!=='POST'){res.setHeader('Allow','POST');return send(405,{error:'Método no permitido.'});}
+        if(req.headers.origin!==config.origin||req.headers['sec-fetch-site']==='cross-site'||
+            req.headers['x-jacare-request']!=='1'||!req.headers['content-type']?.startsWith('application/json'))
+          return send(403,{error:'Origen de solicitud no permitido.'});
+        let size=0;const chunks=[];
+        for await(const chunk of req){size+=chunk.length;if(size>4096)throw Error('Solicitud de demo demasiado grande.');chunks.push(chunk);}
+        const details=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if(!details||typeof details!=='object'||Array.isArray(details))throw Error('Solicitud de demo inválida.');
+        return send(200,await (p.endsWith('/order')?shopDemo.order(details):shopDemo.pay(details)));
+      }
       if(!p.startsWith('/api/'))return send(404,{error:'Ruta no disponible.'});
       // Entradas automáticas: no usan la sesión del navegador; cada una exige su propio secreto.
       if(p==='/api/inbox/push'||p==='/api/telegram/webhook'){
@@ -92,8 +125,35 @@ export function makeServer(store,config){
         const canbosoConfigured=admin&&!!(config.canbosoApiKey||integrationConfigs.canboso?.secret),canbosoUpdatedAt=integrationConfigs.canboso?.updatedAt||null;
         const genericProviders=admin?Object.values(integrationConfigs.providers||{}).map(x=>({id:x.id,name:x.name,baseUrl:x.baseUrl,authMode:x.authMode,productPath:x.productPath,balancePath:x.balancePath,updatedAt:x.updatedAt,configured:!!x.secret})):[];
         if(s.settings?.integrations)delete s.settings.integrations;
+        const providerView=publicConnections(s.providers,integrationConfigs,config,admin);
+        delete s.shop;
         const users=admin?(await store.listUsers()).map(u=>({id:u.id,name:u.name,username:u.username,active:u.active!==false})):[];
-        return send(200,{...s,accounts:(s.accounts||[]).map(publicAccount),me:{id:me.id,username:me.username,name:me.name,role:me.role},users,version:'4.9.0',demo:!!config.demo,aiEnabled:admin&&!!(config.aiEnabled&&config.apiKey),integrations:admin?{telegramBot:!!(config.telegramToken&&config.telegramSecret&&config.telegramOwnerId),extension:!!config.importToken,canboso:canbosoConfigured,canbosoUpdatedAt,genericProviders}:{}});
+        return send(200,{...s,providers:providerView,accounts:(s.accounts||[]).map(publicAccount),me:{id:me.id,username:me.username,name:me.name,role:me.role},users,version:'4.9.0',demo:!!config.demo,aiEnabled:admin&&!!(config.aiEnabled&&config.apiKey),integrations:admin?{telegramBot:!!(config.telegramToken&&config.telegramSecret&&config.telegramOwnerId),extension:!!config.importToken,canboso:canbosoConfigured,canbosoUpdatedAt,genericProviders}:{}});
+      }
+      if(p==='/api/shop/admin'&&req.method==='GET'){
+        const state=await store.read(),integrations=state.settings?.integrations||{};
+        const configuredIntegrations=Object.values(integrations.providers||{}).filter(x=>x.secret)
+          .map(({id,name,baseUrl})=>({id,name,baseUrl}));
+        if(integrations.canboso?.secret||config.canbosoApiKey)configuredIntegrations.push({id:'canboso-native',name:'Canboso',baseUrl:'https://canboso.com'});
+        return send(200,shopAdminView(state,publicConnections(state.providers,integrations,config,true),{enabled:config.shopEnabled===true,configuredIntegrations}));
+      }
+      if((p==='/api/shop/admin/listing'||p==='/api/shop/admin/drafts')&&mutation){
+        const b=await body();if(!Number.isInteger(b.revision))throw Error('Actualiza la página antes de guardar.');
+        const editing=p.endsWith('/listing');
+        return send(200,await store.change(editing?'shop:listing':'shop:drafts',b.revision,state=>{
+          if(editing)return saveShopListing(state,b.listing);
+          let importResult;
+          if(b.fromApi===true){
+            const provider=publicConnections(state.providers,state.settings?.integrations||{},config,true).find(p=>p.id===b.providerId&&!p.archived);
+            if(!['connected','partial'].includes(provider?.apiConnection?.status)||provider.scan?.source!=='api'||
+                provider.scan.checkedAt!==provider.apiConnection.lastSyncedAt||!Array.isArray(provider.scan.candidates)||
+                !provider.scan.candidates.length||provider.scan.candidates.length>MAX_BULK_OFFERS)throw Error('Sincroniza una API válida para preparar su catálogo.');
+            const age=Date.now()-Date.parse(provider.scan.checkedAt);
+            if(!Number.isFinite(age)||age<0||age>60*60*1000)throw Error('Actualiza la API antes de usar estas observaciones.');
+            importResult=importOffers(state,b.providerId,provider.scan.candidates);
+          }
+          return {...makeShopDrafts(state,b.providerId),...(importResult?{importResult}:{})};
+        },me));
       }
       if(p==='/api/accounts/import-sales'&&mutation){
         return send(200,await store.change('accounts:import',null,async(s,c)=>{
@@ -137,23 +197,8 @@ export function makeServer(store,config){
         const b=await body();
         if(!admin)return forbid();
         if(!Number.isInteger(b.revision))throw Error('Actualiza la página antes de guardar.');
-        if(!Array.isArray(b.offers)||!b.offers.length||b.offers.length>60)throw Error('Selecciona entre 1 y 60 ofertas.');
-        return send(200,await store.change('offers:bulk',b.revision,s=>{
-          const p2=s.providers.find(x=>x.id===b.providerId&&!x.archived);if(!p2)throw Error('Proveedor no disponible.');
-          let created=0,updated=0;
-          const key=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
-          for(const raw of b.offers){
-            const product=String(raw.product||'').trim(),variant=String(raw.variant||'Por confirmar').trim();
-            if(!product)throw Error('Cada producto seleccionado necesita un nombre.');
-            const existing=s.offers.find(o=>!o.archived&&o.providerId===p2.id&&key(o.product)===key(product)&&key(o.variant)===key(variant));
-            const unit=['dias','meses','unico','pendiente'].includes(raw.unit)?raw.unit:'pendiente';
-            const duration=raw.duration===''||raw.duration==null?null:String(raw.duration);
-            const safeUnit=(['dias','meses'].includes(unit)&&!duration)?'pendiente':unit;
-            configure(s,'offer',{...raw,id:existing?.id||'',providerId:p2.id,product,variant,unit:safeUnit,duration:safeUnit==='pendiente'?'':duration});
-            if(existing)updated++;else created++;
-          }
-          return {ok:true,created,updated};
-        },me));
+        if(!Array.isArray(b.offers)||!b.offers.length||b.offers.length>MAX_BULK_OFFERS)throw Error('Selecciona entre 1 y '+MAX_BULK_OFFERS+' ofertas.');
+        return send(200,await store.change('offers:bulk',b.revision,s=>importOffers(s,b.providerId,b.offers),me));
       }
       if(p==='/api/config'&&mutation){
         const b=await body();if(!admin&&b.type!=='client')return forbid();
@@ -214,10 +259,17 @@ export function makeServer(store,config){
         if(!settings?.secret)throw Error('No se encontró la integración guardada.');
         const provider=s.providers.find(x=>x.id===b.providerId&&!x.archived);
         if(!provider)throw Error('Selecciona el distribuidor existente en JACARE.');
-        const apiKey=openIntegrationSecret(settings.secret,config.secret),client=createGenericApiClient({settings,apiKey});
-        const candidates=await client.products();
-        if(!candidates.length)throw Error('La API respondió sin productos normalizables.');
-        await setScan(provider.id,'Catálogo recibido mediante la API de '+settings.name+'. '+candidates.length+' productos observados. Revisa antes de importar; no se realizaron compras.',candidates);
+        const link={kind:'generic',id:settings.id},snapshot=integrationFor(s.settings?.integrations,config,link);
+        let candidates;
+        try{
+          const apiKey=openIntegrationSecret(settings.secret,config.secret),client=createGenericApiClient({settings,apiKey,resolver:config.integrationResolver});
+          candidates=await client.products();
+          if(!candidates.length)throw Error('No hay productos normalizables.');
+        }catch{
+          await saveApiCatalog(provider.id,link,snapshot,{error:true},me);
+          throw Error('No se pudo leer el catálogo de la API. Se conservan los datos anteriores.');
+        }
+        await saveApiCatalog(provider.id,link,snapshot,{candidates,message:'Catálogo recibido mediante la API de '+settings.name+'. Revisa las observaciones antes de importar; no se realizaron compras.'},me);
         return send(200,{ok:true,count:candidates.length});
       }
       if(p==='/api/integrations/canboso/save'&&mutation){
@@ -239,18 +291,25 @@ export function makeServer(store,config){
         return send(200,{ok:true,productCount:products.length,balance});
       }
       if(p==='/api/canboso/sync'&&mutation){
-        const b=await body(),s=await store.read(),savedKey=s.settings?.integrations?.canboso?.secret;
-        const apiKey=savedKey?openIntegrationSecret(savedKey,config.secret):config.canbosoApiKey;
-        if(!apiKey)throw Error('Guarda primero la clave API de Canboso en Ajustes → Centro de integraciones.');
+        const b=await body(),s=await store.read(),link={kind:'canboso',id:'canboso'};
+        const snapshot=integrationFor(s.settings?.integrations,config,link);
+        if(!snapshot.secret)throw Error('Guarda primero la clave API de Canboso en Ajustes → Centro de integraciones.');
         const provider=s.providers.find(x=>x.id===b.providerId&&!x.archived);
         if(!provider)throw Error('Selecciona primero el distribuidor Canboso en el formulario.');
-        if(!/canboso/i.test(provider.name))throw Error('El distribuidor seleccionado debe ser Canboso. Crea o renombra ese distribuidor en Distribuidores.');
-        const client=createCanbosoClient({apiKey,baseUrl:config.canbosoBaseUrl});
-        const candidates=await client.products();
-        if(!candidates.length)throw Error('Canboso respondió sin productos disponibles.');
-        await setScan(provider.id,'Catálogo recibido directamente desde Canboso Buyer API. '+candidates.length+' productos observados. Los campos están pendientes de revisión; no se realizaron compras.',candidates);
-        const balance=await client.balance().catch(e=>({balanceError:e.message}));
-        return send(200,{ok:true,count:candidates.length,balance});
+        if(provider.apiConnection?.kind!=='canboso'&&!/canboso/i.test(provider.name))throw Error('El distribuidor seleccionado debe ser Canboso. Crea o renombra ese distribuidor en Distribuidores.');
+        let client,candidates;
+        try{
+          const apiKey=snapshot.fallback?snapshot.secret:openIntegrationSecret(snapshot.secret,config.secret);
+          client=createCanbosoClient({apiKey,baseUrl:config.canbosoBaseUrl});
+          candidates=await client.products();
+          if(!candidates.length)throw Error('No hay productos normalizables.');
+        }catch{
+          await saveApiCatalog(provider.id,link,snapshot,{error:true},me);
+          throw Error('No se pudo leer el catálogo de Canboso. Se conservan los datos anteriores.');
+        }
+        const wallet=await client.balance().then(balance=>({balance}),()=>({balanceError:'El saldo no está disponible.'}));
+        await saveApiCatalog(provider.id,link,snapshot,{candidates,partial:!!wallet.balanceError,message:'Catálogo recibido directamente desde Canboso Buyer API. Los datos quedan pendientes de revisión; no se realizaron compras.'},me);
+        return send(200,{ok:true,count:candidates.length,...wallet});
       }
       if(p==='/api/import/text'&&mutation){
         const b=await body(),s=await store.read(),prov=s.providers.find(x=>x.id===b.providerId&&!x.archived);if(!prov)throw Error('Elige un distribuidor.');
@@ -297,7 +356,7 @@ export function makeServer(store,config){
       }
       if(p==='/api/legacy'&&req.method==='GET'){const s=await store.read();return send(200,s.legacy||null);}
       if(p==='/api/restore'&&mutation){
-        const b=await body();validateBackup(b);for(const a of b.state.accounts||[])if(a.sealed)unseal(a,config.secret);
+        const b=await body();validateBackup(b);validateRestoredShop(b.state.shop);for(const a of b.state.accounts||[])if(a.sealed)unseal(a,config.secret);
         if(config.demo)throw Error('La restauración está desactivada en la demo.');
         return send(200,await store.change('restore',null,async(s,c)=>{
           const {rows:[count]}=await c.query('SELECT count(*)::int AS n FROM operations');if(count.n||s.legacy)throw Error('Para restaurar usa una base vacía. La restauración no sobrescribe ventas existentes.');
@@ -309,7 +368,7 @@ export function makeServer(store,config){
         const b=await body(),s=await store.read(),provider=s.providers.find(x=>x.id===b.id&&!x.archived);if(!provider)throw Error('Proveedor no disponible.');
         if(scans.get(provider.id)>Date.now()-60000)throw Error('Espera un minuto antes de revisar otra vez.');scans.set(provider.id,Date.now());
         const result=await scanProvider(provider);
-        await store.change('scan',null,state=>{const current=state.providers.find(x=>x.id===provider.id);if(!current||current.url!==provider.url||current.loginRequired!==provider.loginRequired)throw Error('El proveedor cambió durante la revisión.');current.scan=result;});
+        await store.change('scan',null,state=>{const current=state.providers.find(x=>x.id===provider.id);if(!current||current.url!==provider.url||current.loginRequired!==provider.loginRequired)throw Error('El proveedor cambió durante la revisión.');if(current.scan?.source==='api')current.publicScan={status:result.status,checkedAt:result.checkedAt};else current.scan=result;});
         return send(200,result);
       }
       if(p==='/api/ai/check'&&mutation){
@@ -356,7 +415,7 @@ export async function start(){
   const pool=new pg.Pool({connectionString:u.href,ssl:{rejectUnauthorized:true},max:3,idleTimeoutMillis:15000,connectionTimeoutMillis:15000});
   pool.on('error',()=>console.error('Conexión de base de datos interrumpida.'));
   const store=new Store(pool);await store.init();
-  const server=makeServer(store,{origin,password:process.env.ADMIN_PASSWORD,adminUser:(process.env.ADMIN_USER||'admin').trim().toLowerCase(),adminName:process.env.ADMIN_NAME||'Administrador',trustProxy:process.env.TRUST_PROXY==='true',importToken:(process.env.IMPORT_TOKEN||'').length>=32?process.env.IMPORT_TOKEN:'',telegramToken:process.env.TELEGRAM_BOT_TOKEN||'',telegramSecret:(process.env.TELEGRAM_WEBHOOK_SECRET||'').length>=24?process.env.TELEGRAM_WEBHOOK_SECRET:'',telegramOwnerId:process.env.TELEGRAM_OWNER_ID||'',secret:process.env.SESSION_SECRET,apiKey:process.env.GEMINI_API_KEY,canbosoApiKey:process.env.CANBOSO_API_KEY||'',canbosoBaseUrl:process.env.CANBOSO_API_BASE_URL||'https://canboso.com',model:process.env.GEMINI_MODEL||'gemini-3.1-flash-lite',aiEnabled:process.env.GEMINI_ENABLED==='true',aiLimit:Math.min(100,Math.max(1,Number(process.env.AI_DAILY_LIMIT)||20))});
+  const server=makeServer(store,{origin,shopEnabled:process.env.PUBLIC_SHOP_ENABLED==='true',password:process.env.ADMIN_PASSWORD,adminUser:(process.env.ADMIN_USER||'admin').trim().toLowerCase(),adminName:process.env.ADMIN_NAME||'Administrador',trustProxy:process.env.TRUST_PROXY==='true',importToken:(process.env.IMPORT_TOKEN||'').length>=32?process.env.IMPORT_TOKEN:'',telegramToken:process.env.TELEGRAM_BOT_TOKEN||'',telegramSecret:(process.env.TELEGRAM_WEBHOOK_SECRET||'').length>=24?process.env.TELEGRAM_WEBHOOK_SECRET:'',telegramOwnerId:process.env.TELEGRAM_OWNER_ID||'',secret:process.env.SESSION_SECRET,apiKey:process.env.GEMINI_API_KEY,canbosoApiKey:process.env.CANBOSO_API_KEY||'',canbosoBaseUrl:process.env.CANBOSO_API_BASE_URL||'https://canboso.com',model:process.env.GEMINI_MODEL||'gemini-3.1-flash-lite',aiEnabled:process.env.GEMINI_ENABLED==='true',aiLimit:Math.min(100,Math.max(1,Number(process.env.AI_DAILY_LIMIT)||20))});
   server.listen(Number(process.env.PORT)||3000,'0.0.0.0',()=>console.log('JACARE STORE listo.'));
   const shutdown=()=>server.close(()=>pool.end().finally(()=>process.exit(0)));process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
   return server;
