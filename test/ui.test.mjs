@@ -16,6 +16,29 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
     vm.runInContext(`page='${p}';render();`,context);assert.equal(document.querySelectorAll('nav button').length,8);assert.ok(document.querySelector('h1'));
     if(p==='providers')assert.equal(document.querySelectorAll('tbody tr').length,177);
   }
+  vm.runInContext(`
+    const originalOffers=state.offers;
+    state.offers=[
+      {...originalOffers[0],id:'group-test-a',product:'Netflix',variant:'Perfil',providerId:state.providers[0].id},
+      {...originalOffers[0],id:'group-test-b',product:'NETFLIX ',variant:'Cuenta completa',providerId:state.providers[1].id},
+      {...originalOffers[0],id:'group-test-c',product:'Otro servicio',variant:'Perfil',providerId:state.providers[0].id}
+    ];
+    page='providers';search='netflix';render();
+  `,context);
+  const groups=document.querySelectorAll('.offer-groups details');
+  assert.equal(groups.length,1);
+  assert.equal(groups[0].hasAttribute('open'),false);
+  assert.match(groups[0].querySelector('summary').textContent,/Netflix.*2 proveedores · 2 opciones/);
+  assert.equal(groups[0].querySelectorAll('tbody tr').length,2);
+  assert.match(groups[0].textContent,/Perfil.*Cuenta completa|Cuenta completa.*Perfil/);
+  assert.match(groups[0].textContent,/Sincronización API:/);
+  groups[0].setAttribute('open','');
+  groups[0].dispatchEvent(new window.Event('toggle',{bubbles:true}));
+  vm.runInContext(`render();`,context);
+  assert.equal(document.querySelector('.offer-groups details').hasAttribute('open'),true);
+  vm.runInContext(`providerFilter=state.providers[1].id;render();`,context);
+  assert.match(document.querySelector('.offer-groups summary').textContent,/1 proveedor · 1 opción/);
+  vm.runInContext(`state.offers=originalOffers;openOfferGroups.clear();search='';providerFilter='';render();`,context);
   vm.runInContext(`Object.assign(state.providers[0],{apiConnection:{id:'api-1',kind:'generic',name:'API de prueba',status:'connected',checkedAt:'2026-12-05T00:00:00Z',lastSyncedAt:'2026-12-05T00:00:00Z',productCount:18}}); page='providers'; render();`,context);
   assert.match(document.querySelector('.provider-card').textContent,/Catálogo comprobado/);
   assert.match(document.querySelector('.provider-card').textContent,/18 productos detectados/);

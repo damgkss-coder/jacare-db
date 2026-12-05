@@ -250,3 +250,13 @@ nav [data-id="users"] {
 nav [data-id="settings"] {
   --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M4 6h9m4 0h3M4 12h3m4 0h9M4 18h9m4 0h3'/%3E%3Ccircle cx='15' cy='6' r='2'/%3E%3Ccircle cx='9' cy='12' r='2'/%3E%3Ccircle cx='15' cy='18' r='2'/%3E%3C/svg%3E");
 }
+
+/* Búsqueda de distribuidores: una fila desplegable por servicio. */
+.offer-groups{display:grid;grid-template-columns:minmax(0,1fr);gap:.6rem}
+.offer-group{min-width:0;border:1px solid var(--line,rgba(205,162,255,.25));border-radius:.9rem;background:rgba(14,19,31,.55)}
+.offer-group>summary{cursor:pointer;padding:.9rem 1rem}
+.offer-group>summary>span{font-weight:700;margin-inline-start:.4rem}
+.offer-group>summary>small{margin-inline-start:.75rem;color:var(--muted,#b7b9cb)}
+.offer-group[open]>summary{border-bottom:1px solid var(--line,rgba(205,162,255,.25))}
+.offer-group>.table-wrap{max-width:100%;overflow-x:auto;margin:0}
+.observations-group{margin-top:.8rem}
