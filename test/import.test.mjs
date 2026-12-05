@@ -95,6 +95,17 @@ test('Centro de integraciones: guarda clave cifrada, prueba Canboso y no devuelv
   const synced=await admin.call('canboso/sync',{providerId:provider.id});assert.equal(synced.status,200);
   const syncedState=await admin.json('state'),canboso=syncedState.providers.find(p=>p.id===provider.id);
   assert.equal(canboso.scan.candidates.length,1);assert.equal(canboso.scan.candidates[0].stock,'8');
+  const p=canboso.scan.candidates[0], rows=Array.from({length:101},(_,i)=>({...p,sourceId:'canboso-test-'+i}));
+  rows.push({...p,sourceId:'error-source',stock:'desconocido'});
+  const added=await admin.call('offers/bulk',{providerId:provider.id,offers:rows,revision:syncedState.revision});
+  assert.equal(added.status,200);const resultBulk=await added.json();
+  assert.equal(resultBulk.created,101);assert.equal(resultBulk.rejected.length,1);assert.equal(resultBulk.rejected[0].index,101);
+  const imported=await admin.json('state'),row=imported.offers.find(o=>o.sourceId==='canboso-test-0');
+  assert.equal(row.stock,8);assert.equal(row.price,'5.000000');
+  const renamed=await admin.json('offers/bulk',{providerId:provider.id,offers:[{...rows[0],product:'Plan renombrado',stock:'0'}],revision:imported.revision});
+  assert.equal(renamed.updated,1);
+  const refreshed=(await admin.json('state')).offers.find(o=>o.id===row.id);
+  assert.equal(refreshed.product,'Plan renombrado');assert.deepEqual(refreshed.history.map(h=>h.stock),[8,0]);
 
  }finally{await app.close();}
 });

@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { createAuth } from './auth.mjs';
 import { Store, today } from './store.mjs';
 import { configure,label } from './config.mjs';
+import { importOffers,MAX_BULK_OFFERS } from './offer-import.mjs';
 import { report,csv,userSummaries } from './analytics.mjs';
 import { ADMIN_ID,publicUser,normalizeUsername,checkPassword,hashPassword,verifyPassword } from './users.mjs';
 import { isAdmin,scopeState,canSeeAccount,operationsOf } from './scope.mjs';
@@ -137,23 +138,8 @@ export function makeServer(store,config){
         const b=await body();
         if(!admin)return forbid();
         if(!Number.isInteger(b.revision))throw Error('Actualiza la página antes de guardar.');
-        if(!Array.isArray(b.offers)||!b.offers.length||b.offers.length>60)throw Error('Selecciona entre 1 y 60 ofertas.');
-        return send(200,await store.change('offers:bulk',b.revision,s=>{
-          const p2=s.providers.find(x=>x.id===b.providerId&&!x.archived);if(!p2)throw Error('Proveedor no disponible.');
-          let created=0,updated=0;
-          const key=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
-          for(const raw of b.offers){
-            const product=String(raw.product||'').trim(),variant=String(raw.variant||'Por confirmar').trim();
-            if(!product)throw Error('Cada producto seleccionado necesita un nombre.');
-            const existing=s.offers.find(o=>!o.archived&&o.providerId===p2.id&&key(o.product)===key(product)&&key(o.variant)===key(variant));
-            const unit=['dias','meses','unico','pendiente'].includes(raw.unit)?raw.unit:'pendiente';
-            const duration=raw.duration===''||raw.duration==null?null:String(raw.duration);
-            const safeUnit=(['dias','meses'].includes(unit)&&!duration)?'pendiente':unit;
-            configure(s,'offer',{...raw,id:existing?.id||'',providerId:p2.id,product,variant,unit:safeUnit,duration:safeUnit==='pendiente'?'':duration});
-            if(existing)updated++;else created++;
-          }
-          return {ok:true,created,updated};
-        },me));
+        if(!Array.isArray(b.offers)||!b.offers.length||b.offers.length>MAX_BULK_OFFERS)throw Error('Selecciona entre 1 y '+MAX_BULK_OFFERS+' ofertas.');
+        return send(200,await store.change('offers:bulk',b.revision,s=>importOffers(s,b.providerId,b.offers),me));
       }
       if(p==='/api/config'&&mutation){
         const b=await body();if(!admin&&b.type!=='client')return forbid();
@@ -214,7 +200,7 @@ export function makeServer(store,config){
         if(!settings?.secret)throw Error('No se encontró la integración guardada.');
         const provider=s.providers.find(x=>x.id===b.providerId&&!x.archived);
         if(!provider)throw Error('Selecciona el distribuidor existente en JACARE.');
-        const apiKey=openIntegrationSecret(settings.secret,config.secret),client=createGenericApiClient({settings,apiKey});
+        const apiKey=openIntegrationSecret(settings.secret,config.secret),client=createGenericApiClient({settings,apiKey,resolver:config.integrationResolver});
         const candidates=await client.products();
         if(!candidates.length)throw Error('La API respondió sin productos normalizables.');
         await setScan(provider.id,'Catálogo recibido mediante la API de '+settings.name+'. '+candidates.length+' productos observados. Revisa antes de importar; no se realizaron compras.',candidates);

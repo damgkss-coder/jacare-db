@@ -32,6 +32,7 @@ function safePath(value,label){
 }
 function field(value,defaultValue){return clean(value||defaultValue,120);}
 export function normalizeGenericProduct(raw,mapping,providerName){
+ if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
  const id=clean(getPath(raw,mapping.id),180),name=clean(getPath(raw,mapping.name),150);
  if(!name)return null;
  const rawPrice=getPath(raw,mapping.price),n=Number(rawPrice);let price=rawPrice!==null&&rawPrice!==undefined&&rawPrice!==''&&Number.isFinite(n)&&n>0&&n<1e9?String(Math.round(n*1e6)/1e6):null;
@@ -42,7 +43,7 @@ export function normalizeGenericProduct(raw,mapping,providerName){
  const stock=Number.isInteger(stockNumber)&&stockNumber>=0&&stockNumber<=1e9?String(stockNumber):'';
  const description=clean(getPath(raw,mapping.description),1800);
  const notes=[id?providerName+' product ID: '+id:providerName+' product ID: not supplied',description?'Description: '+description:''].filter(Boolean).join(' | ');
- return {product:name,variant:id?'ID '+id:'Por confirmar',guarantee:'Por confirmar',duration:null,unit:'pendiente',price,currency:validCurrency,priceLabel:price?'':'Precio pendiente o campo no reconocido',stock,seller:providerName,url:'',profiles:null,devices:null,notes};
+ return {product:name,variant:id?'ID '+id.slice(0,147):'Por confirmar',guarantee:'Por confirmar',duration:null,unit:'pendiente',price,currency:validCurrency,priceLabel:price?'':'Precio pendiente o campo no reconocido',stock,seller:providerName,url:'',profiles:null,devices:null,sourceId:id,description,notes};
 }
 export function validateGenericConfig(input){
  const name=clean(input.name,80);if(!name)throw Error('Escribe el nombre del proveedor.');
@@ -53,11 +54,12 @@ export function validateGenericConfig(input){
  const authName=clean(input.authName||'key',80);
  if(!/^[A-Za-z0-9._-]+$/.test(authName))throw Error('El nombre del parámetro o encabezado de autenticación no es válido.');
  const productsPath=clean(input.productsPath||'products',200);
+ const saved=input.mapping||{},currencyMode=input.currencyMode??saved.currencyMode;
  const mapping={
-  id:field(input.mapId,'id'),name:field(input.mapName,'name'),description:field(input.mapDescription,'description'),
-  price:field(input.mapPrice,'price'),stock:field(input.mapStock,'stock'),
-  currencyMode:['USD','USDT','BOB','CREDIT','field'].includes(input.currencyMode)?input.currencyMode:'USD',
-  currency:field(input.mapCurrency,'currency')
+  id:field(input.mapId??saved.id,'id'),name:field(input.mapName??saved.name,'name'),description:field(input.mapDescription??saved.description,'description'),
+  price:field(input.mapPrice??saved.price,'price'),stock:field(input.mapStock??saved.stock,'stock'),
+  currencyMode:['USD','USDT','BOB','CREDIT','field'].includes(currencyMode)?currencyMode:'USD',
+  currency:field(input.mapCurrency??saved.currency,'currency')
  };
  if(!/^[A-Za-z0-9_.]+$/.test(productsPath)||Object.values(mapping).some(v=>!v))throw Error('Revisa las rutas de campos JSON; usa nombres separados por puntos.');
  return {name,baseUrl,productPath,balancePath,authMode,authName,productsPath,mapping};
