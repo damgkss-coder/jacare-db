@@ -10,14 +10,14 @@ function publicIPv4(ip){
 }
 function publicIPv6(ip){
  const x=ip.toLowerCase();
- return x==='::1'?false:x.startsWith('fc')||x.startsWith('fd')||x.startsWith('fe8')||x.startsWith('fe9')||x.startsWith('fea')||x.startsWith('feb')?false:x.startsWith('200')||x.startsWith('2') ;
+ return /^[23]/.test(x)&&!x.startsWith('2001:db8:');
 }
-export async function validatePublicApiUrl(value){
+export async function validatePublicApiUrl(value,resolver=lookup){
  let u;try{u=new URL(value);}catch{throw Error('La URL base de la API no es válida.');}
  if(u.protocol!=='https:'||u.username||u.password||u.port||u.search||u.hash)throw Error('Usa una URL HTTPS pública, sin usuario, contraseña, puerto, parámetros ni fragmento.');
  const host=u.hostname.toLowerCase();
  if(host==='localhost'||host.endsWith('.localhost')||host.endsWith('.local')||host.endsWith('.internal')||isIP(host))throw Error('La API debe usar un nombre de dominio público, no una dirección local o IP.');
- let addresses;try{addresses=await lookup(host,{all:true,verbatim:true});}catch{throw Error('No se pudo verificar el dominio público de la API.');}
+ let addresses;try{addresses=await resolver(host,{all:true,verbatim:true});}catch{throw Error('No se pudo verificar el dominio público de la API.');}
  if(!addresses.length||addresses.some(x=>isIP(x.address)===4?!publicIPv4(x.address):!publicIPv6(x.address)))throw Error('El dominio de la API resuelve a una dirección no pública y fue bloqueado.');
  return u;
 }
@@ -36,7 +36,8 @@ export function normalizeGenericProduct(raw,mapping,providerName){
  if(!name)return null;
  const rawPrice=getPath(raw,mapping.price),n=Number(rawPrice),price=rawPrice!==null&&rawPrice!==undefined&&rawPrice!==''&&Number.isFinite(n)&&n>0&&n<1e9?String(Math.round(n*1e6)/1e6):null;
  const currency= mapping.currencyMode==='field'?clean(getPath(raw,mapping.currency),12).toUpperCase():mapping.currencyMode;
- const validCurrency=['USD','USDT','BOB','CREDIT'].includes(currency)?currency:'USD';
+ const validCurrency=['USD','USDT','BOB','CREDIT'].includes(currency)?currency:null;
+ if(!validCurrency)price=null;
  const rawStock=getPath(raw,mapping.stock),stockNumber=rawStock===''||rawStock==null?null:Number(rawStock);
  const stock=Number.isInteger(stockNumber)&&stockNumber>=0&&stockNumber<=1e9?String(stockNumber):'';
  const description=clean(getPath(raw,mapping.description),1800);
@@ -61,11 +62,11 @@ export function validateGenericConfig(input){
  if(!/^[A-Za-z0-9_.]+$/.test(productsPath)||Object.values(mapping).some(v=>!v))throw Error('Revisa las rutas de campos JSON; usa nombres separados por puntos.');
  return {name,baseUrl,productPath,balancePath,authMode,authName,productsPath,mapping};
 }
-export function createGenericApiClient({settings,apiKey,fetcher=fetch}={}){
+export function createGenericApiClient({settings,apiKey,fetcher=fetch,resolver=lookup}={}){
  if(!settings||!apiKey)throw Error('Falta configuración o clave API.');
  const config=validateGenericConfig(settings),key=String(apiKey).trim();
  async function request(path){
-  const base=await validatePublicApiUrl(config.baseUrl),url=new URL(safePath(path,'Endpoint'),base);
+  const base=await validatePublicApiUrl(config.baseUrl,resolver),url=new URL(safePath(path,'Endpoint'),base);
   if(url.origin!==base.origin)throw Error('El endpoint debe pertenecer al dominio base configurado.');
   const headers={Accept:'application/json'}; 
   if(config.authMode==='query')url.searchParams.set(config.authName,key);
