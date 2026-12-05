@@ -100,6 +100,20 @@ Render Free puede suspenderse por inactividad; el primer acceso puede tardar. No
 
 Fuentes oficiales: https://render.com/docs/free · https://neon.com/docs/manage/accounts · https://ai.google.dev/gemini-api/docs/billing · https://ai.google.dev/gemini-api/docs/models
 
+## API directa de Canboso (integración inicial de solo lectura)
+
+La integración inicial consulta el catálogo y el saldo de Canboso Buyer API desde el backend, sin exponer la clave al navegador y sin ejecutar compras.
+
+1. En Render → Environment agrega `CANBOSO_API_KEY` con la clave privada de comprador de Canboso. No la guardes en GitHub ni en el frontend. Si compartiste una clave en un chat o captura, revócala y crea otra.
+2. Mantén `CANBOSO_API_BASE_URL=https://canboso.com`.
+3. En JACARE → Distribuidores crea un proveedor llamado **Canboso** si todavía no existe.
+4. En Ajustes → API de Canboso selecciona ese proveedor y pulsa **Consultar catálogo ahora**.
+5. Los resultados aparecen en Distribuidores → Observaciones por confirmar. Usa Importar varias opciones para revisar y guardar los productos.
+
+La integración consulta `GET /api/v2/telegram-buyer/products?key=...` y `GET /api/v2/telegram-buyer/balance?key=...`. La respuesta de productos se normaliza usando los campos conocidos de la API (`_id`, `product_name`, `description`, `walletCurrency`, `walletPricing`, `usdPricing` y `stats.available`). Los precios en monedas no compatibles quedan pendientes; no se convierten por suposición. El saldo solo se consulta para verificar la cuenta y no modifica las billeteras contables de JACARE.
+
+**Alcance actual:** solo lectura. El endpoint de compra no está conectado y no se envían compras ni se descuenta saldo de Canboso. Stock externo queda como observación de proveedor y nunca se transforma en inventario propio automáticamente. La respuesta real y todos los campos opcionales deben confirmarse con la cuenta del usuario antes de ampliar el conector.
+
 ## Importación masiva de ofertas (actualización)
 
 En Distribuidores, abre el proveedor que tiene ofertas pendientes y utiliza **Importar varias opciones**. La pantalla permite seleccionar o deseleccionar filas, corregir nombre, modalidad, precio, moneda y duración, y guardar el lote en una sola operación.
