@@ -14,6 +14,7 @@ import { isAdmin,scopeState,canSeeAccount,operationsOf } from './scope.mjs';
 import { randomUUID,createHash,timingSafeEqual } from 'node:crypto';
 import { extractOffers,fetchChannel,channelText,CHANNEL } from './importer.mjs';
 import { scanProvider } from './providers.mjs';
+import { createCanbosoClient } from './canboso.mjs';
 import { validateBackup } from './validation.mjs';
 const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/account-messages.js',['account-messages.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/logo.png',['logo.png','image/png']]]);
 export function makeServer(store,config){
@@ -86,7 +87,7 @@ export function makeServer(store,config){
       if(p==='/api/state'&&req.method==='GET'){
         const s=scopeState(me,await store.read(admin?null:me.id));
         const users=admin?(await store.listUsers()).map(u=>({id:u.id,name:u.name,username:u.username,active:u.active!==false})):[];
-        return send(200,{...s,accounts:(s.accounts||[]).map(publicAccount),me:{id:me.id,username:me.username,name:me.name,role:me.role},users,version:'4.9.0',demo:!!config.demo,aiEnabled:admin&&!!(config.aiEnabled&&config.apiKey),integrations:admin?{telegramBot:!!(config.telegramToken&&config.telegramSecret&&config.telegramOwnerId),extension:!!config.importToken}:{}});
+        return send(200,{...s,accounts:(s.accounts||[]).map(publicAccount),me:{id:me.id,username:me.username,name:me.name,role:me.role},users,version:'4.9.0',demo:!!config.demo,aiEnabled:admin&&!!(config.aiEnabled&&config.apiKey),integrations:admin?{telegramBot:!!(config.telegramToken&&config.telegramSecret&&config.telegramOwnerId),extension:!!config.importToken,canboso:!!config.canbosoApiKey}:{}});
       }
       if(p==='/api/accounts/import-sales'&&mutation){
         return send(200,await store.change('accounts:import',null,async(s,c)=>{
@@ -182,6 +183,18 @@ export function makeServer(store,config){
       if(p==='/api/users/active'&&mutation){
         const b=await body();if(typeof b.id!=='string')throw Error('Usuario no encontrado.');
         await store.updateUser(b.id,u=>({...u,active:b.active===true}));return send(200,{ok:true});
+      }
+      if(p==='/api/canboso/sync'&&mutation){
+        if(!config.canbosoApiKey)throw Error('Configura CANBOSO_API_KEY en Render antes de conectar Canboso.');
+        const b=await body(),s=await store.read(),provider=s.providers.find(x=>x.id===b.providerId&&!x.archived);
+        if(!provider)throw Error('Selecciona primero el distribuidor Canboso en el formulario.');
+        if(!/canboso/i.test(provider.name))throw Error('El distribuidor seleccionado debe ser Canboso. Crea o renombra ese distribuidor en Distribuidores.');
+        const client=createCanbosoClient({apiKey:config.canbosoApiKey,baseUrl:config.canbosoBaseUrl});
+        const candidates=await client.products();
+        if(!candidates.length)throw Error('Canboso respondió sin productos disponibles.');
+        await setScan(provider.id,'Catálogo recibido directamente desde Canboso Buyer API. '+candidates.length+' productos observados. Los campos están pendientes de revisión; no se realizaron compras.',candidates);
+        const balance=await client.balance().catch(e=>({balanceError:e.message}));
+        return send(200,{ok:true,count:candidates.length,balance});
       }
       if(p==='/api/import/text'&&mutation){
         const b=await body(),s=await store.read(),prov=s.providers.find(x=>x.id===b.providerId&&!x.archived);if(!prov)throw Error('Elige un distribuidor.');
@@ -287,7 +300,7 @@ export async function start(){
   const pool=new pg.Pool({connectionString:u.href,ssl:{rejectUnauthorized:true},max:3,idleTimeoutMillis:15000,connectionTimeoutMillis:15000});
   pool.on('error',()=>console.error('Conexión de base de datos interrumpida.'));
   const store=new Store(pool);await store.init();
-  const server=makeServer(store,{origin,password:process.env.ADMIN_PASSWORD,adminUser:(process.env.ADMIN_USER||'admin').trim().toLowerCase(),adminName:process.env.ADMIN_NAME||'Administrador',trustProxy:process.env.TRUST_PROXY==='true',importToken:(process.env.IMPORT_TOKEN||'').length>=32?process.env.IMPORT_TOKEN:'',telegramToken:process.env.TELEGRAM_BOT_TOKEN||'',telegramSecret:(process.env.TELEGRAM_WEBHOOK_SECRET||'').length>=24?process.env.TELEGRAM_WEBHOOK_SECRET:'',telegramOwnerId:process.env.TELEGRAM_OWNER_ID||'',secret:process.env.SESSION_SECRET,apiKey:process.env.GEMINI_API_KEY,model:process.env.GEMINI_MODEL||'gemini-3.1-flash-lite',aiEnabled:process.env.GEMINI_ENABLED==='true',aiLimit:Math.min(100,Math.max(1,Number(process.env.AI_DAILY_LIMIT)||20))});
+  const server=makeServer(store,{origin,password:process.env.ADMIN_PASSWORD,adminUser:(process.env.ADMIN_USER||'admin').trim().toLowerCase(),adminName:process.env.ADMIN_NAME||'Administrador',trustProxy:process.env.TRUST_PROXY==='true',importToken:(process.env.IMPORT_TOKEN||'').length>=32?process.env.IMPORT_TOKEN:'',telegramToken:process.env.TELEGRAM_BOT_TOKEN||'',telegramSecret:(process.env.TELEGRAM_WEBHOOK_SECRET||'').length>=24?process.env.TELEGRAM_WEBHOOK_SECRET:'',telegramOwnerId:process.env.TELEGRAM_OWNER_ID||'',secret:process.env.SESSION_SECRET,apiKey:process.env.GEMINI_API_KEY,canbosoApiKey:process.env.CANBOSO_API_KEY||'',canbosoBaseUrl:process.env.CANBOSO_API_BASE_URL||'https://canboso.com',model:process.env.GEMINI_MODEL||'gemini-3.1-flash-lite',aiEnabled:process.env.GEMINI_ENABLED==='true',aiLimit:Math.min(100,Math.max(1,Number(process.env.AI_DAILY_LIMIT)||20))});
   server.listen(Number(process.env.PORT)||3000,'0.0.0.0',()=>console.log('JACARE STORE listo.'));
   const shutdown=()=>server.close(()=>pool.end().finally(()=>process.exit(0)));process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
   return server;
