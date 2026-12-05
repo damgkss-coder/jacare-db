@@ -1,3 +1,4 @@
+import {telegramLink} from './telegram-provenance.mjs';
 import {request} from 'node:https';
 import {lookup} from 'node:dns/promises';
 const own=(o,k)=>Object.hasOwn(o,k);
@@ -24,11 +25,13 @@ export function productLink(value,providerUrl){
 export function linkView(offer,providerUrl){
   const sourceUrl=safe(offer.url),purchaseUrl=safe(offer.purchaseUrl);
   const productUrl=productLink(purchaseUrl,providerUrl)||productLink(sourceUrl,providerUrl);
-  const effectiveUrl=productUrl||sourceUrl||safe(providerUrl);
+  const tgPurchase=telegramLink(purchaseUrl), tgSource=telegramLink(sourceUrl);
+  const telegram=(tgPurchase?.kind==='product'||tgPurchase?.kind==='post'?tgPurchase:null)||tgSource;
+  const effectiveUrl=productUrl||telegram?.url||sourceUrl||safe(providerUrl);
   const saved=productUrl&&offer.linkCheck?.url===productUrl?offer.linkCheck:null;
   const u=productUrl?new URL(productUrl):null;
   const canCheck=Boolean(u&&PUBLIC_OFFER_HOSTS.has(u.hostname)&&!u.search&&!u.hash&&!u.port);
-  return {sourceUrl,purchaseUrl,productUrl,effectiveUrl,status:saved?.status||(canCheck?'unverified':effectiveUrl?'review':'missing'),checkedAt:saved?.checkedAt||null,canCheck};
+  return {sourceUrl,purchaseUrl,productUrl,effectiveUrl,...(telegram?{telegram}:{}),status:saved?.status||(canCheck?'unverified':effectiveUrl?'review':'missing'),checkedAt:saved?.checkedAt||null,canCheck};
 }
 export function mergeOfferLinks(existing,raw,providerUrl,{imported=false}={}){
   const prev=existing||{};
@@ -36,14 +39,16 @@ export function mergeOfferLinks(existing,raw,providerUrl,{imported=false}={}){
   if(own(raw,'url')){
     const newUrl=imported?safe(raw.url):offerUrl(raw.url);
     const prior=productLink(url,providerUrl),incoming=productLink(newUrl,providerUrl);
-    if(newUrl&&(!prior||incoming&&(!imported||incoming===prior)))url=newUrl;
+    const priorPost=telegramLink(url)?.kind==='post';
+    if(newUrl&&(!imported||!priorPost||telegramLink(newUrl)?.kind==='post')&&(!prior||incoming&&(!imported||incoming===prior)))url=newUrl;
     else if(!imported&&!newUrl)url='';
   }
   if(own(raw,'purchaseUrl')){
     const newUrl=imported?safe(raw.purchaseUrl):offerUrl(raw.purchaseUrl);
-    const direct=productLink(newUrl,providerUrl);
+    const tg=telegramLink(newUrl);
+    const direct=productLink(newUrl,providerUrl)||(!imported&&tg?.kind==='product'?tg.url:'');
     if(newUrl&&!direct&&!imported&&newUrl!==safe(prev.purchaseUrl))throw Error('El enlace de compra debe abrir un producto, no la página general del proveedor.');
-    if(direct&&(!imported||!productLink(purchaseUrl,providerUrl)||direct===purchaseUrl))purchaseUrl=direct;
+    if(direct&&(!imported||!(productLink(purchaseUrl,providerUrl)||telegramLink(purchaseUrl)?.kind==='product')||direct===purchaseUrl))purchaseUrl=direct;
     else if(!imported&&!newUrl)purchaseUrl='';
   }
   const result={url,purchaseUrl};

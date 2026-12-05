@@ -17,7 +17,8 @@ import { ADMIN_ID,publicUser,normalizeUsername,checkPassword,hashPassword,verify
 import { isAdmin,scopeState,canSeeAccount,operationsOf } from './scope.mjs';
 import { randomUUID,createHash,timingSafeEqual } from 'node:crypto';
 import { sealIntegrationSecret,openIntegrationSecret } from './integration-secrets.mjs';
-import { extractOffers,fetchChannel,channelText,CHANNEL } from './importer.mjs';
+import { extractOffers,fetchChannel,extractChannelOffers,CHANNEL } from './importer.mjs';
+import { forwardedTelegramUrl,telegramLink } from './telegram-provenance.mjs';
 import { scanProvider } from './providers.mjs';
 import { createCanbosoClient } from './canboso.mjs';
 import { createGenericApiClient,validateGenericConfig } from './generic-api.mjs';
@@ -102,7 +103,7 @@ export function makeServer(store,config){
         // Solo el dueño configurado puede alimentar la bandeja; al resto se le ignora sin respuesta.
         if(m&&String(m.from?.id)===String(config.telegramOwnerId)){
           const text=String(m.text||m.caption||'').trim();
-          if(text){await addInbox({source:'telegram',text,title:m.forward_origin?.chat?.title||m.forward_origin?.sender_user?.first_name||m.forward_from?.first_name||''});
+          if(text){await addInbox({source:'telegram',text,url:forwardedTelegramUrl(m),title:m.forward_origin?.chat?.title||m.forward_origin?.sender_user?.first_name||m.forward_from?.first_name||''});
             fetch('https://api.telegram.org/bot'+config.telegramToken+'/sendMessage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:m.chat.id,text:'Recibido en la bandeja de JACARE. Ábrela en Distribuidores para extraer y confirmar los precios.'}),signal:AbortSignal.timeout(8000)}).catch(()=>{});}
         }
         return send(200,{ok:true});
@@ -358,13 +359,15 @@ export function makeServer(store,config){
         const b=await body(),s=await store.read(),prov=s.providers.find(x=>x.id===b.providerId&&!x.archived);if(!prov)throw Error('Elige un distribuidor.');
         if(!CHANNEL.test(prov.telegramChannel||''))throw Error('Este distribuidor no tiene un canal público de Telegram configurado.');
         if(scans.get('tg:'+prov.id)>Date.now()-60000)throw Error('Espera un minuto antes de leer el canal otra vez.');scans.set('tg:'+prov.id,Date.now());
-        const messages=await fetchChannel(prov.telegramChannel),candidates=await withAI(()=>extractOffers({...config,model:s.settings.aiModel||config.model},channelText(messages),prov.name));
+        const messages=await fetchChannel(prov.telegramChannel),candidates=await withAI(()=>extractChannelOffers({...config,model:s.settings.aiModel||config.model},prov.telegramChannel,messages,prov.name));
         await setScan(prov.id,'Leído del canal público @'+prov.telegramChannel+' ('+Math.min(messages.length,40)+' mensajes recientes). Todo está por confirmar.',candidates);return send(200,{count:candidates.length});
       }
       if(p==='/api/inbox/extract'&&mutation){
         const b=await body(),s=await store.read(),item=(s.inbox||[]).find(x=>x.id===b.id);if(!item)throw Error('Elemento no encontrado.');
         const hint=s.providers.find(x=>x.id===b.providerId)?.name||'';
-        const candidates=await withAI(()=>extractOffers({...config,model:s.settings.aiModel||config.model},item.text,hint));
+        const extracted=await withAI(()=>extractOffers({...config,model:s.settings.aiModel||config.model},item.text,hint));
+        const link=item.source==='telegram'?telegramLink(item.url):null;
+        const candidates=link?extracted.map(c=>({...c,url:link.url})):extracted;
         await store.change('inbox:extract',null,st=>{const it=(st.inbox||[]).find(x=>x.id===b.id);if(!it)throw Error('Elemento no encontrado.');it.candidates=candidates;it.status='extraído';});return send(200,{count:candidates.length});
       }
       if(p==='/api/inbox/apply'&&mutation){

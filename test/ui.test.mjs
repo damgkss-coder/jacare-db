@@ -19,7 +19,7 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   vm.runInContext(`
     const originalOffers=state.offers;
     state.offers=[
-      {...originalOffers[0],id:'group-test-a',product:'Netflix',variant:'Perfil',providerId:state.providers[0].id},
+      {...originalOffers[0],id:'group-test-a',product:'Netflix',variant:'Perfil',providerId:state.providers[0].id,links:{effectiveUrl:'https://t.me/DemoCanal/725',sourceUrl:'https://t.me/DemoCanal/725',telegram:{kind:'post',url:'https://t.me/DemoCanal/725'}}},
       {...originalOffers[0],id:'group-test-b',product:'NETFLIX ',variant:'Cuenta completa',providerId:state.providers[1].id},
       {...originalOffers[0],id:'group-test-c',product:'Otro servicio',variant:'Perfil',providerId:state.providers[0].id}
     ];
@@ -32,6 +32,9 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   assert.equal(groups[0].querySelectorAll('tbody tr').length,2);
   assert.match(groups[0].textContent,/Perfil.*Cuenta completa|Cuenta completa.*Perfil/);
   assert.match(groups[0].textContent,/Sincronización API:/);
+  const post=groups[0].querySelector('a[href="https://t.me/DemoCanal/725"]');
+  assert.match(post.textContent,/Abrir publicación en Telegram/);
+  assert.equal(post.getAttribute('rel'),'noopener noreferrer');
   groups[0].setAttribute('open','');
   groups[0].dispatchEvent(new window.Event('toggle',{bubbles:true}));
   vm.runInContext(`render();`,context);
