@@ -205,7 +205,7 @@ export function makeServer(store,config){
       if(p==='/api/integrations/generic/test'&&mutation){
         const b=await body(),s=await store.read(),settings=s.settings?.integrations?.providers?.[String(b.id||'')];
         if(!settings?.secret)throw Error('Guarda primero la configuración y la clave API.');
-        const apiKey=openIntegrationSecret(settings.secret,config.secret),client=createGenericApiClient({settings,apiKey});
+        const apiKey=openIntegrationSecret(settings.secret,config.secret),client=createGenericApiClient({settings,apiKey,resolver:config.integrationResolver});
         const products=await client.products(),balance=await client.balance();
         return send(200,{ok:true,productCount:products.length,balance});
       }
