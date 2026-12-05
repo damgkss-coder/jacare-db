@@ -18,3 +18,9 @@ El panel conserva su aplicación, su base PostgreSQL y sus rutas existentes. Las
 El asistente sigue restringido al administrador. Conserva el hilo durante la sesión, se puede minimizar, indica actividad y ofrece reintento. No recibe credenciales, nombres ni teléfonos de clientes ni el detalle de transacciones. Usa un contexto acotado de catálogo y agregados. No ejecuta acciones. Las pruebas usan Gemini simulado.
 
 Antes de publicar: revisar PR y ajustes de Render, probar en un entorno con datos ficticios, y obtener autorización separada para el respaldo privado, la integración y el despliegue. Mantener apagada la tienda pública. Validar flujos protegidos y probar los proveedores uno a uno, sin compras. No se completó un inventario ni un backfill de enlaces en producción en esta rama.
+
+## Origen Telegram de una oferta
+- Una publicación pública reenviada conserva su URL original cuando Telegram facilita nombre de canal e ID de publicación. Si el origen verificable es un bot público sin mensaje enlazable, se muestra solo su perfil.
+- Al leer un canal público, el enlace se genera con el ID recibido de Telegram y solo se asocia si la cita de la oferta identifica una publicación sin ambigüedad. Una oferta sin cita puede revisarse, pero no recibe un enlace automático.
+- Se distingue **Abrir publicación en Telegram**, **Abrir perfil en Telegram** y **Abrir producto en Telegram**. La tercera opción requiere un enlace específico documentado por el proveedor y guardado por el administrador. No se inventan parámetros ni se convierten botones internos en enlaces.
+- La publicación no verifica el stock actual. No se abren enlaces automáticamente ni se envían compras. No hay migraciones ni modificación retroactiva de ofertas.
