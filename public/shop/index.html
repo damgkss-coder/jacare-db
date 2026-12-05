@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>JACARE SHOP · Catálogo</title>
+  <link rel="stylesheet" href="/shop/shop.css">
+  <script type="module" src="/shop/shop.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><img src="/logo.png" width="44" height="44" alt=""><span>JACARE <strong>SHOP</strong></span></div>
+    <a href="#selection">Mi selección</a>
+  </header>
+  <main>
+    <section class="intro" aria-labelledby="shop-title">
+      <p class="kicker">CATÁLOGO DIGITAL</p>
+      <h1 id="shop-title">Encuentra tu próxima suscripción.</h1>
+      <p>Consulta planes y condiciones. Los productos bajo pedido requieren confirmar disponibilidad.</p>
+    </section>
+    <section aria-label="Explorar catálogo">
+      <div class="filters">
+        <label>Buscar<input id="search" type="search" placeholder="Servicio o plan"></label>
+        <label>Categoría<select id="category"><option value="">Todas</option></select></label>
+        <label>Modalidad<select id="mode"><option value="">Todas</option><option value="stock">Stock propio</option><option value="on_request">Bajo pedido</option></select></label>
+      </div>
+      <p class="status" id="status" role="status">Cargando catálogo…</p>
+      <div id="catalog" class="catalog"></div>
+    </section>
+    <section id="selection" class="selection" aria-labelledby="selection-title">
+      <h2 id="selection-title">Mi selección</h2>
+      <p>Es una lista en esta página. No reserva stock, no genera pedidos y no acepta pagos.</p>
+      <ul id="cart"></ul>
+    </section>
+    <dialog id="details" aria-labelledby="details-title">
+      <form method="dialog"><button class="quiet">Cerrar</button></form>
+      <h2 id="details-title"></h2>
+      <div id="detail-body"></div>
+    </dialog>
+    <noscript><p>Activa JavaScript para consultar el catálogo.</p></noscript>
+  </main>
+  <footer>JACARE SHOP · Vista de catálogo</footer>
+</body>
+</html>
