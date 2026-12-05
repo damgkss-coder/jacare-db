@@ -4,7 +4,7 @@ import {MemoryStore} from '../src/store.mjs';
 import {makeServer} from '../src/server.mjs';
 import {parseChannel,fetchChannel,normalizeCandidates} from '../src/importer.mjs';
 const secret='secreto-importacion-de-prueba-con-mas-de-32-caracteres',adminPass='contrasena-madre-de-prueba-larga',importToken='token-de-la-extension-de-prueba-muy-largo-1234',hook='secreto-del-webhook-de-telegram-1234';
-const realFetch=globalThis.fetch;let geminiReply='[]',telegramSent=[];
+const realFetch=globalThis.fetch;let geminiReply='[]',telegramSent=[],genericOffline=false;
 globalThis.fetch=async(url,opts)=>{
  const u=String(url);
  if(u.includes('generativelanguage.googleapis.com'))return new Response(JSON.stringify({candidates:[{content:{parts:[{text:geminiReply}]}}]}),{status:200});
@@ -12,6 +12,7 @@ globalThis.fetch=async(url,opts)=>{
  if(u.startsWith('https://api.telegram.org/')){telegramSent.push({url:u,body:opts?.body});return new Response('{"ok":true}',{status:200});}
  if(u.startsWith('https://canboso.com/api/v2/telegram-buyer/products'))return new Response(JSON.stringify({success:true,products:[{_id:'p1',product_name:'Netflix',usdPricing:5,stats:{available:8}}]}),{status:200,headers:{'content-type':'application/json'}});
  if(u.startsWith('https://canboso.com/api/v2/telegram-buyer/balance'))return new Response(JSON.stringify({success:true,balance:100}),{status:200,headers:{'content-type':'application/json'}});
+ if(genericOffline&&u.startsWith('https://canboso.com/generic/products'))return new Response(JSON.stringify({message:'Sensible upstream error'}),{status:503});
  if(u.startsWith('https://canboso.com/generic/products'))return new Response(JSON.stringify({success:true,products:[{id:'g1',name:'Generic product',price:7,currency:'USD',stock:4}]}),{status:200});
  if(u.startsWith('https://canboso.com/generic/balance'))return new Response(JSON.stringify({success:true,balance:77}),{status:200});
  return realFetch(url,opts);
@@ -125,4 +126,48 @@ test('Centro genérico: guarda credenciales cifradas, prueba y sincroniza provee
   const synced=await admin.call('integrations/generic/sync',{integrationId:saveResult.id,providerId:provider.id});assert.equal(synced.status,200);
   const after=await admin.json('state');assert.equal(after.providers.find(x=>x.id===provider.id).scan.candidates[0].stock,'4');
  }finally{await app.close();}
+});
+
+test('Estado API: un enlace exitoso muestra catálogo, conserva observaciones al editar o fallar y pide verificar una clave nueva',async()=>{
+ const app=await boot(32405),admin=app.session();
+ try{
+  assert.equal((await admin.login('admin',adminPass)).status,200);
+  const values={name:'API de prueba',baseUrl:'https://canboso.com',productPath:'/generic/products',authMode:'query',apiKey:'generic-secret-test-key'};
+  const {id}=await admin.json('integrations/generic/save',values);
+  const initial=await admin.json('state'),provider=initial.providers[0];
+  assert.equal(provider.apiConnection,undefined);
+  assert.equal(initial.integrations.genericProviders[0].configured,true);
+  const payload={integrationId:id,providerId:provider.id};
+  assert.equal((await admin.call('integrations/generic/sync',payload)).status,200);
+  const synced=await admin.json('state');
+  const linked=synced.providers.find(x=>x.id===provider.id);
+  assert.equal(linked.scan.source,'api');
+  assert.equal(linked.apiConnection.id,id);
+  assert.equal(linked.apiConnection.status,'connected');
+  assert.equal(linked.apiConnection.productCount,1);
+  assert.equal(linked.apiConnection.lastSyncedAt,linked.scan.checkedAt);
+  const data={...linked,paymentMode:'sin_configurar',commissionPct:'4',commissionKnown:true};
+  assert.equal((await admin.call('config',{type:'provider',revision:synced.revision,data})).status,200);
+  assert.deepEqual((await admin.json('state')).providers.find(x=>x.id===provider.id).scan,linked.scan);
+  genericOffline=true;
+  const failed=await admin.call('integrations/generic/sync',payload);
+  assert.equal(failed.status,400);
+  assert.doesNotMatch(JSON.stringify(await failed.json()),/Sensible upstream/);
+  const state=await admin.json('state'),retained=state.providers.find(x=>x.id===provider.id);
+  assert.equal(retained.apiConnection.status,'error');
+  assert.equal(retained.apiConnection.lastSyncedAt,linked.apiConnection.lastSyncedAt);
+  assert.deepEqual(retained.scan,linked.scan);
+  assert.doesNotMatch(JSON.stringify(state),/generic-secret-test-key/);
+  assert.equal((await admin.call('integrations/generic/save',{...values,id,apiKey:'rotated-test-key'})).status,200);
+  const rotated=(await admin.json('state')).providers.find(x=>x.id===provider.id);
+  assert.equal(rotated.apiConnection.status,'authentication');
+  assert.deepEqual(rotated.scan,linked.scan);
+  const sellerPass='vendedor-fase-cinco-contrasena-larga';
+  assert.equal((await admin.call('users/save',{username:'vendedor5',name:'Vendedor prueba',password:sellerPass})).status,200);
+  const seller=app.session();
+  assert.equal((await seller.login('vendedor5',sellerPass)).status,200);
+  const sellerState=await seller.json('state');
+  assert.equal(sellerState.providers.find(x=>x.id===provider.id).apiConnection,undefined);
+  assert.deepEqual(sellerState.integrations,{});
+ }finally{genericOffline=false;await app.close();}
 });

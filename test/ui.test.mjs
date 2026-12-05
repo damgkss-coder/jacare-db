@@ -16,6 +16,15 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
     vm.runInContext(`page='${p}';render();`,context);assert.equal(document.querySelectorAll('nav button').length,8);assert.ok(document.querySelector('h1'));
     if(p==='providers')assert.equal(document.querySelectorAll('tbody tr').length,177);
   }
+  vm.runInContext(`Object.assign(state.providers[0],{apiConnection:{id:'api-1',kind:'generic',name:'API de prueba',status:'connected',checkedAt:'2026-12-05T00:00:00Z',lastSyncedAt:'2026-12-05T00:00:00Z',productCount:18}}); page='providers'; render();`,context);
+  assert.match(document.querySelector('.provider-card').textContent,/Catálogo comprobado/);
+  assert.match(document.querySelector('.provider-card').textContent,/18 productos detectados/);
+  vm.runInContext(`connectionModal(state.providers[0].id);`,context);
+  assert.ok(document.querySelector('#modal [data-action="sync-provider-api"]'));
+  vm.runInContext(`state.providers[0].apiConnection.status='error';render();`,context);
+  assert.match(document.querySelector('.provider-card').textContent,/Error de conexión/);
+  assert.match(document.querySelector('.provider-card').textContent,/18 productos detectados/);
+  vm.runInContext(`modal.close();delete state.providers[0].apiConnection;`,context);
   // Bandeja de importación: se ve para la madre (con el texto escapado) y nunca para un vendedor.
   vm.runInContext(`state.inbox=[{id:'i1',receivedAt:new Date().toISOString(),source:'telegram',title:'<img src=x onerror=alert(1)>',text:'<b>Netflix</b> 35',status:'nuevo',candidates:[]}];state.integrations={telegramBot:true,extension:false};page='providers';render();`,context);
   assert.ok(document.querySelector('[data-action="inbox-extract"]'));assert.ok(document.querySelector('[data-action="import-open"]'));assert.equal(document.querySelector('main img'),null);
