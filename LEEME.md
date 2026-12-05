@@ -100,6 +100,20 @@ Render Free puede suspenderse por inactividad; el primer acceso puede tardar. No
 
 Fuentes oficiales: https://render.com/docs/free · https://neon.com/docs/manage/accounts · https://ai.google.dev/gemini-api/docs/billing · https://ai.google.dev/gemini-api/docs/models
 
+## Centro de integraciones API (configuración desde JACARE)
+
+En Ajustes → Centro de integraciones puedes registrar proveedores con una API REST sin editar el código para cada alta. El formulario solicita:
+- Nombre y dominio base HTTPS público.
+- Método de autenticación: clave en parámetro de consulta, encabezado personalizado o Bearer.
+- Endpoints GET de catálogo y, opcionalmente, de saldo.
+- Ruta JSON donde viene la lista (admite rutas anidadas como `data.items`).
+- Rutas de campos JSON para ID, nombre, descripción, precio, stock y moneda.
+- Clave API, que se cifra en servidor con AES-256-GCM y `SESSION_SECRET`.
+
+El formulario viene precargado con los datos conocidos de Canboso. Para otros proveedores debes reemplazar cada ruta y método con los datos de su documentación. Después pulsa Guardar conexión cifrada, Probar y, finalmente, sincronizar con un distribuidor existente de JACARE. El resultado entra como observación por confirmar.
+
+**Límites:** esta plantilla genérica solo admite APIs REST con respuestas JSON y consultas GET para catálogo/saldo. No soporta todavía OAuth, firmas HMAC, tokens que caducan/renuevan, paginación, filtros especiales, GraphQL, SOAP ni APIs que exigen parámetros POST. Si el proveedor usa uno de esos mecanismos, necesita un adaptador específico. No pegues una clave en el campo si no conoces su método de autenticación.
+
 ## API directa de Canboso (integración inicial de solo lectura)
 
 La integración inicial consulta el catálogo y el saldo de Canboso Buyer API desde el backend, sin exponer la clave al navegador y sin ejecutar compras.
