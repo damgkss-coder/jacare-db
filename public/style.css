@@ -252,11 +252,11 @@ nav [data-id="settings"] {
 }
 
 /* Búsqueda de distribuidores: una fila desplegable por servicio. */
-.offer-groups{display:grid;gap:.6rem}
-.offer-group{border:1px solid var(--line,rgba(205,162,255,.25));border-radius:.9rem;background:rgba(14,19,31,.55)}
+.offer-groups{display:grid;grid-template-columns:minmax(0,1fr);gap:.6rem}
+.offer-group{min-width:0;border:1px solid var(--line,rgba(205,162,255,.25));border-radius:.9rem;background:rgba(14,19,31,.55)}
 .offer-group>summary{cursor:pointer;padding:.9rem 1rem}
 .offer-group>summary>span{font-weight:700;margin-inline-start:.4rem}
 .offer-group>summary>small{margin-inline-start:.75rem;color:var(--muted,#b7b9cb)}
 .offer-group[open]>summary{border-bottom:1px solid var(--line,rgba(205,162,255,.25))}
-.offer-group>.table-wrap{margin:0}
+.offer-group>.table-wrap{max-width:100%;overflow-x:auto;margin:0}
 .observations-group{margin-top:.8rem}
