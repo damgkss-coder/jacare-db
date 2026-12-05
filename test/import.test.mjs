@@ -10,6 +10,8 @@ globalThis.fetch=async(url,opts)=>{
  if(u.includes('generativelanguage.googleapis.com'))return new Response(JSON.stringify({candidates:[{content:{parts:[{text:geminiReply}]}}]}),{status:200});
  if(u.startsWith('https://t.me/s/'))return new Response('<div class="tgme_widget_message_wrap"><div data-post="canalprueba/7"><div class="tgme_widget_message_text">Netflix perfil 1 mes Bs 35</div><time datetime="2026-11-30T09:00:00+00:00"></time></div></div>',{status:200});
  if(u.startsWith('https://api.telegram.org/')){telegramSent.push({url:u,body:opts?.body});return new Response('{"ok":true}',{status:200});}
+ if(u.startsWith('https://canboso.com/api/v2/telegram-buyer/products'))return new Response(JSON.stringify({success:true,products:[{_id:'p1',product_name:'Netflix',usdPricing:5,stats:{available:8}}]}),{status:200,headers:{'content-type':'application/json'}});
+ if(u.startsWith('https://canboso.com/api/v2/telegram-buyer/balance'))return new Response(JSON.stringify({success:true,balance:100}),{status:200,headers:{'content-type':'application/json'}});
  return realFetch(url,opts);
 };
 async function boot(port){
@@ -74,4 +76,17 @@ test('Lector de canales: solo nombres públicos válidos y sin redirecciones',as
  await assert.rejects(fetchChannel('../etc/passwd'),/inválido/);await assert.rejects(fetchChannel('http://evil.example'),/inválido/);
  await assert.rejects(fetchChannel('canalprueba',async()=>new Response('',{status:302})),/público/);
  assert.equal(normalizeCandidates([{product:'A',price:'1,5',currency:'usdt'}])[0].price,'1.5');
+});
+
+test('Centro de integraciones: guarda clave cifrada, prueba Canboso y no devuelve el secreto',async()=>{
+ const app=await boot(32403),admin=app.session();
+ try{
+  assert.equal((await admin.login('admin',adminPass)).status,200);
+  assert.equal((await admin.call('integrations/canboso/save',{apiKey:'tgb_test_key_1234567890'})).status,200);
+  const state=await admin.json('state');assert.equal(state.integrations.canboso,true);
+  assert.equal(JSON.stringify(state).includes('tgb_test_key_1234567890'),false);
+  assert.equal(JSON.stringify(state).includes('integrations:{"canboso"'),false);
+  const tested=await admin.call('integrations/canboso/test',{});assert.equal(tested.status,200);
+  const result=await tested.json();assert.equal(result.productCount,1);assert.equal(result.balance.balance,100);
+ }finally{await app.close();}
 });
