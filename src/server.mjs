@@ -22,8 +22,9 @@ import { createGenericApiClient,validateGenericConfig } from './generic-api.mjs'
 import { validateBackup } from './validation.mjs';
 import { integrationFor, publicConnections, recordCatalog } from './provider-connection.mjs';
 import { publicShopCatalog } from './shop.mjs';
+import { makeShopDrafts,saveShopListing,shopAdminView,validateRestoredShop } from './shop-admin.mjs';
 const shopFiles=new Map([['/shop',['shop/index.html','text/html; charset=utf-8']],['/shop/',['shop/index.html','text/html; charset=utf-8']],['/shop/shop.js',['shop/shop.js','text/javascript; charset=utf-8']],['/shop/shop.css',['shop/shop.css','text/css; charset=utf-8']]]);
-const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/account-messages.js',['account-messages.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/logo.png',['logo.png','image/png']]]);
+const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/shop-admin.js',['shop-admin.js','text/javascript; charset=utf-8']],['/account-messages.js',['account-messages.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/logo.png',['logo.png','image/png']]]);
 export function makeServer(store,config){
   const auth=createAuth({password:config.password,secret:config.secret,secure:config.origin.startsWith('https:'),adminUser:config.adminUser||'admin',adminDisplay:config.adminName||'Administrador',trustProxy:!!config.trustProxy,findUser:name=>store.getUserByUsername(name)});
   const quote=createQuoteService(config.binanceFetch);const scans=new Map(),inboxRate={t:0,n:0};let aiBusy=false;
@@ -56,7 +57,7 @@ export function makeServer(store,config){
       if(shopFiles.has(p)||p==='/api/shop/catalog'){
         if(config.shopEnabled!==true)return send(404,{error:'Ruta no disponible.'});
         if(req.method!=='GET'){res.setHeader('Allow','GET');return send(405,{error:'Método no permitido.'});}
-        if(shopFiles.has(p)){const [file,type]=shopFiles.get(p);return send(200,await readFile(new URL('../public/'+file,import.meta.url)),type);}
+        if(shopFiles.has(p)){const [file,type]=shopFiles.get(p),asset=shopDemo?file.replace('shop/','shop/demo/'):file;return send(200,await readFile(new URL('../public/'+asset,import.meta.url)),type);}
         if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'Solicitud externa bloqueada.'});
         try{return send(200,{...publicShopCatalog(await store.readShopCatalog(),today()),...(shopDemo?{demoCheckout:true}:{})});}
         catch{return send(503,{error:'El catálogo no está disponible por el momento.'});}
@@ -128,6 +129,31 @@ export function makeServer(store,config){
         delete s.shop;
         const users=admin?(await store.listUsers()).map(u=>({id:u.id,name:u.name,username:u.username,active:u.active!==false})):[];
         return send(200,{...s,providers:providerView,accounts:(s.accounts||[]).map(publicAccount),me:{id:me.id,username:me.username,name:me.name,role:me.role},users,version:'4.9.0',demo:!!config.demo,aiEnabled:admin&&!!(config.aiEnabled&&config.apiKey),integrations:admin?{telegramBot:!!(config.telegramToken&&config.telegramSecret&&config.telegramOwnerId),extension:!!config.importToken,canboso:canbosoConfigured,canbosoUpdatedAt,genericProviders}:{}});
+      }
+      if(p==='/api/shop/admin'&&req.method==='GET'){
+        const state=await store.read(),integrations=state.settings?.integrations||{};
+        const configuredIntegrations=Object.values(integrations.providers||{}).filter(x=>x.secret)
+          .map(({id,name,baseUrl})=>({id,name,baseUrl}));
+        if(integrations.canboso?.secret||config.canbosoApiKey)configuredIntegrations.push({id:'canboso-native',name:'Canboso',baseUrl:'https://canboso.com'});
+        return send(200,shopAdminView(state,publicConnections(state.providers,integrations,config,true),{enabled:config.shopEnabled===true,configuredIntegrations}));
+      }
+      if((p==='/api/shop/admin/listing'||p==='/api/shop/admin/drafts')&&mutation){
+        const b=await body();if(!Number.isInteger(b.revision))throw Error('Actualiza la página antes de guardar.');
+        const editing=p.endsWith('/listing');
+        return send(200,await store.change(editing?'shop:listing':'shop:drafts',b.revision,state=>{
+          if(editing)return saveShopListing(state,b.listing);
+          let importResult;
+          if(b.fromApi===true){
+            const provider=publicConnections(state.providers,state.settings?.integrations||{},config,true).find(p=>p.id===b.providerId&&!p.archived);
+            if(!['connected','partial'].includes(provider?.apiConnection?.status)||provider.scan?.source!=='api'||
+                provider.scan.checkedAt!==provider.apiConnection.lastSyncedAt||!Array.isArray(provider.scan.candidates)||
+                !provider.scan.candidates.length||provider.scan.candidates.length>MAX_BULK_OFFERS)throw Error('Sincroniza una API válida para preparar su catálogo.');
+            const age=Date.now()-Date.parse(provider.scan.checkedAt);
+            if(!Number.isFinite(age)||age<0||age>60*60*1000)throw Error('Actualiza la API antes de usar estas observaciones.');
+            importResult=importOffers(state,b.providerId,provider.scan.candidates);
+          }
+          return {...makeShopDrafts(state,b.providerId),...(importResult?{importResult}:{})};
+        },me));
       }
       if(p==='/api/accounts/import-sales'&&mutation){
         return send(200,await store.change('accounts:import',null,async(s,c)=>{
@@ -330,7 +356,7 @@ export function makeServer(store,config){
       }
       if(p==='/api/legacy'&&req.method==='GET'){const s=await store.read();return send(200,s.legacy||null);}
       if(p==='/api/restore'&&mutation){
-        const b=await body();validateBackup(b);for(const a of b.state.accounts||[])if(a.sealed)unseal(a,config.secret);
+        const b=await body();validateBackup(b);validateRestoredShop(b.state.shop);for(const a of b.state.accounts||[])if(a.sealed)unseal(a,config.secret);
         if(config.demo)throw Error('La restauración está desactivada en la demo.');
         return send(200,await store.change('restore',null,async(s,c)=>{
           const {rows:[count]}=await c.query('SELECT count(*)::int AS n FROM operations');if(count.n||s.legacy)throw Error('Para restaurar usa una base vacía. La restauración no sobrescribe ventas existentes.');
