@@ -19,6 +19,8 @@ import { scanProvider } from './providers.mjs';
 import { createCanbosoClient } from './canboso.mjs';
 import { createGenericApiClient,validateGenericConfig } from './generic-api.mjs';
 import { validateBackup } from './validation.mjs';
+import { publicShopCatalog } from './shop.mjs';
+const shopFiles=new Map([['/shop',['shop/index.html','text/html; charset=utf-8']],['/shop/',['shop/index.html','text/html; charset=utf-8']],['/shop/shop.js',['shop/shop.js','text/javascript; charset=utf-8']],['/shop/shop.css',['shop/shop.css','text/css; charset=utf-8']]]);
 const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/account-messages.js',['account-messages.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/logo.png',['logo.png','image/png']]]);
 export function makeServer(store,config){
   const auth=createAuth({password:config.password,secret:config.secret,secure:config.origin.startsWith('https:'),adminUser:config.adminUser||'admin',adminDisplay:config.adminName||'Administrador',trustProxy:!!config.trustProxy,findUser:name=>store.getUserByUsername(name)});
@@ -42,6 +44,14 @@ export function makeServer(store,config){
     try{
       const url=new URL(req.url,config.origin),p=url.pathname;
       if(req.method==='GET'&&p==='/health')return send(200,{ok:true});
+      if(shopFiles.has(p)||p==='/api/shop/catalog'){
+        if(config.shopEnabled!==true)return send(404,{error:'Ruta no disponible.'});
+        if(req.method!=='GET'){res.setHeader('Allow','GET');return send(405,{error:'Método no permitido.'});}
+        if(shopFiles.has(p)){const [file,type]=shopFiles.get(p);return send(200,await readFile(new URL('../public/'+file,import.meta.url)),type);}
+        if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'Solicitud externa bloqueada.'});
+        try{return send(200,publicShopCatalog(await store.readShopCatalog(),today()));}
+        catch{return send(503,{error:'El catálogo no está disponible por el momento.'});}
+      }
       if(req.method==='GET'&&files.has(p)){const [file,type]=files.get(p);return send(200,await readFile(new URL('../public/'+file,import.meta.url)),type);}
       if(!p.startsWith('/api/'))return send(404,{error:'Ruta no disponible.'});
       // Entradas automáticas: no usan la sesión del navegador; cada una exige su propio secreto.
@@ -93,6 +103,7 @@ export function makeServer(store,config){
         const canbosoConfigured=admin&&!!(config.canbosoApiKey||integrationConfigs.canboso?.secret),canbosoUpdatedAt=integrationConfigs.canboso?.updatedAt||null;
         const genericProviders=admin?Object.values(integrationConfigs.providers||{}).map(x=>({id:x.id,name:x.name,baseUrl:x.baseUrl,authMode:x.authMode,productPath:x.productPath,balancePath:x.balancePath,updatedAt:x.updatedAt,configured:!!x.secret})):[];
         if(s.settings?.integrations)delete s.settings.integrations;
+        delete s.shop;
         const users=admin?(await store.listUsers()).map(u=>({id:u.id,name:u.name,username:u.username,active:u.active!==false})):[];
         return send(200,{...s,accounts:(s.accounts||[]).map(publicAccount),me:{id:me.id,username:me.username,name:me.name,role:me.role},users,version:'4.9.0',demo:!!config.demo,aiEnabled:admin&&!!(config.aiEnabled&&config.apiKey),integrations:admin?{telegramBot:!!(config.telegramToken&&config.telegramSecret&&config.telegramOwnerId),extension:!!config.importToken,canboso:canbosoConfigured,canbosoUpdatedAt,genericProviders}:{}});
       }
@@ -342,7 +353,7 @@ export async function start(){
   const pool=new pg.Pool({connectionString:u.href,ssl:{rejectUnauthorized:true},max:3,idleTimeoutMillis:15000,connectionTimeoutMillis:15000});
   pool.on('error',()=>console.error('Conexión de base de datos interrumpida.'));
   const store=new Store(pool);await store.init();
-  const server=makeServer(store,{origin,password:process.env.ADMIN_PASSWORD,adminUser:(process.env.ADMIN_USER||'admin').trim().toLowerCase(),adminName:process.env.ADMIN_NAME||'Administrador',trustProxy:process.env.TRUST_PROXY==='true',importToken:(process.env.IMPORT_TOKEN||'').length>=32?process.env.IMPORT_TOKEN:'',telegramToken:process.env.TELEGRAM_BOT_TOKEN||'',telegramSecret:(process.env.TELEGRAM_WEBHOOK_SECRET||'').length>=24?process.env.TELEGRAM_WEBHOOK_SECRET:'',telegramOwnerId:process.env.TELEGRAM_OWNER_ID||'',secret:process.env.SESSION_SECRET,apiKey:process.env.GEMINI_API_KEY,canbosoApiKey:process.env.CANBOSO_API_KEY||'',canbosoBaseUrl:process.env.CANBOSO_API_BASE_URL||'https://canboso.com',model:process.env.GEMINI_MODEL||'gemini-3.1-flash-lite',aiEnabled:process.env.GEMINI_ENABLED==='true',aiLimit:Math.min(100,Math.max(1,Number(process.env.AI_DAILY_LIMIT)||20))});
+  const server=makeServer(store,{origin,shopEnabled:process.env.PUBLIC_SHOP_ENABLED==='true',password:process.env.ADMIN_PASSWORD,adminUser:(process.env.ADMIN_USER||'admin').trim().toLowerCase(),adminName:process.env.ADMIN_NAME||'Administrador',trustProxy:process.env.TRUST_PROXY==='true',importToken:(process.env.IMPORT_TOKEN||'').length>=32?process.env.IMPORT_TOKEN:'',telegramToken:process.env.TELEGRAM_BOT_TOKEN||'',telegramSecret:(process.env.TELEGRAM_WEBHOOK_SECRET||'').length>=24?process.env.TELEGRAM_WEBHOOK_SECRET:'',telegramOwnerId:process.env.TELEGRAM_OWNER_ID||'',secret:process.env.SESSION_SECRET,apiKey:process.env.GEMINI_API_KEY,canbosoApiKey:process.env.CANBOSO_API_KEY||'',canbosoBaseUrl:process.env.CANBOSO_API_BASE_URL||'https://canboso.com',model:process.env.GEMINI_MODEL||'gemini-3.1-flash-lite',aiEnabled:process.env.GEMINI_ENABLED==='true',aiLimit:Math.min(100,Math.max(1,Number(process.env.AI_DAILY_LIMIT)||20))});
   server.listen(Number(process.env.PORT)||3000,'0.0.0.0',()=>console.log('JACARE STORE listo.'));
   const shutdown=()=>server.close(()=>pool.end().finally(()=>process.exit(0)));process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
   return server;
