@@ -3,7 +3,7 @@ const DEFAULT_BASE_URL = 'https://canboso.com';
 const MAX_PRODUCTS = 500;
 
 function clean(value, max=2000) {
-  return String(value ?? '').replace(/[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f]/g, ' ').trim().slice(0,max);
+  return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0,max);
 }
 function currency(value) {
   const c=String(value||'').trim().toUpperCase();
