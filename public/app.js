@@ -194,7 +194,7 @@ document.addEventListener('submit',async e=>{
   try{
     const b=Object.fromEntries(new FormData(f));
     if(f.id==='login-form'){await api('login',{username:b.username,password:b.password});await reload();}
-    else if(f.id==='canboso-form'){const r=await api('canboso/sync',{providerId:b.providerId});modal.close();await reload();connectionModal(b.providerId);toast(r.count+' productos recibidos desde Canboso. No se realizó ninguna compra.');}
+    else if(f.id==='canboso-form'){const r=await api('canboso/sync',{providerId:b.providerId});modal.close();await reload();connectionModal(b.providerId);toast(r.count+' productos recibidos desde Canboso. Saldo API: '+(r.balanceError?'no disponible ('+r.balanceError+')':JSON.stringify(r.balance).slice(0,260))+'. No se realizó ninguna compra.');}
     else if(f.id==='import-form'){const r=await api('import/text',{providerId:b.providerId,text:b.text});modal.close();await reload();connectionModal(b.providerId);toast(r.count+' ofertas por confirmar.');}
     else if(f.id==='inbox-form'){await api('inbox/apply',{id:f.dataset.id,providerId:b.providerId});modal.close();await reload();connectionModal(b.providerId);}
     else if(f.id==='bulk-offer-form'){
