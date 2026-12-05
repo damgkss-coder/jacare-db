@@ -1,110 +1,131 @@
 const get = id => document.getElementById(id);
 const [catalog, status, search, category, mode, cart, details, title, body] =
   ['catalog','status','search','category','mode','cart','details','details-title','detail-body'].map(get);
-const picked = new Map();
-let listings = [], loaded = false, demoEnabled = false;
-let demoOrder, demoRequest, demoBusy=false, demoError='';
-const availability = {available:'Stock propio',unavailable:'Sin stock propio',confirmation_required:'Bajo pedido · por confirmar'};
-const fold = value => String(value).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+const picked = new Map(), variants = new Map();
+let listings = [], loaded = false;
+const availability = {
+  available:'Stock propio',
+  unavailable:'Sin stock propio',
+  confirmation_required:'Bajo pedido · por confirmar'
+};
+const fold = v => String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase();
+const asText = value => typeof value==='string'?value.trim():'';
+const service = p => asText(p.service) || p.name;
+const group = p => fold(service(p));
+const variant = p => asText(p.variant) || (p.name!==service(p)?p.name:'Plan');
+const selectable = p => p.availability==='available'||p.availability==='confirmation_required';
 const make = (tag,text,className) => {
   const el=document.createElement(tag);
   if(text!==undefined)el.textContent=text;
   if(className)el.className=className;
   return el;
 };
-const price = p => p.price+' '+p.currency;
+const moneyFormat=new Intl.NumberFormat('es-BO',{minimumFractionDigits:2,maximumFractionDigits:6});
+const price = p => {
+  const amount=moneyFormat.format(Number(p.price));
+  return p.currency==='BOB'?'Bs '+amount:amount+' '+p.currency;
+};
 const button = (label, run, className) => {
   const el=make('button',label,className);
   el.type='button';el.addEventListener('click',run);return el;
 };
+const tone = key => 'tone-'+(Array.from(key).reduce((sum,c)=>sum+c.codePointAt(0),0)%5);
+const tag = p => make('p',availability[p.availability],'tag'+(p.availability==='confirmation_required'?' order':p.availability==='unavailable'?' empty':''));
+function focusAction(key) {
+  [...catalog.querySelectorAll('button')].find(el=>el.dataset.focus===key)?.focus();
+}
 function renderCart() {
   cart.replaceChildren();
-  if(!picked.size){cart.append(make('li','Aún no añadiste productos.'));return;}
-  for(const p of picked.values()){
-    const item=make('li');
-    item.append(make('span',p.name+' · '+price(p)),button('Quitar',()=>{picked.delete(p.id);renderCart();render();renderDemo();},'quiet'));
+  const chosen=[...picked.values()], n=chosen.length;
+  get('badge').textContent=String(n);
+  get('mobile-order').hidden=!n;
+  document.body.classList.toggle('with-mobile-order',Boolean(n));
+  if(!n){cart.append(make('li','Aún no añadiste productos.','muted'));return;}
+  get('mobile-plan').textContent=n===1?service(chosen[0])+' · '+variant(chosen[0]):'Mi selección';
+  get('mobile-total').textContent=n===1?price(chosen[0]):n+' planes seleccionados';
+  for(const p of chosen){
+    const item=make('li',undefined,'selection-item'), info=make('div');
+    info.append(make('strong',service(p)),make('span',variant(p)+' · '+price(p),'muted'));
+    if(p.availability==='confirmation_required')info.append(make('span','Disponibilidad por confirmar','muted'));
+    item.append(info,button('Quitar',()=>{
+      picked.delete(p.id);renderCart();render();get('selection-feedback').textContent='Plan quitado: '+service(p);get('selection-title').focus();
+    },'text'));
     cart.append(item);
   }
 }
 function showDetails(p) {
   title.textContent=p.name;
-  body.replaceChildren(make('p',p.variant||p.category),make('p',p.description||'Consulta las condiciones antes de solicitarlo.'),
-    make('p',availability[p.availability],'tag'),make('p',price(p),'price'));
+  const facts=make('dl',undefined,'detail-facts');
+  for(const [label,value] of [['Plan',variant(p)],['Duración',p.durationText||'No indicada'],['Disponibilidad',availability[p.availability]],['Garantía',p.guarantee||'No indicada']]){
+    const row=make('div',undefined,'detail-row');
+    row.append(make('dt',label),make('dd',value));facts.append(row);
+  }
+  body.replaceChildren(make('p',p.description||'No se publicó una descripción.'),facts);
+  const options=listings.filter(other=>group(other)===group(p));
+  if(options.length>1){
+    const compare=make('ul',undefined,'detail-compare-list');
+    for(const other of options){
+      const item=make('li',undefined,other.id===p.id?'current':'');
+      item.append(make('strong',variant(other)),make('span',price(other)));
+      compare.append(item);
+    }
+    body.append(make('h3','Compara los planes'),compare);
+  }
+  body.append(make('p',price(p),'price'));
   details.showModal();
 }
 function render() {
   if(!loaded)return;
-  const q=fold(search.value.trim());
+  const q=fold(search.value);
   const matches=listings.filter(p=>(!category.value||p.category===category.value)&&(!mode.value||p.mode===mode.value)&&
-    (!q||fold([p.name,p.category,p.variant,p.description].join(' ')).includes(q)));
-  status.textContent=matches.length ? matches.length+' producto'+(matches.length===1?'':'s') :
+    (!q||fold([service(p),p.name,p.category,p.variant,p.description,p.durationText,p.guarantee].join(' ')).includes(q)));
+  const groups=new Map();
+  for(const p of matches){const key=group(p);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p);}
+  status.textContent=matches.length?groups.size+' servicio'+(groups.size===1?'':'s')+' · '+matches.length+' plan'+(matches.length===1?'':'es'):
     listings.length?'No hay resultados para estos filtros.':'Todavía no hay productos publicados.';
-  const articles=matches.map(p=>{
-    const card=make('article',undefined,'card'),actions=make('div',undefined,'actions');
-    actions.append(button('Ver detalles',()=>showDetails(p),'quiet'));
-    const add=button(picked.has(p.id)?'En mi selección':'Añadir a selección',()=>{picked.set(p.id,p);renderCart();render();renderDemo();},'add');
-    add.disabled=p.availability==='unavailable'||picked.has(p.id);
-    if(p.availability!=='unavailable')actions.append(add);
-    card.append(make('p',p.category,'sub'),make('h2',p.name),make('p',p.variant||'', 'sub'),make('p',price(p),'price'),
-      make('p',availability[p.availability],'tag'),actions);
-    return card;
+  const articles=[...groups].map(([key,options])=>{
+    const p=options.find(v=>v.id===variants.get(key))||options[0];
+    const card=make('article',undefined,'card'),cover=make('div',undefined,'swatch '+tone(key));
+    cover.append(make('span',p.category,'cover-label'),make('strong',service(p),'cover-name'));
+    const content=make('div',undefined,'cardbody'),plans=make('div',undefined,'variants'+(options.length>1?' variants-multi':''));
+    plans.setAttribute('role','group');plans.setAttribute('aria-label','Planes de '+service(p));
+    for(const option of options){
+      if(options.length===1){plans.append(make('p',variant(option),'muted'));break;}
+      const choose=button(undefined,()=>{variants.set(key,option.id);render();focusAction('variant-'+option.id);},'variant');
+      choose.append(make('strong',variant(option)),make('span',price(option),'variant-price'));
+      choose.dataset.focus='variant-'+option.id;choose.setAttribute('aria-pressed',String(p.id===option.id));plans.append(choose);
+    }
+    const actions=make('div',undefined,'card-actions');
+    const view=button('Ver detalle',()=>showDetails(p),'secondary');view.dataset.focus='detail-'+p.id;actions.append(view);
+    if(selectable(p)){
+      const add=button(picked.has(p.id)?'En mi selección':'Añadir a selección',()=>{
+        picked.set(p.id,p);renderCart();render();get('selection-feedback').textContent='Plan añadido: '+service(p);
+        if(globalThis.matchMedia?.('(max-width:760px)').matches)get('mobile-order-open').focus({preventScroll:true});
+        else focusAction('detail-'+p.id);
+      },'primary add');
+      add.disabled=picked.has(p.id);actions.append(add);
+    }
+    const blurb=make('p',p.durationText||'','muted');
+    content.append(make('h3',service(p)),plans,blurb,tag(p),make('p',price(p),'price'),actions);
+    card.append(cover,content);return card;
   });
   catalog.replaceChildren(...articles);
 }
-async function readCatalog() {
-  const response=await fetch('/api/shop/catalog',{credentials:'omit'});
-  if(!response.ok)throw Error('Catálogo no disponible.');
-  const data=await response.json();
-  listings=data.listings;demoEnabled=data.demoCheckout===true;
-}
-async function demoAction(path, data){
-  if(demoBusy)return;
-  demoBusy=true;demoError='';renderDemo();
-  try{
-    const response=await fetch('/api/shop/demo/'+path,{method:'POST',credentials:'omit',
-      headers:{'Content-Type':'application/json','X-Jacare-Request':'1'},body:JSON.stringify(data)});
-    const result=await response.json();
-    if(!response.ok)throw Error(result.error||'No se pudo completar la prueba.');
-    demoOrder=result;
-    if(result.status==='delivered'||result.status==='stock_unavailable'){
-      picked.delete(demoRequest.productId);
-      renderCart();await readCatalog();render();
-    }
-  }catch(error){demoError=error.message||'No se pudo completar la prueba.';}
-  finally{demoBusy=false;renderDemo();}
-}
-function renderDemo(){
-  if(!demoEnabled)return;
-  get('demo-checkout').hidden=false;
-  const area=get('demo-checkout-actions'),message=get('demo-checkout-status');
-  area.replaceChildren();
-  const add=(label,action)=>{const el=button(label,action,'add');el.disabled=demoBusy;area.append(el);};
-  const product=[...picked.values()].find(p=>p.mode==='stock'&&p.availability==='available');
-  if(demoOrder?.status==='delivered'||demoOrder?.status==='stock_unavailable'){
-    message.textContent=demoOrder.status==='delivered'
-      ? 'Pago simulado confirmado. Entrega: '+demoOrder.delivery+'. Venta ficticia registrada y stock actualizado.'
-      : 'Ya no queda stock. No se generó una venta ni se entregó un código.';
-    add('Empezar otra prueba',()=>{demoOrder=null;demoRequest=null;demoError='';renderDemo();});
-  }else if(demoOrder?.status==='pending_payment'){
-    message.textContent='Pedido creado: '+demoOrder.name+' · '+price(demoOrder)+'. Pendiente de pago simulado.';
-    add('Confirmar pago simulado',()=>demoAction('pay',{orderId:demoOrder.id}));
-  }else if(product){
-    message.textContent=product.name+' · '+price(product);
-    add('Crear pedido de prueba',()=>{
-      if(demoRequest?.productId!==product.id)demoRequest={productId:product.id,requestId:crypto.randomUUID()};
-      return demoAction('order',demoRequest);
-    });
-  }else message.textContent='Añade un producto con stock propio a tu selección.';
-  if(demoError)message.textContent+=' '+demoError;
-}
 search.addEventListener('input',render);category.addEventListener('change',render);mode.addEventListener('change',render);
+get('mobile-order-open').addEventListener('click',()=>get('selection-title').focus({preventScroll:true}));
 renderCart();
 try {
-  await readCatalog();
-  for(const value of [...new Set(listings.map(p=>p.category))].sort((a,b)=>a.localeCompare(b,'es'))){
+  const response=await fetch('/api/shop/catalog',{credentials:'omit'});
+  if(!response.ok)throw Error('catálogo no disponible');
+  const payload=await response.json();
+  if(!Array.isArray(payload.listings))throw Error('catálogo no válido');
+  listings=payload.listings.filter(p=>p&&asText(p.name)&&asText(p.id)&&Object.hasOwn(availability,p.availability)&&
+    ['stock','on_request'].includes(p.mode)&&['BOB','USD','USDT'].includes(p.currency)&&Number.isFinite(Number(p.price))&&Number(p.price)>0)
+    .map(p=>({...p,category:asText(p.category)||'Otros',description:asText(p.description),durationText:asText(p.durationText),guarantee:asText(p.guarantee)}));
+  for(const value of [...new Set(listings.map(p=>p.category))].filter(Boolean).sort((a,b)=>a.localeCompare(b,'es'))){
     const option=make('option',value);option.value=value;category.append(option);
   }
-  loaded=true;render();renderDemo();
+  loaded=true;render();
 } catch {
   status.textContent='No se pudo cargar el catálogo. Vuelve a intentar más tarde.';
 }
