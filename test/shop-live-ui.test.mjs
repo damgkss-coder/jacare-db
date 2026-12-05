@@ -66,3 +66,28 @@ test('sin datos publicados no aparecen precios ni productos de ejemplo',async()=
     assert.equal(document.querySelectorAll('article').length,0);
   }finally{app.restore();}
 });
+
+test('checkout de prueba reproduce un pedido y seguimiento sin solicitar datos o enviar pagos',async()=>{
+  const {document,Event}=parseHTML(page);
+  const get=id=>document.getElementById(id),click=e=>e.dispatchEvent(new Event('click'));
+  const dialog=get('preview-checkout');dialog.showModal=()=>{dialog.open=true;};dialog.close=()=>{dialog.open=false;};
+  const app=await start(document,{mode:'preview',examples:true,listings:plans},'preview-checkout');
+  try{
+    assert.match(get('shop-notice').textContent,/ficticios/);
+    assert.equal(get('preview-order').hidden,false);
+    assert.equal(get('preview-checkout-open').disabled,true);
+    click(get('catalog').querySelector('button.add'));
+    click(get('preview-checkout-open'));
+    assert.equal(dialog.open,true);
+    assert.match(get('preview-total').textContent,/Bs 35,50/);
+    assert.equal(dialog.querySelectorAll('input').length,0);
+    click(get('preview-create'));
+    assert.equal(dialog.open,false);
+    assert.match(get('preview-tracking').textContent,/DEMO-[0-9A-F]{8} · Pedido de prueba creado/);
+    assert.equal(get('badge').textContent,'0');
+    click(get('preview-advance'));assert.match(get('preview-tracking').textContent,/Confirmación simulada/);
+    click(get('preview-advance'));assert.match(get('preview-tracking').textContent,/Entrega simulada/);
+    assert.equal(get('preview-advance').hidden,true);
+    assert.equal(app.calls(),1);
+  }finally{app.restore();}
+});
