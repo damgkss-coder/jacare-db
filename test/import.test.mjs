@@ -12,10 +12,12 @@ globalThis.fetch=async(url,opts)=>{
  if(u.startsWith('https://api.telegram.org/')){telegramSent.push({url:u,body:opts?.body});return new Response('{"ok":true}',{status:200});}
  if(u.startsWith('https://canboso.com/api/v2/telegram-buyer/products'))return new Response(JSON.stringify({success:true,products:[{_id:'p1',product_name:'Netflix',usdPricing:5,stats:{available:8}}]}),{status:200,headers:{'content-type':'application/json'}});
  if(u.startsWith('https://canboso.com/api/v2/telegram-buyer/balance'))return new Response(JSON.stringify({success:true,balance:100}),{status:200,headers:{'content-type':'application/json'}});
+ if(u.startsWith('https://canboso.com/generic/products'))return new Response(JSON.stringify({success:true,products:[{id:'g1',name:'Generic product',price:7,currency:'USD',stock:4}]}),{status:200});
+ if(u.startsWith('https://canboso.com/generic/balance'))return new Response(JSON.stringify({success:true,balance:77}),{status:200});
  return realFetch(url,opts);
 };
 async function boot(port){
- const store=new MemoryStore(),origin='http://127.0.0.1:'+port,server=makeServer(store,{origin,password:adminPass,secret,aiEnabled:true,apiKey:'clave-falsa',importToken,telegramToken:'123:ABC',telegramSecret:hook,telegramOwnerId:'555'});
+ const store=new MemoryStore(),origin='http://127.0.0.1:'+port,server=makeServer(store,{origin,password:adminPass,secret,aiEnabled:true,apiKey:'clave-falsa',importToken,telegramToken:'123:ABC',telegramSecret:hook,telegramOwnerId:'555',integrationResolver:async()=>[{address:'93.184.216.34',family:4}]});
  await new Promise(r=>server.listen(port,'127.0.0.1',r));
  const session=()=>{let cookie='';const call=(path,b)=>realFetch(origin+'/api/'+path,{method:b===undefined?'GET':'POST',headers:{Origin:origin,'Content-Type':'application/json','X-Jacare-Request':'1',Cookie:cookie},body:b===undefined?undefined:JSON.stringify(b)});
   return {call,async login(u,p){const r=await call('login',{username:u,password:p});const c=r.headers.get('set-cookie');if(c)cookie=c.split(';')[0];return r;},json:async(path,b)=>(await call(path,b)).json()};};
@@ -94,5 +96,22 @@ test('Centro de integraciones: guarda clave cifrada, prueba Canboso y no devuelv
   const syncedState=await admin.json('state'),canboso=syncedState.providers.find(p=>p.id===provider.id);
   assert.equal(canboso.scan.candidates.length,1);assert.equal(canboso.scan.candidates[0].stock,'8');
 
+ }finally{await app.close();}
+});
+
+test('Centro genérico: guarda credenciales cifradas, prueba y sincroniza proveedor configurable',async()=>{
+ const app=await boot(32404),admin=app.session();
+ try{
+  assert.equal((await admin.login('admin',adminPass)).status,200);
+  const saved=await admin.call('integrations/generic/save',{name:'Proveedor API Demo',baseUrl:'https://canboso.com',productPath:'/generic/products',balancePath:'/generic/balance',authMode:'query',authName:'key',productsPath:'products',mapId:'id',mapName:'name',mapDescription:'description',mapPrice:'price',mapStock:'stock',currencyMode:'USD',mapCurrency:'currency',apiKey:'generic-secret-test-key'});
+  assert.equal(saved.status,200);const saveResult=await saved.json();
+  const state=await admin.json('state');assert.equal(state.integrations.genericProviders.length,1);
+  assert.equal(JSON.stringify(state).includes('generic-secret-test-key'),false);
+  const tested=await admin.call('integrations/generic/test',{id:saveResult.id});assert.equal(tested.status,200);
+  const testedBody=await tested.json();assert.equal(testedBody.productCount,1);assert.equal(testedBody.balance.balance,77);
+  const provider=state.providers[0];
+  const configured=await admin.call('config',{type:'provider',revision:state.revision,data:{id:provider.id,name:'Proveedor API Demo',url:'https://canboso.com',paymentMode:'sin_configurar',currency:'USDT',commissionPct:'0',commissionKnown:false,loginRequired:false,telegramChannel:''}});assert.equal(configured.status,200);
+  const synced=await admin.call('integrations/generic/sync',{integrationId:saveResult.id,providerId:provider.id});assert.equal(synced.status,200);
+  const after=await admin.json('state');assert.equal(after.providers.find(x=>x.id===provider.id).scan.candidates[0].stock,'4');
  }finally{await app.close();}
 });
