@@ -1,5 +1,6 @@
 import {MemoryStore, today} from './store.mjs';
 import {makeServer} from './server.mjs';
+import {createDemoCheckout} from './shop-demo-checkout.mjs';
 if(process.env.NODE_ENV==='production')throw Error('La demo no se ejecuta en producción.');
 const store=new MemoryStore(),port=Number(process.env.PORT)||3000,origin='http://127.0.0.1:'+port;
 store.state.shop={listings:[
@@ -11,5 +12,5 @@ store.state.shop={listings:[
     mode:'on_request',published:true}
 ]};
 store.state.inventory=[{id:'demo-batch',purchasedAt:today(),expiresAt:today(),slots:[{saleId:null}]}];
-makeServer(store,{origin,password:'jacare-demo-sin-datos',secret:'demo-solo-local-no-usar-en-produccion-0000',shopEnabled:true,demo:true})
+makeServer(store,{origin,password:'jacare-demo-sin-datos',secret:'demo-solo-local-no-usar-en-produccion-0000',shopEnabled:true,demo:true,shopDemoCheckout:createDemoCheckout(store)})
   .listen(port,'127.0.0.1',()=>console.log('Catálogo ficticio local: '+origin+'/shop'));

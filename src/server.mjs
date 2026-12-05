@@ -44,6 +44,7 @@ export function makeServer(store,config){
     if(active.version!==snapshot.version||!isDeepStrictEqual(active.secret,snapshot.secret))throw Error('La configuración de la API cambió. Vuelve a comprobarla.');
     recordCatalog(p,link,active.version,result);
   },actor);
+  const shopDemo=process.env.NODE_ENV!=='production'&&config.demo===true&&config.shopEnabled===true?config.shopDemoCheckout:null;
   return http.createServer(async(req,res)=>{
     res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src https:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
@@ -57,10 +58,22 @@ export function makeServer(store,config){
         if(req.method!=='GET'){res.setHeader('Allow','GET');return send(405,{error:'Método no permitido.'});}
         if(shopFiles.has(p)){const [file,type]=shopFiles.get(p);return send(200,await readFile(new URL('../public/'+file,import.meta.url)),type);}
         if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'Solicitud externa bloqueada.'});
-        try{return send(200,publicShopCatalog(await store.readShopCatalog(),today()));}
+        try{return send(200,{...publicShopCatalog(await store.readShopCatalog(),today()),...(shopDemo?{demoCheckout:true}:{})});}
         catch{return send(503,{error:'El catálogo no está disponible por el momento.'});}
       }
       if(req.method==='GET'&&files.has(p)){const [file,type]=files.get(p);return send(200,await readFile(new URL('../public/'+file,import.meta.url)),type);}
+      if(p==='/api/shop/demo/order'||p==='/api/shop/demo/pay'){
+        if(!shopDemo)return send(404,{error:'Ruta no disponible.'});
+        if(req.method!=='POST'){res.setHeader('Allow','POST');return send(405,{error:'Método no permitido.'});}
+        if(req.headers.origin!==config.origin||req.headers['sec-fetch-site']==='cross-site'||
+            req.headers['x-jacare-request']!=='1'||!req.headers['content-type']?.startsWith('application/json'))
+          return send(403,{error:'Origen de solicitud no permitido.'});
+        let size=0;const chunks=[];
+        for await(const chunk of req){size+=chunk.length;if(size>4096)throw Error('Solicitud de demo demasiado grande.');chunks.push(chunk);}
+        const details=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if(!details||typeof details!=='object'||Array.isArray(details))throw Error('Solicitud de demo inválida.');
+        return send(200,await (p.endsWith('/order')?shopDemo.order(details):shopDemo.pay(details)));
+      }
       if(!p.startsWith('/api/'))return send(404,{error:'Ruta no disponible.'});
       // Entradas automáticas: no usan la sesión del navegador; cada una exige su propio secreto.
       if(p==='/api/inbox/push'||p==='/api/telegram/webhook'){
