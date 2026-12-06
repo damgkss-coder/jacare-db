@@ -25,3 +25,29 @@ test('rechaza respuestas fallidas y ausencia de API key',async()=>{
  const client=createCanbosoClient({apiKey:'test',fetcher:async()=>new Response(JSON.stringify({success:false,message:'key invalid'}),{status:200})});
  await assert.rejects(client.products(),/key invalid/);
 });
+
+test('distingue catálogo vacío, filas no interpretadas y productos con datos',async()=>{
+ const clientOf=products=>createCanbosoClient({apiKey:'fake-rows',fetcher:async()=>Response.json({success:true,products})});
+ assert.deepEqual((await clientOf([]).catalog()).diagnostic,{httpStatus:200,received:0,inspected:0,mapped:0,outcome:'empty'});
+ assert.deepEqual((await clientOf([null,{}]).catalog()).diagnostic,{httpStatus:200,received:2,inspected:2,mapped:0,outcome:'unmapped'});
+ const r=await clientOf([null,{product_name:'Plan',product_id:'p1'}]).catalog();
+ assert.deepEqual(r.diagnostic,{httpStatus:200,received:2,inspected:2,mapped:1,outcome:'mapped'});
+ assert.equal(r.products[0].sourceId,'p1');
+});
+test('429 respeta Retry-After sin reintentos ni nuevas peticiones con la misma clave',async()=>{
+ let calls=0;
+ const fetcher=async()=>{calls++;return new Response('sin datos',{status:429,headers:{'Retry-After':'120'}});};
+ const options={apiKey:'fake-cooldown-test',fetcher};
+ const started=Date.now();
+ await assert.rejects(createCanbosoClient(options).catalog(),e=>e.status===429&&e.retryAt>=started+119000);
+ await assert.rejects(createCanbosoClient(options).balance(),e=>e.status===429);
+ assert.equal(calls,1);
+});
+
+test('si el límite es por IP, no intenta con otra clave desde el mismo proceso',async()=>{
+ let calls=0;
+ const fetcher=async()=>{calls++;return new Response('',{status:429,headers:{'Retry-After':'60','X-RateLimit-Scope':'global_ip'}});};
+ await assert.rejects(createCanbosoClient({apiKey:'fake-ip-a',fetcher}).catalog(),e=>e.status===429);
+ await assert.rejects(createCanbosoClient({apiKey:'fake-ip-b',fetcher}).catalog(),e=>e.status===429);
+ assert.equal(calls,1);
+});

@@ -84,7 +84,7 @@ export function createShopAdmin({api,openModal,toast,reload,modal}){
       actions.push({el:create,disabled:!eligible||!provider.id});
       create.disabled=!eligible||!provider.id;
       row.append(info,create);
-      const available=integrations.filter(i=>i.id!=='canboso-native'||/canboso/i.test(provider.name||''));
+      const available=integrations.filter(i=>i.id!=='canboso-native'||provider.integrationKind==='canboso'||/^sunny[ -]*capcut$/i.test((provider.name||'').trim()));
       if(available.length){
         const holder=node('label','API para actualizar');
         const choice=node('select','',{'aria-label':'API para '+nameOf(provider,'proveedor')});
@@ -96,7 +96,7 @@ export function createShopAdmin({api,openModal,toast,reload,modal}){
           const legacy=chosen==='canboso-native';
           return commit(root,{action:legacy?'canboso/sync':'integrations/generic/sync',
             body:{providerId:provider.id,...(legacy?{}:{integrationId:chosen})},controls:[...actions,{el:sync,disabled:false}],status:result,
-            summary:r=>count(r?.count)+' productos observados. Aún no se publicó nada.'});
+            summary:r=>r?.diagnostic?count(r.diagnostic.received)+' filas recibidas · '+count(r.diagnostic.mapped)+' productos interpretados · '+count(r.diagnostic.observations)+' observaciones con ID. Aún no se publicó nada.':count(r?.count)+' productos observados. Aún no se publicó nada.'});
         });
         sync.disabled=!choice.value;choice.addEventListener('change',()=>{sync.disabled=!choice.value;});
         holder.append(choice);row.append(holder,sync);

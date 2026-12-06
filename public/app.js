@@ -104,7 +104,7 @@ const connectionStatus=p=>{
 const connectionTime=value=>Number.isFinite(Date.parse(value))?new Date(value).toLocaleString('es-BO',{timeZone:'America/La_Paz',dateStyle:'short',timeStyle:'short'}):'Sin verificar';
 function connectionMeta(p){
   const a=p.apiConnection;if(!a)return '';
-  const reason={authentication:'Autenticación pendiente',network:'No se pudo conectar',invalid_response:'El catálogo no se pudo interpretar'}[a.lastError]||'';
+  const reason={authentication:'Autenticación pendiente',network:'No se pudo conectar',invalid_response:'El catálogo no se pudo interpretar',rate_limited:'Límite temporal del proveedor'}[a.lastError]||'';
   const auth={verified:'Autenticación comprobada',rejected:'Credenciales rechazadas',missing:'Sin credenciales',pending:'Autenticación sin comprobar'}[a.authStatus]||'Autenticación sin comprobar';
   const balance=a.balance?money(a.balance.amount)+' '+(a.balance.currency||'moneda no informada')+' · '+connectionTime(a.balanceCheckedAt):'No disponible';
   return `<p class="help provider-health">API: ${esc(a.name)} · ${esc(auth)}<br>Última comprobación: ${esc(connectionTime(a.checkedAt))}${reason?' · '+esc(reason):''}<br>Última sincronización correcta: ${esc(connectionTime(a.lastSyncedAt))}<br>${esc(String(a.productCount??'—'))} productos detectados · ${esc(String(a.availableProductCount??'—'))} con disponibilidad explícita<br>Saldo consultado: ${esc(balance)}. El stock externo no es inventario propio.</p>`;
@@ -349,7 +349,7 @@ document.addEventListener('click',async e=>{
     else if(action==='user-new'||action==='user-edit')userForm(id);
     else if(action==='import-open')importForm();
     else if(action==='generic-test'){b.disabled=true;const r=await api('integrations/generic/test',{id});toast('Conexión correcta: '+r.productCount+' productos. '+(r.balance===null?'Saldo no configurado.':'Saldo consultado.'));}
-    else if(action==='canboso-test'){b.disabled=true;const result=await api('integrations/canboso/test',{});const box=$('#canboso-status');if(box)box.textContent='Conexión correcta. Productos recibidos: '+result.productCount+'. Saldo API: '+JSON.stringify(result.balance).slice(0,300);toast('Canboso respondió correctamente.');}
+    else if(action==='canboso-test'){b.disabled=true;const result=await api('integrations/canboso/test',{});const box=$('#canboso-status');if(box){const d=result.diagnostic;const msg=d?(d.outcome==='empty'?'La clave respondió correctamente, pero no devolvió productos.':'Filas recibidas: '+d.received+' · Revisadas: '+d.inspected+' · Productos interpretados: '+d.mapped+'.'):'Productos interpretados: '+result.productCount+'.';box.textContent=msg+(result.balance?' Saldo API: '+result.balance.balance+' '+(result.balance.currency||'moneda no informada')+'.':'');}toast('Consulta de catálogo de Canboso completada.');}
     else if(action==='tg-read'){b.disabled=true;const r=await api('import/telegram',{providerId:id});await reload();connectionModal(id);toast(r.count+' ofertas por confirmar.');}
     else if(action==='tg-setup'){await api('telegram/setup',{});toast('Bot conectado.');}
     else if(action==='inbox-extract'){b.disabled=true;const r=await api('inbox/extract',{id});await reload();toast(r.count+' ofertas encontradas. Asígnalas a un distribuidor.');}

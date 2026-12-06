@@ -11,8 +11,9 @@ export function integrationFor(integrations,config,link){
   return {name:saved?.name||'API',version:saved?.updatedAt||null,secret:saved?.secret};
 }
 
-const ERROR_KINDS=['authentication','network','invalid_response'];
+const ERROR_KINDS=['authentication','network','invalid_response','rate_limited'];
 export function catalogError(err){
+  if(err?.status===429)return 'rate_limited';
   if([401,403].includes(err?.status)||[401,403].includes(err?.statusCode)||/^.*\bHTTP (401|403)\b/.test(String(err?.message||'')))return 'authentication';
   if(err instanceof TypeError||['AbortError','TimeoutError'].includes(err?.name)||Number(err?.status)>=500||/\bHTTP 5\d\d\b/.test(String(err?.message||'')))return 'network';
   return 'invalid_response';
