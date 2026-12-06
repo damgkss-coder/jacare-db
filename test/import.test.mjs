@@ -4,13 +4,13 @@ import {MemoryStore} from '../src/store.mjs';
 import {makeServer} from '../src/server.mjs';
 import {parseChannel,fetchChannel,normalizeCandidates} from '../src/importer.mjs';
 const secret='secreto-importacion-de-prueba-con-mas-de-32-caracteres',adminPass='contrasena-madre-de-prueba-larga',importToken='token-de-la-extension-de-prueba-muy-largo-1234',hook='secreto-del-webhook-de-telegram-1234';
-const realFetch=globalThis.fetch;let geminiReply='[]',telegramSent=[],genericOffline=false;
+const realFetch=globalThis.fetch;let geminiReply='[]',telegramSent=[],genericOffline=false,canbosoRows=null;
 globalThis.fetch=async(url,opts)=>{
  const u=String(url);
  if(u.includes('generativelanguage.googleapis.com'))return new Response(JSON.stringify({candidates:[{content:{parts:[{text:geminiReply}]}}]}),{status:200});
  if(u.startsWith('https://t.me/s/'))return new Response('<div class="tgme_widget_message_wrap"><div data-post="canalprueba/7"><div class="tgme_widget_message_text">Netflix perfil 1 mes Bs 35</div><time datetime="2026-11-30T09:00:00+00:00"></time></div></div>',{status:200});
  if(u.startsWith('https://api.telegram.org/')){telegramSent.push({url:u,body:opts?.body});return new Response('{"ok":true}',{status:200});}
- if(u.startsWith('https://canboso.com/api/v2/telegram-buyer/products'))return new Response(JSON.stringify({success:true,products:[{_id:'p1',product_name:'Netflix',usdPricing:5,stats:{available:8}}]}),{status:200,headers:{'content-type':'application/json'}});
+ if(u.startsWith('https://canboso.com/api/v2/telegram-buyer/products'))return new Response(JSON.stringify({success:true,products:canbosoRows??[{_id:'p1',product_name:'Netflix',usdPricing:5,stats:{available:8}}]}),{status:200,headers:{'content-type':'application/json'}});
  if(u.startsWith('https://canboso.com/api/v2/telegram-buyer/balance'))return new Response(JSON.stringify({success:true,balance:100}),{status:200,headers:{'content-type':'application/json'}});
  if(genericOffline&&u.startsWith('https://canboso.com/generic/products'))return new Response(JSON.stringify({message:'Sensible upstream error'}),{status:503});
  if(u.startsWith('https://canboso.com/generic/products'))return new Response(JSON.stringify({success:true,products:[{id:'g1',name:'Generic product',price:7,currency:'USD',stock:4}]}),{status:200});
@@ -103,8 +103,21 @@ test('Centro de integraciones: guarda clave cifrada, prueba Canboso y no devuelv
   const tested=await admin.call('integrations/canboso/test',{});assert.equal(tested.status,200);
   const result=await tested.json();assert.equal(result.productCount,1);assert.equal(result.balance.balance,100);
   const initial=await admin.json('state'),provider=initial.providers[0];
-  await admin.call('config',{type:'provider',revision:initial.revision,data:{id:provider.id,name:'Canboso',url:'https://canboso.com',paymentMode:'sin_configurar',currency:'USDT',commissionPct:'0',commissionKnown:false,loginRequired:false,telegramChannel:''}});
+  await admin.call('config',{type:'provider',revision:initial.revision,data:{id:provider.id,name:'Sunnycapcut',url:'https://canboso.com',paymentMode:'sin_configurar',currency:'USDT',commissionPct:'0',commissionKnown:false,loginRequired:false,telegramChannel:''}});
+  const unrelated=(await admin.json('state')).providers.find(x=>x.id!==provider.id&&!x.archived);
+  assert.equal((await admin.call('canboso/sync',{providerId:unrelated.id})).status,400);
   const synced=await admin.call('canboso/sync',{providerId:provider.id});assert.equal(synced.status,200);
+  assert.deepEqual((await synced.json()).diagnostic,{httpStatus:200,received:1,inspected:1,mapped:1,outcome:'mapped',observations:1});
+  const initialScan=(await admin.json('state')).providers.find(p=>p.id===provider.id).scan;
+  for(const [products,outcome] of [[[],'empty'],[[null,{}],'unmapped']]){
+    canbosoRows=products;
+    try{
+      const attempt=await admin.call('canboso/sync',{providerId:provider.id});
+      assert.equal(attempt.status,400);
+      assert.equal((await attempt.json()).diagnostic.outcome,outcome);
+      assert.deepEqual((await admin.json('state')).providers.find(p=>p.id===provider.id).scan,initialScan);
+    }finally{canbosoRows=null;}
+  }
   const syncedState=await admin.json('state'),canboso=syncedState.providers.find(p=>p.id===provider.id);
   assert.equal(canboso.scan.candidates.length,1);assert.equal(canboso.scan.candidates[0].stock,'8');
   const p=canboso.scan.candidates[0], rows=Array.from({length:101},(_,i)=>({...p,sourceId:'canboso-test-'+i}));

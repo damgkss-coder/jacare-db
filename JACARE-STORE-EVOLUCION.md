@@ -24,3 +24,9 @@ Antes de publicar: revisar PR y ajustes de Render, probar en un entorno con dato
 - Al leer un canal público, el enlace se genera con el ID recibido de Telegram y solo se asocia si la cita de la oferta identifica una publicación sin ambigüedad. Una oferta sin cita puede revisarse, pero no recibe un enlace automático.
 - Se distingue **Abrir publicación en Telegram**, **Abrir perfil en Telegram** y **Abrir producto en Telegram**. La tercera opción requiere un enlace específico documentado por el proveedor y guardado por el administrador. No se inventan parámetros ni se convierten botones internos en enlaces.
 - La publicación no verifica el stock actual. No se abren enlaces automáticamente ni se envían compras. No hay migraciones ni modificación retroactiva de ofertas.
+
+## Diagnóstico de Sunnycapcut en la API nativa de Canboso
+- Una consulta distingue catálogo vacío, filas sin interpretar, rechazo de acceso, fallo de conexión y límite temporal. La API responde con números y códigos, no con el contenido original ni la clave.
+- En una lectura válida se cuentan filas recibidas, filas hasta el límite local de 500, productos interpretados y observaciones con identificador guardadas. Una respuesta vacía no equivale a stock cero; no se reemplaza el catálogo previo.
+- El conector nativo comparte una pausa por clave en el proceso de JACARE ante HTTP 429 y respeta Retry-After. No reintenta automáticamente. La documentación oficial está en https://canboso.com/api/swagger/.
+- No vínculo ni reúno registros de otros distribuidores. No hay compras ni cambios de saldo.

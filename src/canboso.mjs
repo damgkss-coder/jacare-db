@@ -1,6 +1,17 @@
+import {createHash} from 'node:crypto';
 // Conector Canboso Buyer API. Solo lectura: no realiza compras ni usa el saldo.
 const DEFAULT_BASE_URL = 'https://canboso.com';
 const MAX_PRODUCTS = 500;
+// Cooldown for the native client, including independent instances for test and sync.
+const cooldowns = new Map();
+function rateLimit(until){
+  return Object.assign(Error('Canboso limitó las consultas temporalmente.'),{status:429,retryAt:until});
+}
+function retryAt(header,now){
+  const v=String(header||'').trim();
+  const deadline=/^\d{1,10}$/.test(v)?now+Number(v)*1000:Date.parse(v);
+  return Number.isFinite(deadline)&&deadline>now?deadline:now+60000;
+}
 
 function clean(value, max=2000) {
   return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0,max);
@@ -53,10 +64,21 @@ export function createCanbosoClient({apiKey,baseUrl=DEFAULT_BASE_URL,fetcher=fet
   let base;
   try{base=new URL(baseUrl);}catch{throw Error('CANBOSO_API_BASE_URL no es válida.');}
   if(base.protocol!=='https:'||base.hostname!=='canboso.com'||base.port||base.username||base.password)throw Error('La API base debe ser https://canboso.com por seguridad.');
+  const scope=createHash('sha256').update(key).digest('hex');
   async function request(path) {
+    const now=Date.now();
+    for(const [id,until] of cooldowns)if(until<=now)cooldowns.delete(id);
+    const until=Math.max(cooldowns.get(scope)||0,cooldowns.get('source-ip')||0);
+    if(until>now)throw rateLimit(until);
     const url=new URL(path,base);
     url.searchParams.set('key',key);
     const response=await fetcher(url,{method:'GET',headers:{Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(15000)});
+    if(response.status===429){
+      const deadline=retryAt(response.headers.get('retry-after'),Date.now());
+      const bucket=/^(?:global|auth|penalty|nginx)_ip$/.test(response.headers.get('x-ratelimit-scope')||'')?'source-ip':scope;
+      cooldowns.set(bucket,Math.max(deadline,cooldowns.get(bucket)||0));
+      throw rateLimit(deadline);
+    }
     let payload;
     try{payload=await response.json();}catch{throw Object.assign(Error('Canboso no devolvió JSON válido.'),{status:response.status});}
     if(!response.ok)throw Object.assign(Error('Canboso respondió HTTP '+response.status+'.'),{status:response.status});
@@ -64,17 +86,33 @@ export function createCanbosoClient({apiKey,baseUrl=DEFAULT_BASE_URL,fetcher=fet
       const code=String(payload.code??payload.errorCode??'').toUpperCase();
       const rejected=['401','403','UNAUTHORIZED','FORBIDDEN','INVALID_API_KEY'].includes(code)||
         /^(?:api )?key invalid\.?$|^invalid (?:api )?key\.?$/i.test(String(payload.message||'').trim());
-      throw Object.assign(Error(rejected?'Canboso rechazó la clave API (key invalid).':'Canboso rechazó la consulta.'),{status:rejected?401:422});
+      throw Object.assign(Error(rejected?'Canboso rechazó la clave API (key invalid).':'Canboso rechazó la consulta.'),{status:rejected?401:422,httpStatus:response.status});
     }
-    return payload;
+    return {payload,httpStatus:response.status};
   }
-  return {
-    async products(){
-      const payload=await request('/api/v2/telegram-buyer/products');
-      const rows=Array.isArray(payload?.products)?payload.products:[];
-      if(!Array.isArray(payload?.products))throw Error('La respuesta de Canboso no contiene la lista products esperada.');
-      return rows.slice(0,MAX_PRODUCTS).map(normalizeCanbosoProduct).filter(Boolean);
-    },
-    async balance(){return request('/api/v2/telegram-buyer/balance');}
+  const catalog=async()=>{
+    const {payload,httpStatus}=await request('/api/v2/telegram-buyer/products');
+    const rows=payload?.products;
+    if(!Array.isArray(rows))throw Object.assign(Error('La respuesta de Canboso no contiene la lista products esperada.'),{status:httpStatus});
+    const inspected=rows.slice(0,MAX_PRODUCTS),products=inspected.map(normalizeCanbosoProduct).filter(Boolean);
+    return {products,diagnostic:{httpStatus,received:rows.length,inspected:inspected.length,mapped:products.length,
+      outcome:!rows.length?'empty':!products.length?'unmapped':'mapped'}};
   };
+  return {catalog,async products(){return (await catalog()).products;},
+    async balance(){return (await request('/api/v2/telegram-buyer/balance')).payload;}};
+
+}
+
+export function canbosoProblem(err){
+  if(err?.status===429){
+    const retryAt=Number.isFinite(err.retryAt)?new Date(err.retryAt).toISOString():null;
+    const wait=retryAt?Math.max(1,Math.ceil((err.retryAt-Date.now())/1000)):null;
+    return {error:'Canboso limitó las consultas temporalmente. '+(wait?'Espera '+wait+' s antes de volver a consultar. ':'')+'No se cambió el catálogo.',diagnostic:{httpStatus:429,outcome:'rate_limited',retryAt}};
+  }
+  const status=err?.status;
+  const candidate=err?.httpStatus??status;
+  const httpStatus=Number.isInteger(candidate)&&candidate>=100&&candidate<=599?candidate:null;
+  const outcome=[401,403].includes(status)?'authentication':httpStatus==null||httpStatus>=500?'connection':'invalid_response';
+  const message={authentication:'Canboso rechazó el acceso.',connection:'No se pudo conectar con Canboso.',invalid_response:'Canboso devolvió una respuesta que no pudo interpretarse.'};
+  return {error:message[outcome]+' Se conservaron los datos anteriores.',diagnostic:{httpStatus,outcome}};
 }

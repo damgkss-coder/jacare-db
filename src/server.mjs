@@ -20,10 +20,11 @@ import { sealIntegrationSecret,openIntegrationSecret } from './integration-secre
 import { extractOffers,fetchChannel,extractChannelOffers,CHANNEL } from './importer.mjs';
 import { forwardedTelegramUrl,telegramLink } from './telegram-provenance.mjs';
 import { scanProvider } from './providers.mjs';
-import { createCanbosoClient } from './canboso.mjs';
+import { createCanbosoClient,canbosoProblem } from './canboso.mjs';
 import { createGenericApiClient,validateGenericConfig } from './generic-api.mjs';
 import { validateBackup } from './validation.mjs';
 import { catalogError, integrationFor, providerBalance, publicConnections, recordCatalog, recordPublicCatalog } from './provider-connection.mjs';
+import { catalogObservations } from './offer-availability.mjs';
 import { projectOfferAvailability } from './offer-availability.mjs';
 import { publicShopCatalog } from './shop.mjs';
 import { previewShopCatalog } from './shop-preview.mjs';
@@ -326,29 +327,45 @@ export function makeServer(store,config){
         const apiKey=saved?openIntegrationSecret(saved,config.secret):config.canbosoApiKey;
         if(!apiKey)throw Error('Primero guarda la clave API de Canboso.');
         const client=createCanbosoClient({apiKey,baseUrl:config.canbosoBaseUrl});
-        const products=await client.products(),balance=providerBalance(await client.balance());
-        return send(200,{ok:true,productCount:products.length,balance:balance?{balance:Number(balance.amount),currency:balance.currency}:null});
+        let result;try{result=await client.catalog();}catch(err){
+          const problem=canbosoProblem(err);return send(err?.status===429?429:400,problem);
+        }
+        const {products,diagnostic}=result;
+        const balance=products.length?providerBalance(await client.balance().catch(()=>null)):null;
+        return send(200,{ok:true,productCount:products.length,diagnostic,balance:balance?{balance:Number(balance.amount),currency:balance.currency}:null});
       }
       if(p==='/api/canboso/sync'&&mutation){
         const b=await body(),s=await store.read(),link={kind:'canboso',id:'canboso'};
         const snapshot=integrationFor(s.settings?.integrations,config,link);
         if(!snapshot.secret)throw Error('Guarda primero la clave API de Canboso en Ajustes → Centro de integraciones.');
         const provider=s.providers.find(x=>x.id===b.providerId&&!x.archived);
-        if(!provider)throw Error('Selecciona primero el distribuidor Canboso en el formulario.');
-        if(provider.apiConnection?.kind!=='canboso'&&!/canboso/i.test(provider.name))throw Error('El distribuidor seleccionado debe ser Canboso. Crea o renombra ese distribuidor en Distribuidores.');
-        let client,candidates;
+        if(!provider)throw Error('Selecciona el distribuidor existente en JACARE.');
+        const sunny=/^sunny[ -]*capcut$/i.test(provider.name.trim());
+        if(provider.apiConnection?.kind!=='canboso'&&!sunny)
+          throw Error('La conexión de Canboso corresponde a Sunnycapcut. No la vincules a otro proveedor.');
+        if(provider.apiConnection?.kind==='generic'&&!sunny)
+          throw Error('El distribuidor seleccionado ya tiene otra API vinculada.');
+        let client,result;
         try{
           const apiKey=snapshot.fallback?snapshot.secret:openIntegrationSecret(snapshot.secret,config.secret);
           client=createCanbosoClient({apiKey,baseUrl:config.canbosoBaseUrl});
-          candidates=await client.products();
-          if(!candidates.length)throw Error('No hay productos normalizables.');
+          result=await client.catalog();
         }catch(err){
+          const problem=canbosoProblem(err);
           await saveApiCatalog(provider.id,link,snapshot,{error:catalogError(err)},me);
-          throw Error('No se pudo leer el catálogo de Canboso. Se conservan los datos anteriores.');
+          return send(err?.status===429?429:400,problem);
+        }
+        const {products:candidates,diagnostic}=result;
+        const observations=catalogObservations(candidates,'api').length;
+        // Empty or unmappable data cannot replace a previously verified catalog.
+        if(!candidates.length){
+          const reason=diagnostic.outcome==='empty'?'Canboso respondió correctamente, pero esta clave no devolvió productos.':
+            'Canboso devolvió '+diagnostic.received+' filas, pero ninguna pudo interpretarse como producto.';
+          return send(400,{error:reason+' Se conservaron los datos anteriores.',diagnostic});
         }
         const balance=await client.balance().catch(()=>null),safe=providerBalance(balance);
-        await saveApiCatalog(provider.id,link,snapshot,{candidates,balance,partial:!safe,message:'Catálogo recibido directamente desde Canboso Buyer API. Los datos quedan pendientes de revisión; no se realizaron compras.'},me);
-        return send(200,{ok:true,count:candidates.length,...(safe?{balance:{balance:Number(safe.amount),currency:safe.currency}}:{balanceError:'El saldo no está disponible.'})});
+        await saveApiCatalog(provider.id,link,snapshot,{candidates,balance,partial:!safe,message:'Canboso devolvió '+diagnostic.received+' filas; '+diagnostic.mapped+' productos quedaron listos para revisar; '+observations+' observaciones con identificador de origen. No se realizaron compras.'},me);
+        return send(200,{ok:true,count:candidates.length,diagnostic:{...diagnostic,observations},...(safe?{balance:{balance:Number(safe.amount),currency:safe.currency}}:{balanceError:'El saldo no está disponible.'})});
       }
       if(p==='/api/import/text'&&mutation){
         const b=await body(),s=await store.read(),prov=s.providers.find(x=>x.id===b.providerId&&!x.archived);if(!prov)throw Error('Elige un distribuidor.');
