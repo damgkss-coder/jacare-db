@@ -60,15 +60,24 @@ function apiObservation(offer,provider,conn,indexes){
   const previous=provider.apiObservation;
   const stored=previous?.kind===conn.kind&&previous.id===conn.id&&previous.checkedAt===conn.lastSyncedAt?previous:null;
   const legacy=provider.scan?.source==='api'&&provider.scan.checkedAt===conn.lastSyncedAt?provider.scan:null;
-  const catalog=stored||legacy, at=stamp(catalog?.checkedAt);
+  const manual=stored||legacy;
+  const scheduled=provider.catalogSchedule?.integrationId===conn.id&&provider.catalogSchedule?.version===provider.apiConnection?.version&&
+    conn.kind==='generic'&&!['missing','authentication'].includes(conn.status)?provider.catalogSchedule:null;
+  const manualAt=stamp(manual?.checkedAt);
+  const scheduledAt=stamp(scheduled?.lastSyncedAt);
+  const preferScheduled=scheduledAt&&(!manualAt||Date.parse(scheduledAt)>Date.parse(manualAt));
+  const catalog=preferScheduled?scheduled:manual, at=preferScheduled?scheduledAt:manualAt;
+  const checkedAt=stamp(conn.checkedAt);
+  const schedulerChecked=stamp(scheduled?.checkedAt);
+  const newestIsScheduler=schedulerChecked&&(!checkedAt||Date.parse(schedulerChecked)>Date.parse(checkedAt));
   let details=catalog?.observations;
   if(!details&&catalog?.candidates){
     details=indexes?.legacy?.get(catalog.candidates)||catalogObservations(catalog.candidates,'api');
     indexes?.legacy?.set(catalog.candidates,details);
   }
   const row=details&&offer.sourceId?indexCatalog(details,o=>[o.sourceId],indexes?.api).get(offer.sourceId):null;
-  return {source:'api',at,checkedAt:stamp(conn.checkedAt),row,
-    disconnected:['missing','authentication','error'].includes(conn.status)};
+  return {source:'api',at,checkedAt:newestIsScheduler?schedulerChecked:checkedAt,row,
+    disconnected:newestIsScheduler?(scheduled.outcome||scheduled.status)!=='success':['missing','authentication','error'].includes(conn.status)};
 }
 
 function webObservation(offer,provider,indexes){
