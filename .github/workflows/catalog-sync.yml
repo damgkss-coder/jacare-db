@@ -1,0 +1,38 @@
+name: Stock de proveedores
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: jacare-catalog-sync-main
+  cancel-in-progress: false
+jobs:
+  catalog:
+    if: github.repository == 'damgkss-coder/jacare-db' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    permissions:
+      id-token: write
+    steps:
+      - name: Consultar stock en JACARE
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint=https://jacare-db.onrender.com/api/internal/catalog-sync
+          # Wake the web service first, without accessing any catalog or secret.
+          curl --silent --show-error --fail --max-time 110 --retry 2 --retry-delay 7 \
+            https://jacare-db.onrender.com/health >/dev/null
+          jwt=$(curl --silent --show-error --fail --max-time 20 --get \
+            --data-urlencode "audience=$endpoint" \
+            -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er .value)
+          printf '::add-mask::%s\n' "$jwt"
+          # Only log non-sensitive HTTP status, never provider records or credentials.
+          result=$(mktemp)
+          trap 'rm -f "$result"' EXIT
+          status=$(curl --silent --show-error --output "$result" --write-out '%{http_code}' \
+            --max-time 120 -X POST -H "Authorization: Bearer $jwt" "$endpoint")
+          printf 'JACARE stock sync: HTTP %s\n' "$status"
+          [[ "$status" = 200 ]]
+          jq -e '.ok == true' "$result" >/dev/null
