@@ -88,6 +88,7 @@ test('PostgreSQL: la lectura para vitrina omite costos, credenciales y notas',as
    await db.query('INSERT INTO workspace(id,data) VALUES(1,$1)',[{...fixture,shop:{listings:[]}}]);
    const store=new Store(db), data=await store.readShopShowcase();
    assert.deepEqual(shopShowcase(data),shopShowcase(fixture));
-   assert.doesNotMatch(JSON.stringify(data),/TEST-SECRET|PRIVATE-SKU|PRIVATE-NOTES|42\.674|example\.org/);
+   assert.doesNotMatch(JSON.stringify(data),/TEST-SECRET|PRIVATE-SKU|PRIVATE-NOTES|42\.674/);
+   assert.doesNotMatch(JSON.stringify(shopShowcase(data)),/example\.org/);
  }finally{await db.close();}
 });

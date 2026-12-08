@@ -173,7 +173,7 @@ export function shopShowcase({offers,providers,listings}={}){
   const l=byListing.get(o.id);
   const text=fold(o.product)+' '+fold(l?.service&&l.service!==o.product?l.service:'');
   const v=fold(o.variant);
-  if(excluded.test(text)||(!/^\s*(?:canboso )?id\s+/.test(v)&&excluded.test(v)))continue;
+  if(/https?:|www\./.test(text)||excluded.test(text)||(!/^\s*(?:canboso )?id\s+/.test(v)&&excluded.test(v)))continue;
   const brand=identify(text);if(!brand)continue;
   // Merge only structured editorial fields, never pass through supplier or listing text.
   const p=plan({...o,variant:l?.variant||o.variant,guarantee:l?.guarantee||o.guarantee,durationText:l?.durationText});
