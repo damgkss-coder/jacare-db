@@ -24,6 +24,8 @@ import { createCanbosoClient,canbosoProblem } from './canboso.mjs';
 import { createGenericApiClient,validateGenericConfig } from './generic-api.mjs';
 import { validateBackup } from './validation.mjs';
 import { catalogError, integrationFor, providerBalance, publicConnections, recordCatalog, recordPublicCatalog } from './provider-connection.mjs';
+import { createCatalogSchedulerAuth } from './catalog-scheduler-auth.mjs';
+import { runCatalogScheduler } from './catalog-scheduler.mjs';
 import { catalogObservations } from './offer-availability.mjs';
 import { projectOfferAvailability } from './offer-availability.mjs';
 import { publicShopCatalog } from './shop.mjs';
@@ -35,6 +37,7 @@ files.set('/gemini-chat.js',['gemini-chat.js','text/javascript; charset=utf-8'])
 files.set('/gemini-chat.css',['gemini-chat.css','text/css; charset=utf-8']);
 export function makeServer(store,config){
   const auth=createAuth({password:config.password,secret:config.secret,secure:config.origin.startsWith('https:'),adminUser:config.adminUser||'admin',adminDisplay:config.adminName||'Administrador',trustProxy:!!config.trustProxy,findUser:name=>store.getUserByUsername(name)});
+  const authorizeCatalogScheduler=createCatalogSchedulerAuth({token:config.catalogSyncToken,githubEnabled:config.catalogSyncGithubEnabled===true});
   const quote=createQuoteService(config.binanceFetch);const scans=new Map(),inboxRate={t:0,n:0};let aiBusy=false;
   const addInbox=({source,text,url='',title=''})=>{
     const body=String(text||'').trim().slice(0,12000);if(body.length<5)throw Error('El mensaje está vacío.');
@@ -89,6 +92,19 @@ export function makeServer(store,config){
         return send(200,await (p.endsWith('/order')?shopDemo.order(details):shopDemo.pay(details)));
       }
       if(!p.startsWith('/api/'))return send(404,{error:'Ruta no disponible.'});
+      if(p==='/api/internal/catalog-sync'){
+        if(req.method!=='POST'){res.setHeader('Allow','POST');return send(405,{error:'Método no permitido.'});}
+        if(req.headers.origin||req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'Solicitud externa bloqueada.'});
+        if(url.search||req.headers['transfer-encoding']||Number(req.headers['content-length']||0)!==0)
+          return send(400,{error:'La sincronización no admite parámetros ni cuerpo.'});
+        try{
+          if(!await authorizeCatalogScheduler(req.headers.authorization))return send(401,{error:'No autorizado.'});
+          const result=await runCatalogScheduler(store,config);
+          return send(200,{ok:result.ok,providers:result.providers});
+        }catch{
+          return send(503,{error:'No se pudo completar la sincronización del catálogo.'});
+        }
+      }
       // Entradas automáticas: no usan la sesión del navegador; cada una exige su propio secreto.
       if(p==='/api/inbox/push'||p==='/api/telegram/webhook'){
         if(req.method!=='POST')return send(405,{error:'Método no permitido.'});
@@ -472,7 +488,7 @@ export async function start(){
   const pool=new pg.Pool({connectionString:u.href,ssl:{rejectUnauthorized:true},max:3,idleTimeoutMillis:15000,connectionTimeoutMillis:15000});
   pool.on('error',()=>console.error('Conexión de base de datos interrumpida.'));
   const store=new Store(pool);await store.init();
-  const server=makeServer(store,{origin,shopEnabled:process.env.PUBLIC_SHOP_ENABLED==='true',shopPreview:process.env.PUBLIC_SHOP_PREVIEW==='true',password:process.env.ADMIN_PASSWORD,adminUser:(process.env.ADMIN_USER||'admin').trim().toLowerCase(),adminName:process.env.ADMIN_NAME||'Administrador',trustProxy:process.env.TRUST_PROXY==='true',importToken:(process.env.IMPORT_TOKEN||'').length>=32?process.env.IMPORT_TOKEN:'',telegramToken:process.env.TELEGRAM_BOT_TOKEN||'',telegramSecret:(process.env.TELEGRAM_WEBHOOK_SECRET||'').length>=24?process.env.TELEGRAM_WEBHOOK_SECRET:'',telegramOwnerId:process.env.TELEGRAM_OWNER_ID||'',secret:process.env.SESSION_SECRET,apiKey:process.env.GEMINI_API_KEY,canbosoApiKey:process.env.CANBOSO_API_KEY||'',canbosoBaseUrl:process.env.CANBOSO_API_BASE_URL||'https://canboso.com',model:process.env.GEMINI_MODEL||'gemini-3.1-flash-lite',aiEnabled:process.env.GEMINI_ENABLED==='true',aiLimit:Math.min(100,Math.max(1,Number(process.env.AI_DAILY_LIMIT)||20))});
+  const server=makeServer(store,{origin,catalogSyncToken:process.env.CATALOG_SYNC_TOKEN||'',catalogSyncGithubEnabled:process.env.CATALOG_SYNC_GITHUB_ENABLED==='true',shopEnabled:process.env.PUBLIC_SHOP_ENABLED==='true',shopPreview:process.env.PUBLIC_SHOP_PREVIEW==='true',password:process.env.ADMIN_PASSWORD,adminUser:(process.env.ADMIN_USER||'admin').trim().toLowerCase(),adminName:process.env.ADMIN_NAME||'Administrador',trustProxy:process.env.TRUST_PROXY==='true',importToken:(process.env.IMPORT_TOKEN||'').length>=32?process.env.IMPORT_TOKEN:'',telegramToken:process.env.TELEGRAM_BOT_TOKEN||'',telegramSecret:(process.env.TELEGRAM_WEBHOOK_SECRET||'').length>=24?process.env.TELEGRAM_WEBHOOK_SECRET:'',telegramOwnerId:process.env.TELEGRAM_OWNER_ID||'',secret:process.env.SESSION_SECRET,apiKey:process.env.GEMINI_API_KEY,canbosoApiKey:process.env.CANBOSO_API_KEY||'',canbosoBaseUrl:process.env.CANBOSO_API_BASE_URL||'https://canboso.com',model:process.env.GEMINI_MODEL||'gemini-3.1-flash-lite',aiEnabled:process.env.GEMINI_ENABLED==='true',aiLimit:Math.min(100,Math.max(1,Number(process.env.AI_DAILY_LIMIT)||20))});
   server.listen(Number(process.env.PORT)||3000,'0.0.0.0',()=>console.log('JACARE STORE listo.'));
   const shutdown=()=>server.close(()=>pool.end().finally(()=>process.exit(0)));process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
   return server;

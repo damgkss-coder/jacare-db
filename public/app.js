@@ -107,14 +107,19 @@ function connectionMeta(p){
   const reason={authentication:'Autenticación pendiente',network:'No se pudo conectar',invalid_response:'El catálogo no se pudo interpretar',rate_limited:'Límite temporal del proveedor'}[a.lastError]||'';
   const auth={verified:'Autenticación comprobada',rejected:'Credenciales rechazadas',missing:'Sin credenciales',pending:'Autenticación sin comprobar'}[a.authStatus]||'Autenticación sin comprobar';
   const balance=a.balance?money(a.balance.amount)+' '+(a.balance.currency||'moneda no informada')+' · '+connectionTime(a.balanceCheckedAt):'No disponible';
-  return `<p class="help provider-health">API: ${esc(a.name)} · ${esc(auth)}<br>Última comprobación: ${esc(connectionTime(a.checkedAt))}${reason?' · '+esc(reason):''}<br>Última sincronización correcta: ${esc(connectionTime(a.lastSyncedAt))}<br>${esc(String(a.productCount??'—'))} productos detectados · ${esc(String(a.availableProductCount??'—'))} con disponibilidad explícita<br>Saldo consultado: ${esc(balance)}. El stock externo no es inventario propio.</p>`;
+  const syn=a.scheduler;
+  const syncLabel=({success:'Consulta completada',running:'En curso',authentication:'Autenticación pendiente',
+    rate_limited:'Límite temporal',network:'Error de conexión',invalid_response:'Sin datos utilizables'})[syn?.status]||'Pendiente de revisar';
+  const scheduled=syn?'<br>Stock automático: '+esc(syncLabel)+' · último intento '+esc(connectionTime(syn.lastAttemptAt))+
+    '<br>Último dato automático conservado: '+esc(connectionTime(syn.lastSyncedAt)):'';
+  return `<p class="help provider-health">API: ${esc(a.name)} · ${esc(auth)}<br>Última comprobación: ${esc(connectionTime(a.checkedAt))}${reason?' · '+esc(reason):''}<br>Última sincronización correcta: ${esc(connectionTime(a.lastSyncedAt))}<br>${esc(String(a.productCount??'—'))} productos detectados · ${esc(String(a.availableProductCount??'—'))} con disponibilidad explícita<br>Saldo consultado: ${esc(balance)}. El stock externo no es inventario propio.${scheduled}</p>`;
 }
 const availabilityLabels={available:'Disponible y verificado',stale:'Dato antiguo',out_of_stock:'Sin stock',unavailable:'No disponible',disconnected:'Sin conexión',pending:'Pendiente de verificar'};
 const offerLinkLabels={reachable:'Enlace accesible',unavailable:'Enlace no encontrado',access:'Acceso restringido',review:'Enlace requiere revisión',missing:'Sin enlace identificable',unverified:'Enlace aún no comprobado'};
 function offerMeta(o){
   const a=o.availability||{},status=availabilityLabels[a.status]?a.status:'pending';
   const context=a.lastObservedAt&&a.lastObservedAt!==a.checkedAt?' · Último dato: '+connectionTime(a.lastObservedAt):'';
-  return '<span class="availability-badge availability-'+status.replaceAll('_','-')+'">'+esc(availabilityLabels[status])+'</span><small>Comprobación: '+esc(connectionTime(a.checkedAt))+esc(context)+'</small>'+(a.stock!=null?'<small>Cantidad observada: '+esc(String(a.stock))+'</small>':'');
+  return '<span class="availability-badge availability-'+status.replaceAll('_','-')+'">'+esc(availabilityLabels[status])+'</span><small>Comprobación: '+esc(connectionTime(a.checkedAt))+esc(context)+'</small>'+(a.stock!=null?'<small>Cantidad observada: '+esc(String(a.stock))+'</small>':'<small>Cantidad no informada</small>');
 }
 const telegramAnchor=(url,label)=>'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+label+' ↗</a>';
 function telegramOriginAnchor(value){

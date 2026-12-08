@@ -70,7 +70,7 @@ export function recordPublicCatalog(provider,result){
 }
 
 export function publicConnections(providers,integrations,config,admin){
-  return providers.map(({apiConnection,publicScan,apiObservation,...provider})=>{
+  return providers.map(({apiConnection,publicScan,apiObservation,catalogSchedule,...provider})=>{
     if(!admin)return provider;
     const visibleScan=publicScan?{status:publicScan.status,checkedAt:publicScan.checkedAt,lastSyncedAt:publicScan.lastSyncedAt||null,lastError:publicScan.lastError||null}:undefined;
     if(!apiConnection)return {...provider,publicScan:visibleScan};
@@ -78,8 +78,11 @@ export function publicConnections(providers,integrations,config,admin){
     const current=integrationFor(integrations,config,{id,kind});
     const currentStatus=!current.secret?'missing':current.version!==version?'authentication':status;
     const validMetadata=currentStatus===status;
+    const scheduler=catalogSchedule?.integrationId===id&&catalogSchedule?.version===version&&current.version===version&&current.secret
+      ?{status:catalogSchedule.status,lastAttemptAt:catalogSchedule.lastAttemptAt,checkedAt:catalogSchedule.checkedAt||null,
+        lastSyncedAt:catalogSchedule.lastSyncedAt||null}:null;
     return {...provider,publicScan:visibleScan,apiConnection:{id,kind,name:current.name,status:currentStatus,checkedAt,lastSyncedAt,productCount,
-      authStatus:currentStatus==='missing'?'missing':!validMetadata?'pending':authStatus||(['connected','partial'].includes(status)?'verified':'pending'),
+      scheduler,authStatus:currentStatus==='missing'?'missing':!validMetadata?'pending':authStatus||(['connected','partial'].includes(status)?'verified':'pending'),
       lastError:validMetadata&&ERROR_KINDS.includes(lastError)?lastError:null,
       availableProductCount:Number.isSafeInteger(availableProductCount)?availableProductCount:null,
       balance:validMetadata&&balance?providerBalance(balance):null,balanceCheckedAt:validMetadata?balanceCheckedAt||null:null}};
