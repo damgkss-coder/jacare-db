@@ -30,6 +30,7 @@ import { catalogObservations } from './offer-availability.mjs';
 import { projectOfferAvailability } from './offer-availability.mjs';
 import { publicShopCatalog } from './shop.mjs';
 import { previewShopCatalog } from './shop-preview.mjs';
+import { shopShowcase } from './shop-showcase.mjs';
 import { makeShopDrafts,saveShopListing,shopAdminView,validateRestoredShop } from './shop-admin.mjs';
 const shopFiles=new Map([['/shop',['shop/index.html','text/html; charset=utf-8']],['/shop/',['shop/index.html','text/html; charset=utf-8']],['/shop/shop.js',['shop/shop.js','text/javascript; charset=utf-8']],['/shop/shop.css',['shop/shop.css','text/css; charset=utf-8']]]);
 const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/shop-admin.js',['shop-admin.js','text/javascript; charset=utf-8']],['/account-messages.js',['account-messages.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/logo.png',['logo.png','image/png']]]);
@@ -57,6 +58,7 @@ export function makeServer(store,config){
     recordCatalog(p,link,active.version,result);
   },actor);
   const shopPreview=config.shopPreview===true;
+  const showcase=shopPreview&&config.shopEnabled!==true&&config.shopShowcase===true;
   const shopDemo=!shopPreview&&process.env.NODE_ENV!=='production'&&config.demo===true&&config.shopEnabled===true?config.shopDemoCheckout:null;
   return http.createServer(async(req,res)=>{
     res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
@@ -70,9 +72,10 @@ export function makeServer(store,config){
         if(!shopPreview&&config.shopEnabled!==true)return send(404,{error:'Ruta no disponible.'});
         if(req.method!=='GET'){res.setHeader('Allow','GET');return send(405,{error:'Método no permitido.'});}
         if(shopPreview)res.setHeader('X-Robots-Tag','noindex, nofollow');
-        if(shopFiles.has(p)){const [file,type]=shopFiles.get(p),asset=shopDemo?file.replace('shop/','shop/demo/'):file;return send(200,await readFile(new URL('../public/'+asset,import.meta.url)),type);}
+        if(shopFiles.has(p)){const [file,type]=shopFiles.get(p),asset=showcase?file.replace('shop/','shop/showcase/'):shopDemo?file.replace('shop/','shop/demo/'):file;return send(200,await readFile(new URL('../public/'+asset,import.meta.url)),type);}
         if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'Solicitud externa bloqueada.'});
         try{
+          if(showcase)return send(200,shopShowcase(await store.readShopShowcase()));
           const catalog=publicShopCatalog(await store.readShopCatalog(),today());
           return send(200,shopPreview?previewShopCatalog(catalog):{...catalog,...(shopDemo?{demoCheckout:true}:{})});
         }
@@ -488,7 +491,7 @@ export async function start(){
   const pool=new pg.Pool({connectionString:u.href,ssl:{rejectUnauthorized:true},max:3,idleTimeoutMillis:15000,connectionTimeoutMillis:15000});
   pool.on('error',()=>console.error('Conexión de base de datos interrumpida.'));
   const store=new Store(pool);await store.init();
-  const server=makeServer(store,{origin,catalogSyncToken:process.env.CATALOG_SYNC_TOKEN||'',catalogSyncGithubEnabled:process.env.CATALOG_SYNC_GITHUB_ENABLED==='true',shopEnabled:process.env.PUBLIC_SHOP_ENABLED==='true',shopPreview:process.env.PUBLIC_SHOP_PREVIEW==='true',password:process.env.ADMIN_PASSWORD,adminUser:(process.env.ADMIN_USER||'admin').trim().toLowerCase(),adminName:process.env.ADMIN_NAME||'Administrador',trustProxy:process.env.TRUST_PROXY==='true',importToken:(process.env.IMPORT_TOKEN||'').length>=32?process.env.IMPORT_TOKEN:'',telegramToken:process.env.TELEGRAM_BOT_TOKEN||'',telegramSecret:(process.env.TELEGRAM_WEBHOOK_SECRET||'').length>=24?process.env.TELEGRAM_WEBHOOK_SECRET:'',telegramOwnerId:process.env.TELEGRAM_OWNER_ID||'',secret:process.env.SESSION_SECRET,apiKey:process.env.GEMINI_API_KEY,canbosoApiKey:process.env.CANBOSO_API_KEY||'',canbosoBaseUrl:process.env.CANBOSO_API_BASE_URL||'https://canboso.com',model:process.env.GEMINI_MODEL||'gemini-3.1-flash-lite',aiEnabled:process.env.GEMINI_ENABLED==='true',aiLimit:Math.min(100,Math.max(1,Number(process.env.AI_DAILY_LIMIT)||20))});
+  const server=makeServer(store,{origin,catalogSyncToken:process.env.CATALOG_SYNC_TOKEN||'',catalogSyncGithubEnabled:process.env.CATALOG_SYNC_GITHUB_ENABLED==='true',shopEnabled:process.env.PUBLIC_SHOP_ENABLED==='true',shopPreview:process.env.PUBLIC_SHOP_PREVIEW==='true',shopShowcase:process.env.PUBLIC_SHOP_SHOWCASE==='true',password:process.env.ADMIN_PASSWORD,adminUser:(process.env.ADMIN_USER||'admin').trim().toLowerCase(),adminName:process.env.ADMIN_NAME||'Administrador',trustProxy:process.env.TRUST_PROXY==='true',importToken:(process.env.IMPORT_TOKEN||'').length>=32?process.env.IMPORT_TOKEN:'',telegramToken:process.env.TELEGRAM_BOT_TOKEN||'',telegramSecret:(process.env.TELEGRAM_WEBHOOK_SECRET||'').length>=24?process.env.TELEGRAM_WEBHOOK_SECRET:'',telegramOwnerId:process.env.TELEGRAM_OWNER_ID||'',secret:process.env.SESSION_SECRET,apiKey:process.env.GEMINI_API_KEY,canbosoApiKey:process.env.CANBOSO_API_KEY||'',canbosoBaseUrl:process.env.CANBOSO_API_BASE_URL||'https://canboso.com',model:process.env.GEMINI_MODEL||'gemini-3.1-flash-lite',aiEnabled:process.env.GEMINI_ENABLED==='true',aiLimit:Math.min(100,Math.max(1,Number(process.env.AI_DAILY_LIMIT)||20))});
   server.listen(Number(process.env.PORT)||3000,'0.0.0.0',()=>console.log('JACARE STORE listo.'));
   const shutdown=()=>server.close(()=>pool.end().finally(()=>process.exit(0)));process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
   return server;

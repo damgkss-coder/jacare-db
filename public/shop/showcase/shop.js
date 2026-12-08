@@ -1,0 +1,91 @@
+const get=id=>document.getElementById(id);
+const nodes=['search','zones','status','cards','detail','product-art','product-title','plan-filters','plan-status','plans'];
+const [search,zones,status,cards,detail,productArt,productTitle,filters,planStatus,plans]=nodes.map(get);
+const fold=s=>String(s).normalize('NFD').replace(/\p{M}+/gu,'').toLowerCase().trim();
+const make=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==null)e.textContent=text;if(cls)e.className=cls;return e;};
+let catalog, zone='', selected=null, opener=null;
+const symbols={video:'▷',music:'≋',ai:'✧',gaming:'⌘',creative:'◈',software:'⊞',learn:'◇',security:'⬡',social:'◎',bundles:'⊕'};
+const allowedTones=new Set(['red','blue','green','purple','orange','silver']);
+const condition={yes:'Con garantía',no:'Sin garantía',unknown:'Por confirmar'};
+const renewal={yes:'Renovable',no:'No renovable',unknown:'Por confirmar'};
+const duration=p=>p.unit==='life'?'De por vida':p.value&&p.unit?(p.value+' '+(p.unit==='m'?(p.value===1?'mes':'meses'):(p.value===1?'día':'días'))):'Por confirmar';
+const zoneName=id=>catalog.zones.find(z=>z.id===id)?.name||'Catálogo';
+function cover(service,large=false){
+ const e=make('div',null,'cover '+(allowedTones.has(service.tone)?service.tone:'silver')+(large?' cover-large':''));
+ const svgNS='http://www.w3.org/2000/svg', svg=document.createElementNS(svgNS,'svg');
+ svg.setAttribute('viewBox','0 0 320 128');svg.setAttribute('aria-hidden','true');svg.classList.add('cover-lines');svg.setAttribute('preserveAspectRatio','xMidYMid slice');
+ const n=[...service.id].reduce((a,c)=>a+c.charCodeAt(0),0);
+ for(let i=0;i<5;i++){
+   const path=document.createElementNS(svgNS,'path'), dx=(n%29)+i*13;
+   path.setAttribute('d',`M ${-27+dx} 142 L ${66+dx} 37 H ${128+dx} L ${190+dx} -10 M ${185+dx} 141 L ${246+dx} 68 H ${350+dx}`);
+   svg.append(path);
+ }
+ e.setAttribute('aria-hidden','true');e.append(svg,make('span',symbols[service.zone]||'⊞','cover-sector'),make('span',service.mark,'cover-mark'),make('span',service.name,'cover-label'));
+ return e;
+}
+function render(){
+ if(!catalog)return;
+ const term=fold(search.value);
+ const matches=catalog.services.filter(s=>(!zone||s.zone===zone)&&(!term||fold(s.name+' '+zoneName(s.zone)).includes(term)));
+ status.textContent=matches.length+' '+(matches.length===1?'servicio':'servicios')+(zone?' · '+zoneName(zone):'');
+ cards.replaceChildren(...matches.map(s=>{
+   const b=make('button',null,'card');b.type='button';b.setAttribute('aria-label','Ver '+s.name);
+   const caption=make('span',null,'card-caption'), text=make('span',null,'card-text');
+   text.append(make('strong',s.name),make('small',s.plans.length+' '+(s.plans.length===1?'opción':'opciones')));
+   const arrow=make('span','↗','arrow');arrow.setAttribute('aria-hidden','true');caption.append(text,arrow);
+   b.append(cover(s),caption);b.addEventListener('click',()=>open(s,b));return b;
+ }));
+ if(!matches.length)cards.append(make('p',catalog.services.length?'No encontramos ese servicio. Probá otra búsqueda.':'Todavía no hay fichas para mostrar.','empty'));
+}
+function renderZones(){
+ const all={id:'',name:'Todo el catálogo',tag:'Ver todos los servicios',code:'00'};
+ for(const item of [all,...catalog.zones]){
+   const b=make('button',null,'zone');b.type='button';b.dataset.id=item.id;b.setAttribute('aria-pressed',String(item.id===zone));
+   const icon=make('span',symbols[item.id]||'◫','zone-icon');icon.setAttribute('aria-hidden','true');
+   const words=make('span',null,'zone-words');words.append(make('strong',item.name),make('small',item.tag));
+   b.append(icon,words,make('span',item.code,'zone-code'));b.addEventListener('click',()=>{
+     zone=item.id;
+     for(const btn of zones.children)btn.setAttribute('aria-pressed',String(zone===btn.dataset.id));
+     render();
+   });zones.append(b);
+ }
+}
+const filterFields=[
+ ['Tipo de cuenta o acceso',p=>p.type],['Duración',duration],['Garantía',p=>condition[p.warranty]],['Renovación',p=>renewal[p.renewal]]
+];
+function open(service,button){
+ selected=service;opener=button;productTitle.textContent=service.name;productArt.replaceChildren(cover(service,true));filters.replaceChildren();
+ for(const [label,read] of filterFields){
+   const l=make('label',label), s=make('select',null);
+   const opts=[...new Set(service.plans.map(read))];
+   s.append(new Option('Todas las opciones',''),...opts.map(v=>new Option(v,v)));
+   s.addEventListener('change',renderPlans);l.append(s);filters.append(l);
+ }
+ renderPlans();if(!detail.open)detail.showModal();detail.scrollTop=0;productTitle.focus({preventScroll:true});
+}
+function renderPlans(){
+ const values=[...filters.querySelectorAll('select')].map(x=>x.value);
+ const matches=selected.plans.filter(p=>filterFields.every(([,read],i)=>!values[i]||read(p)===values[i]));
+ planStatus.textContent=matches.length+' de '+selected.plans.length+' opciones';
+ plans.replaceChildren(...matches.map(p=>{
+   const item=make('article',null,'plan');item.append(make('h3',p.type==='Por especificar'?'Tipo por especificar':p.type));
+   if(p.tier)item.append(make('p',p.tier,'edition'));
+   const d=make('dl',null);
+   for(const [key,value] of [['Duración',duration(p)],['Garantía',condition[p.warranty]],['Renovación',renewal[p.renewal]]]){
+     const row=make('div',null);row.append(make('dt',key),make('dd',value||'Por confirmar'));d.append(row);
+   }
+   item.append(d);return item;
+ }));
+ if(!matches.length){
+   const b=make('button','Restablecer filtros','reset');b.type='button';b.addEventListener('click',()=>{
+     const selectors=[...filters.querySelectorAll('select')];selectors.forEach(s=>{s.value='';});renderPlans();selectors[0]?.focus();
+   });plans.append(make('p','No hay una combinación registrada con esos filtros.','empty'),b);
+ }
+}
+detail.addEventListener('close',()=>opener?.focus());
+search.addEventListener('input',render);
+try{
+ const r=await fetch('/api/shop/catalog',{credentials:'omit'}), data=await r.json();
+ if(!r.ok||data.mode!=='showcase'||!Array.isArray(data.zones)||!Array.isArray(data.services))throw Error('Catálogo no disponible');
+ catalog=data;renderZones();render();
+}catch{status.textContent='No se pudo cargar el catálogo. Volvé a intentar.';}
