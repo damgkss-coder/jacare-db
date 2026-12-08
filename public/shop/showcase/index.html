@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex,nofollow">
+<meta name="description" content="Explora el catálogo digital de JACARE SHOP.">
+<title>JACARE SHOP / Catálogo digital</title>
+<link rel="stylesheet" href="/shop/shop.css">
+<script type="module" src="/shop/shop.js"></script>
+</head>
+<body>
+<a class="skip" href="#catalogo">Ir al catálogo</a>
+<header class="bar">
+ <a class="wordmark" href="/shop"><img src="/logo.png" alt="" width="35" height="35"> JACARE <b>SHOP</b></a>
+ <a class="top-link" href="#catalogo">Catálogo <span aria-hidden="true">↘</span></a>
+</header>
+<main class="shell">
+ <section class="hero" aria-labelledby="hero-title">
+  <div class="hero-content">
+   <p class="signal"><span></span> PORTAL DIGITAL / JACARE</p>
+   <h1 id="hero-title">ACTIVÁ TU<br><em>MODO DIGITAL.</em></h1>
+   <p>Streaming, música, IA, juegos y más. Elegí un servicio y mirá sus modalidades en un solo lugar.</p>
+   <a class="cta" href="#catalogo">Explorar el catálogo <span aria-hidden="true">↘</span></a>
+  </div>
+  <div class="core" aria-hidden="true"><div class="core-ring"></div><div class="core-orbit"></div><img src="/logo.png" alt=""><span>JCR–01 / DIGITAL HUB</span></div>
+ </section>
+ <section class="catalog" id="catalogo" aria-labelledby="catalog-title">
+  <div class="section-cap"><div><p class="eyebrow">01 / DIRECTORIO</p><h2 id="catalog-title">Elegí tu zona</h2></div>
+  <label class="finder"><span>Buscar servicio</span><input id="search" type="search" placeholder="Netflix, Spotify, Canva…" autocomplete="off"></label></div>
+  <div class="zones" id="zones" role="group" aria-label="Filtrar por categoría"></div>
+  <div class="results"><span id="status" role="status">Cargando catálogo…</span><span>PREVIA · SIN COMPRAS</span></div>
+  <div class="cards" id="cards"></div>
+ </section>
+</main>
+<dialog id="detail" aria-labelledby="product-title">
+ <div class="detail-top"><p class="eyebrow">02 / FICHA DEL SERVICIO</p><form method="dialog"><button class="close" value="close" aria-label="Cerrar ficha">Cerrar <span aria-hidden="true">×</span></button></form></div>
+ <div id="product-art"></div><h2 id="product-title" tabindex="-1"></h2>
+ <p class="detail-intro">Combinaciones registradas. Los datos no informados se muestran como «Por confirmar».</p>
+ <div class="plan-filters" id="plan-filters"></div>
+ <p id="plan-status" class="subtle" role="status"></p><div id="plans" class="plans"></div>
+</dialog>
+<noscript><p class="shell">Activá JavaScript para ver el catálogo.</p></noscript>
+<footer class="shell"><b>JACARE SHOP</b><span>Catálogo sin precios. No confirma disponibilidad ni recibe pedidos.</span></footer>
+</body>
+</html>

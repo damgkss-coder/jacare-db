@@ -33,6 +33,19 @@ export class Store {
     const {rows:[r]}=await this.pool.query("SELECT data#>'{shop,listings}' AS listings, data->'inventory' AS inventory, data->'offers' AS offers, data->'providers' AS providers FROM workspace WHERE id=1");
     return r?Object.fromEntries(Object.entries(r).filter(([,v])=>v!==null)):{};
   }
+  async readShopShowcase(){
+    // The storefront never reads supplier credentials, stock, costs or notes.
+    const {rows:[r]}=await this.pool.query(`
+      SELECT
+        (SELECT jsonb_agg(to_jsonb(o)) FROM jsonb_to_recordset(COALESCE(data->'offers','[]')) AS
+         o(id text,"providerId" text, product text, variant text, guarantee text, unit text, duration text, archived boolean)) AS offers,
+        (SELECT jsonb_agg(to_jsonb(p)) FROM jsonb_to_recordset(COALESCE(data->'providers','[]')) AS
+         p(id text,archived boolean)) AS providers,
+        (SELECT jsonb_agg(to_jsonb(l)) FROM jsonb_to_recordset(COALESCE(data#>'{shop,listings}','[]')) AS
+         l("offerId" text, service text, variant text, guarantee text, "durationText" text)) AS listings
+      FROM workspace WHERE id=1`);
+    return r||{};
+  }
   async change(action, revision, fn, actor=null) {
     const c=await this.pool.connect();
     try {
@@ -107,6 +120,7 @@ export class MemoryStore {
     return {...s,operationCount:s.operations.length};
   }
   async readShopCatalog(){return structuredClone({listings:this.state.shop?.listings,inventory:this.state.inventory,offers:this.state.offers,providers:this.state.providers});}
+  async readShopShowcase(){return structuredClone({listings:this.state.shop?.listings,offers:this.state.offers,providers:this.state.providers});}
   async change(action,revision,fn,actor=null){const run=this.tail.then(async()=>{const next=structuredClone(this.state);if(revision!=null&&revision!==next.revision)throw Error('Los datos cambiaron.');const result=await fn(next);if(result?.duplicate)return result;next.revision++;this.state=next;return result||{ok:true};});this.tail=run.catch(()=>{});return run;}
   async operation(command,key,actor=null){return this.change('operation',null,s=>{const r=applyOperation(s,command,{id:randomUUID(),idempotencyKey:key,date:new Date().toISOString(),businessDate:today(),userId:actor?.id,userName:actor?.name});s.inventory=r.state.inventory||s.inventory||[];s.loans=r.state.loans||s.loans||[];s.financeBaseline=r.state.financeBaseline||s.financeBaseline||null;s.accounts=r.state.accounts||s.accounts||[];s.wallets=r.state.wallets;s.providers=r.state.providers;s.clients=r.state.clients||s.clients||[];s.operations=r.state.operations;return {ok:true,duplicate:r.duplicate,id:r.operation.id};},actor);}
   async allOperations(){return structuredClone(this.state.operations);}
