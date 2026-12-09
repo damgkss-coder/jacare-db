@@ -55,3 +55,43 @@ test('las rutas de pago ficticio permanecen cerradas fuera de la demo',async t=>
   assert.equal((await request('/api/shop/demo/order',{requestId:randomUUID(),productId:'producto-local'})).status,404);
   assert.equal((await request('/api/shop/demo/pay',{orderId:randomUUID()})).status,404);
 });
+
+test('proveedor ficticio: paga y entrega una sola vez, sin incluir el costo en la respuesta',async t=>{
+  const store=fixtures(),request=await start(t,store,true);
+  store.state.shop.listings[1].demoSupplierSku='sku-ficticio';
+  store.state.shop.demoSupplier=[{id:'sku-ficticio',stock:1,costCents:2600}];
+  const create=async()=>request('/api/shop/demo/order',{productId:'bajo-pedido',requestId:randomUUID()}).then(r=>r.json());
+  const a=await create(),b=await create();
+  assert.equal(a.status,'pending_payment');assert.equal(a.price,'49.00');
+  assert.doesNotMatch(JSON.stringify(a),/2600|sku-ficticio/);
+  const pay=orderId=>request('/api/shop/demo/pay',{orderId}).then(r=>r.json());
+  const results=await Promise.all([pay(a.id),pay(b.id),pay(a.id)]);
+  const winner=results.find(x=>x.status==='delivered');
+  assert.ok(winner);assert.match(winner.delivery,/^DEMO-/);
+  assert.ok(results.some(x=>x.status==='stock_unavailable'));
+  assert.deepEqual(await pay(winner.id),winner);
+  assert.equal(store.state.shop.demo.supplierOrders.length,1);
+  assert.equal(store.state.shop.demo.sales.length,1);
+  const catalogue=await (await request('/api/shop/catalog')).json();
+  assert.equal(catalogue.listings.find(x=>x.id==='bajo-pedido').availability,'unavailable');
+  assert.equal(store.state.inventory[0].slots[0].saleId,null);
+  assert.equal((await store.allOperations()).length,0);
+});
+
+test('proveedor ficticio: cambios de costo, fallas y cotizaciones vencidas no se entregan',async t=>{
+  const store=fixtures();
+  store.state.shop.listings[1].demoSupplierSku='sku-ficticio';
+  store.state.shop.demoSupplier=[{id:'sku-ficticio',stock:5,costCents:2600}];
+  const fixture=()=>store.state.shop.demoSupplier[0];
+  let clock=0;
+  const demo=createDemoCheckout(store,{now:()=>clock});
+  const create=()=>demo.order({productId:'bajo-pedido',requestId:randomUUID()});
+  const order=await create();fixture().costCents=2700;
+  assert.equal((await demo.pay({orderId:order.id})).status,'cost_changed');
+  const next=await create();fixture().hold=true;
+  assert.equal((await demo.pay({orderId:next.id})).status,'supplier_review');
+  fixture().hold=false;
+  const third=await create();clock+=10*60*1000;
+  assert.equal((await demo.pay({orderId:third.id})).status,'quote_expired');
+  assert.equal(fixture().stock,5);assert.equal(store.state.shop.demo.sales.length,0);
+});

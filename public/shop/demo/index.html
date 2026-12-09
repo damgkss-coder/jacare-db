@@ -11,32 +11,35 @@
 <body>
   <header class="top">
     <div class="brand"><img src="/logo.png" width="44" height="44" alt=""><span>JACARE <strong>SHOP</strong></span></div>
-    <a href="#selection">Mi selección</a>
+    <a href="#demo-checkout">Mi pedido</a>
   </header>
   <main>
     <section class="intro" aria-labelledby="shop-title">
-      <p class="kicker">CATÁLOGO DIGITAL</p>
-      <h1 id="shop-title">Encuentra tu próxima suscripción.</h1>
-      <p>Consulta planes y condiciones. Los productos bajo pedido requieren confirmar disponibilidad.</p>
+      <p class="kicker">CATÁLOGO DIGITAL · DEMO SIN COBROS</p>
+      <h1 id="shop-title">Elegí tu próximo plan.</h1>
+      <p>Conocé qué incluye cada plan, su duración y el precio final antes de decidir.</p>
     </section>
     <section aria-label="Explorar catálogo">
       <div class="filters">
         <label>Buscar<input id="search" type="search" placeholder="Servicio o plan"></label>
         <label>Categoría<select id="category"><option value="">Todas</option></select></label>
-        <label>Modalidad<select id="mode"><option value="">Todas</option><option value="stock">Stock propio</option><option value="on_request">Bajo pedido</option></select></label>
+        <label>Disponibilidad<select id="mode"><option value="">Todas</option><option value="stock">Disponibilidad inmediata</option><option value="on_request">Disponibilidad por confirmar</option></select></label>
       </div>
       <p class="status" id="status" role="status">Cargando catálogo…</p>
       <div id="catalog" class="catalog"></div>
     </section>
     <section id="selection" class="selection" aria-labelledby="selection-title">
-      <h2 id="selection-title">Mi selección</h2>
-      <p>Es una lista en esta página. No reserva stock, no genera pedidos y no acepta pagos.</p>
+      <h2 id="selection-title">Tu plan</h2>
+      <p>Elegí un plan para esta prueba. Agregarlo no genera ningún cobro.</p>
       <ul id="cart"></ul>
     </section>
     <section id="demo-checkout" class="selection" aria-labelledby="demo-checkout-title" hidden>
-      <h2 id="demo-checkout-title">Pedido de prueba</h2>
-      <p>Usa un producto ficticio con stock propio. Aquí no se cobra ni se contacta a ningún proveedor.</p>
-      <p id="demo-checkout-status" role="status">Añade un producto con stock propio a tu selección.</p>
+      <h2 id="demo-checkout-title" tabindex="-1">Tu pedido</h2>
+      <p>Prueba con productos ficticios. No ingreses tus datos ni hagas pagos reales.</p>
+      <ol id="order-progress" class="order-progress" aria-label="Progreso del pedido">
+        <li>Elegí tu plan</li><li>Pago de prueba</li><li>Entrega</li>
+      </ol>
+      <p id="demo-checkout-status" role="status">Elegí un plan para ver el resumen.</p>
       <div id="demo-checkout-actions" class="actions"></div>
     </section>
     <dialog id="details" aria-labelledby="details-title">
@@ -46,6 +49,6 @@
     </dialog>
     <noscript><p>Activa JavaScript para consultar el catálogo.</p></noscript>
   </main>
-  <footer>JACARE SHOP · Vista de catálogo</footer>
+  <footer>JACARE SHOP · Demostración para clientes · Sin pagos reales</footer>
 </body>
 </html>

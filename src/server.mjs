@@ -82,7 +82,7 @@ export function makeServer(store,config){
             return send(200,shopShowcase(references,{stockListings:publicShopCatalog(checkoutCatalog,today()).listings}));
           }
           const catalog=publicShopCatalog(await store.readShopCatalog(),today());
-          return send(200,shopPreview?previewShopCatalog(catalog):{...catalog,...(shopDemo?{demoCheckout:true}:{})});
+          return send(200,shopPreview?previewShopCatalog(catalog):shopDemo?{...shopDemo.project(catalog),demoCheckout:true}:catalog);
         }
         catch{return send(503,{error:'El catálogo no está disponible por el momento.'});}
       }
