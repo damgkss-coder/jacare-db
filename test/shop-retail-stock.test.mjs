@@ -86,3 +86,19 @@ test('PostgreSQL limita la lectura de stock a lotes ligados, sin credenciales ni
   assert.doesNotMatch(JSON.stringify(data),/PRIVATE_|OTHER_BATCH/);
  }finally{await db.close();}
 });
+
+test('vincula por modalidad exacta: Flujo TV y DGO Liga 1 Max',()=>{
+ const make=(service,variant,price,details={})=>({service,name:service,variant,price,durationText:'30 días',
+  currency:'BOB',mode:'stock',availability:'available',...details});
+ const flujo=make('Flujo TV','Acceso para 3 dispositivos','30');
+ const normal=make('DGO','Perfil Liga 1 Max no exclusivo','65');
+ const exclusivo=make('DGO','Perfil Liga 1 Max exclusivo','90');
+ const states=(stockListings,id)=>shopShowcase({}, {stockListings}).services.find(s=>s.id===id).plans.map(p=>p.availability);
+ assert.deepEqual(states([flujo],'flujo-tv'),['available']);
+ assert.deepEqual(states([{...flujo,variant:'Acceso para 2 dispositivos'}],'flujo-tv'),[undefined]);
+ assert.deepEqual(states([flujo,flujo],'flujo-tv'),[undefined]);
+ assert.deepEqual(states([normal,exclusivo],'directv'),['available','available']);
+ assert.deepEqual(states([{...normal,price:'90'},exclusivo],'directv'),[undefined,'available']);
+ assert.deepEqual(states([normal,{...exclusivo,durationText:'15 días'}],'directv'),['available',undefined]);
+ assert.deepEqual(states([normal,{...exclusivo,availability:'unavailable'}],'directv'),['available','unavailable']);
+});
