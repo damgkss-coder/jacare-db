@@ -4,11 +4,14 @@ const [search,zones,status,cards,detail,productArt,productTitle,filters,planStat
 const fold=s=>String(s).normalize('NFD').replace(/\p{M}+/gu,'').toLowerCase().trim();
 const make=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==null)e.textContent=text;if(cls)e.className=cls;return e;};
 let catalog, zone='', selected=null, opener=null;
-const symbols={video:'▷',music:'≋',ai:'✧',gaming:'⌘',creative:'◈',software:'⊞',learn:'◇',security:'⬡',social:'◎',bundles:'⊕'};
+const symbols={video:'▷',music:'≋',ai:'✧',gaming:'⌘',creative:'◈',software:'⊞',learn:'◇',security:'⬡',social:'◎',bundles:'⊕',sports:'◉',wellness:'♡'};
 const allowedTones=new Set(['red','blue','green','purple','orange','silver']);
 const condition={yes:'Con garantía',no:'Sin garantía',unknown:'Por confirmar'};
 const renewal={yes:'Renovable',no:'No renovable',unknown:'Por confirmar'};
-const duration=p=>p.unit==='life'?'De por vida':p.value&&p.unit?(p.value+' '+(p.unit==='m'?(p.value===1?'mes':'meses'):(p.value===1?'día':'días'))):'Por confirmar';
+const duration=p=>p.unit==='once'?'Pago único':p.unit==='life'?'De por vida':p.value&&p.unit?(p.value+' '+(p.unit==='m'?(p.value===1?'mes':'meses'):(p.value===1?'día':'días'))):'Por confirmar';
+const priceFmt=new Intl.NumberFormat('es-BO',{minimumFractionDigits:0,maximumFractionDigits:2});
+const hasPrice=p=>typeof p.priceBob==='number'&&Number.isFinite(p.priceBob)&&p.priceBob>0;
+const formatPrice=v=>'Bs '+priceFmt.format(v);
 const zoneName=id=>catalog.zones.find(z=>z.id===id)?.name||'Catálogo';
 function cover(service,large=false){
  const e=make('div',null,'cover '+(allowedTones.has(service.tone)?service.tone:'silver')+(large?' cover-large':''));
@@ -31,7 +34,10 @@ function render(){
  cards.replaceChildren(...matches.map(s=>{
    const b=make('button',null,'card');b.type='button';b.setAttribute('aria-label','Ver '+s.name);
    const caption=make('span',null,'card-caption'), text=make('span',null,'card-text');
-   text.append(make('strong',s.name),make('small',s.plans.length+' '+(s.plans.length===1?'opción':'opciones')));
+   const listed=s.plans.filter(hasPrice);
+   const amounts=[...new Set(listed.map(p=>p.priceBob))];
+   const hint=amounts.length===1&&listed.length===s.plans.length?formatPrice(amounts[0]):amounts.length?'Desde '+formatPrice(Math.min(...amounts)):'Consultar';
+   text.append(make('strong',s.name),make('small',hint,amounts.length?'card-price':null));
    const arrow=make('span','↗','arrow');arrow.setAttribute('aria-hidden','true');caption.append(text,arrow);
    b.append(cover(s),caption);b.addEventListener('click',()=>open(s,b));return b;
  }));
@@ -55,6 +61,7 @@ const filterFields=[
 ];
 function open(service,button){
  selected=service;opener=button;productTitle.textContent=service.name;productArt.replaceChildren(cover(service,true));filters.replaceChildren();
+ get('product-note').textContent=service.note||'Precios en bolivianos. Consultá disponibilidad antes de hacer un pedido.';
  for(const [label,read] of filterFields){
    const l=make('label',label), s=make('select',null);
    const opts=[...new Set(service.plans.map(read))];
@@ -70,6 +77,7 @@ function renderPlans(){
  plans.replaceChildren(...matches.map(p=>{
    const item=make('article',null,'plan');item.append(make('h3',p.type==='Por especificar'?'Tipo por especificar':p.type));
    if(p.tier)item.append(make('p',p.tier,'edition'));
+   item.append(make('p',hasPrice(p)?formatPrice(p.priceBob):'Consultar precio',hasPrice(p)?'plan-price':'plan-price unpriced'));
    const d=make('dl',null);
    for(const [key,value] of [['Duración',duration(p)],['Garantía',condition[p.warranty]],['Renovación',renewal[p.renewal]]]){
      const row=make('div',null);row.append(make('dt',key),make('dd',value||'Por confirmar'));d.append(row);
