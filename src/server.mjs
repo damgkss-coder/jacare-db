@@ -31,6 +31,7 @@ import { projectOfferAvailability } from './offer-availability.mjs';
 import { publicShopCatalog } from './shop.mjs';
 import { previewShopCatalog } from './shop-preview.mjs';
 import { shopShowcase } from './shop-showcase.mjs';
+import { STREAMZONE_ROUTE,checkStreamzoneWebhook,connectStreamzone,createStreamzoneRefresh,streamzoneWebhookUrl } from './streamzone.mjs';
 import { makeShopDrafts,saveShopListing,shopAdminView,validateRestoredShop } from './shop-admin.mjs';
 const shopFiles=new Map([['/shop',['shop/index.html','text/html; charset=utf-8']],['/shop/',['shop/index.html','text/html; charset=utf-8']],['/shop/shop.js',['shop/shop.js','text/javascript; charset=utf-8']],['/shop/shop.css',['shop/shop.css','text/css; charset=utf-8']]]);
 const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/shop-admin.js',['shop-admin.js','text/javascript; charset=utf-8']],['/account-messages.js',['account-messages.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/logo.png',['logo.png','image/png']]]);
@@ -39,6 +40,7 @@ files.set('/gemini-chat.css',['gemini-chat.css','text/css; charset=utf-8']);
 export function makeServer(store,config){
   const auth=createAuth({password:config.password,secret:config.secret,secure:config.origin.startsWith('https:'),adminUser:config.adminUser||'admin',adminDisplay:config.adminName||'Administrador',trustProxy:!!config.trustProxy,findUser:name=>store.getUserByUsername(name)});
   const authorizeCatalogScheduler=createCatalogSchedulerAuth({token:config.catalogSyncToken,githubEnabled:config.catalogSyncGithubEnabled===true});
+  const streamzone=createStreamzoneRefresh(store,config);
   const quote=createQuoteService(config.binanceFetch);const scans=new Map(),inboxRate={t:0,n:0};let aiBusy=false;
   const addInbox=({source,text,url='',title=''})=>{
     const body=String(text||'').trim().slice(0,12000);if(body.length<5)throw Error('El mensaje está vacío.');
@@ -95,6 +97,18 @@ export function makeServer(store,config){
         return send(200,await (p.endsWith('/order')?shopDemo.order(details):shopDemo.pay(details)));
       }
       if(!p.startsWith('/api/'))return send(404,{error:'Ruta no disponible.'});
+      if(p.startsWith(STREAMZONE_ROUTE)){
+        if(url.search||!checkStreamzoneWebhook(p,config))return send(404,{error:'Ruta no disponible.'});
+        if(req.method!=='POST'){res.setHeader('Allow','POST');return send(405,{error:'Método no permitido.'});}
+        if(Number(req.headers['content-length']||0)>16384)return send(413,{error:'Evento demasiado grande.'});
+        let size=0;const parts=[];
+        for await(const chunk of req){size+=chunk.length;if(size>16384)return send(413,{error:'Evento demasiado grande.'});parts.push(chunk);}
+        let event;
+        try{event=JSON.parse(Buffer.concat(parts)).event;}catch{return send(400,{error:'Evento inválido.'});}
+        const queued=['stock.status','price.updated'].includes(event);
+        if(queued)streamzone.queue();
+        return send(200,{ok:true,queued});
+      }
       if(p==='/api/internal/catalog-sync'){
         if(req.method!=='POST'){res.setHeader('Allow','POST');return send(405,{error:'Método no permitido.'});}
         if(req.headers.origin||req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'Solicitud externa bloqueada.'});
@@ -287,6 +301,15 @@ export function makeServer(store,config){
       if(p==='/api/users/active'&&mutation){
         const b=await body();if(typeof b.id!=='string')throw Error('Usuario no encontrado.');
         await store.updateUser(b.id,u=>({...u,active:b.active===true}));return send(200,{ok:true});
+      }
+      if(p==='/api/integrations/streamzone/setup'&&mutation){
+        const b=await body();
+        try{return send(200,await connectStreamzone(store,config,b.apiKey,me));}
+        catch(e){const type=catalogError(e);return send(type==='authentication'?401:type==='rate_limited'?429:400,{error:e.message});}
+      }
+      if(p==='/api/integrations/streamzone/status'&&req.method==='GET'){
+        const status=streamzone.status(await store.read());
+        return send(200,{...status,webhookUrl:status.connected?streamzoneWebhookUrl(config):null});
       }
       if(p==='/api/integrations/generic/save'&&mutation){
         const b=await body(),apiKey=String(b.apiKey||'').trim();
