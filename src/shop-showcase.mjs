@@ -188,7 +188,21 @@ const referencePlan=(type,value,unit)=>({type,tier:null,value,unit,warranty:'unk
 const pendingShortNetflix=[referencePlan('Perfil',15,'d'),referencePlan('Modalidad por confirmar',7,'d')];
 const period=p=>p.value===30&&p.unit==='d'?'1m':p.value==null?(p.unit||''):`${p.value}${p.unit}`;
 const samePlan=(a,b)=>a.type===b.type&&a.tier===b.tier&&period(a)===period(b);
-export function shopShowcase({offers,providers,listings}={}, {showRetail=true}={}){
+// Only an explicitly published, uniquely matching retail listing can establish stock.
+function stockFor(id, retail, listings){
+ if(id==='android-video-apps'||!retail.value||!retail.priceBob)return {};
+ const matches=listings.filter(l=>{
+  if(l.currency!=='BOB'||Number(l.price)!==retail.priceBob||identify(fold(l.service||l.name))?.id!==id)return false;
+  const projected=plan({product:l.name,variant:l.variant,durationText:l.durationText});
+  return samePlan(retail,projected);
+ });
+ if(matches.length!==1)return {};
+ const l=matches[0];
+ if(l.availability==='available'&&l.mode==='stock')return {availability:'available',delivery:'manual'};
+ if(l.availability==='unavailable')return {availability:'unavailable'};
+ return {};
+}
+export function shopShowcase({offers,providers,listings}={}, {showRetail=true,stockListings=[]}={}){
  const active=new Set((providers||[]).filter(x=>x&&!x.archived).map(x=>x.id));
  const found=new Map();
  const byListing=new Map((listings||[]).filter(x=>x?.offerId).map(x=>[x.offerId,x]));
@@ -216,7 +230,7 @@ export function shopShowcase({offers,providers,listings}={}, {showRetail=true}={
  }
  const rank=Object.fromEntries(accountTypes.map(([v],i)=>[v,i]));
  const services=[...found.values()].map(c=>{
-  const prices=showRetail?retailPlans(c.id):[];
+  const prices=showRetail?retailPlans(c.id).map(p=>({...p,...stockFor(c.id,p,stockListings)})):[];
   const references=showRetail&&noSupplierPlans.has(c.id)?[]:[...c.plans.values()].filter(p=>!prices.some(s=>samePlan(p,s))).sort((a,b)=>
   (rank[a.type]??999)-(rank[b.type]??999)||
   (a.value==null?Infinity:a.value*(a.unit==='m'?30:1))-(b.value==null?Infinity:b.value*(b.unit==='m'?30:1))||
