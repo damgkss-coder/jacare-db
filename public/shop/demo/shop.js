@@ -4,6 +4,13 @@ const [catalog, status, search, category, mode, cart, details, title, body] =
 const picked = new Map();
 let listings = [], loaded = false, demoEnabled = false;
 let demoOrder, demoRequest, demoBusy=false, demoError='';
+const doneMessage={
+  stock_unavailable:'Ya no queda stock. No se generó una venta ni se entregó un código.',
+  cost_changed:'Cambió el costo del proveedor. El pedido se detuvo sin cargo ni entrega.',
+  quote_expired:'Venció la cotización. Iniciá otra prueba para verificar de nuevo el stock.',
+  supplier_review:'El proveedor no confirmó la entrega. El pedido quedó para revisión, sin cargo ni código.',
+};
+const terminal=p=>p?.status==='delivered'||Object.hasOwn(doneMessage,p?.status);
 const availability = {available:'Stock propio',unavailable:'Sin stock propio',confirmation_required:'Bajo pedido · por confirmar'};
 const fold = value => String(value).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 const make = (tag,text,className) => {
@@ -66,7 +73,7 @@ async function demoAction(path, data){
     const result=await response.json();
     if(!response.ok)throw Error(result.error||'No se pudo completar la prueba.');
     demoOrder=result;
-    if(result.status==='delivered'||result.status==='stock_unavailable'){
+    if(terminal(result)){
       picked.delete(demoRequest.productId);
       renderCart();await readCatalog();render();
     }
@@ -79,11 +86,11 @@ function renderDemo(){
   const area=get('demo-checkout-actions'),message=get('demo-checkout-status');
   area.replaceChildren();
   const add=(label,action)=>{const el=button(label,action,'add');el.disabled=demoBusy;area.append(el);};
-  const product=[...picked.values()].find(p=>p.mode==='stock'&&p.availability==='available');
-  if(demoOrder?.status==='delivered'||demoOrder?.status==='stock_unavailable'){
+  const product=[...picked.values()].find(p=>p.availability!=='unavailable');
+  if(terminal(demoOrder)){
     message.textContent=demoOrder.status==='delivered'
       ? 'Pago simulado confirmado. Entrega: '+demoOrder.delivery+'. Venta ficticia registrada y stock actualizado.'
-      : 'Ya no queda stock. No se generó una venta ni se entregó un código.';
+      : doneMessage[demoOrder.status];
     add('Empezar otra prueba',()=>{demoOrder=null;demoRequest=null;demoError='';renderDemo();});
   }else if(demoOrder?.status==='pending_payment'){
     message.textContent='Pedido creado: '+demoOrder.name+' · '+price(demoOrder)+'. Pendiente de pago simulado.';
@@ -94,7 +101,7 @@ function renderDemo(){
       if(demoRequest?.productId!==product.id)demoRequest={productId:product.id,requestId:crypto.randomUUID()};
       return demoAction('order',demoRequest);
     });
-  }else message.textContent='Añade un producto con stock propio a tu selección.';
+  }else message.textContent='Añade un producto ficticio a tu selección.';
   if(demoError)message.textContent+=' '+demoError;
 }
 search.addEventListener('input',render);category.addEventListener('change',render);mode.addEventListener('change',render);
