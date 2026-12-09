@@ -189,11 +189,22 @@ const pendingShortNetflix=[referencePlan('Perfil',15,'d'),referencePlan('Modalid
 const period=p=>p.value===30&&p.unit==='d'?'1m':p.value==null?(p.unit||''):`${p.value}${p.unit}`;
 const samePlan=(a,b)=>a.type===b.type&&a.tier===b.tier&&period(a)===period(b);
 // Only an explicitly published, uniquely matching retail listing can establish stock.
+// Specialty plans require the exact editorial modality in the published listing.
+function ownStockPlan(id, listing){
+ const parsed=plan({product:listing.name,variant:listing.variant,durationText:listing.durationText});
+ const modality=fold(listing.variant).replace(/\s+/g,' ');
+ if(id==='flujo-tv'&&modality==='acceso para 3 dispositivos')return {...parsed,type:'Acceso para 3 dispositivos',tier:null};
+ if(id==='directv'){
+  if(modality==='perfil liga 1 max no exclusivo')return {...parsed,type:'Perfil',tier:'Liga 1 Max no exclusivo'};
+  if(modality==='perfil liga 1 max exclusivo')return {...parsed,type:'Perfil',tier:'Liga 1 Max exclusivo'};
+ }
+ return parsed;
+}
 function stockFor(id, retail, listings){
  if(id==='android-video-apps'||!retail.value||!retail.priceBob)return {};
  const matches=listings.filter(l=>{
   if(l.currency!=='BOB'||Number(l.price)!==retail.priceBob||identify(fold(l.service||l.name))?.id!==id)return false;
-  const projected=plan({product:l.name,variant:l.variant,durationText:l.durationText});
+  const projected=ownStockPlan(id,l);
   return samePlan(retail,projected);
  });
  if(matches.length!==1)return {};
