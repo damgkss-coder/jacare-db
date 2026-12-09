@@ -48,7 +48,9 @@ export function normalizeGenericProduct(raw,mapping,providerName){
  const link=field=>{if(!field)return '';try{return offerUrl(getPath(raw,field));}catch{return '';}};
  const description=clean(getPath(raw,mapping.description),1800);
  const notes=[id?providerName+' product ID: '+id:providerName+' product ID: not supplied',description?'Description: '+description:''].filter(Boolean).join(' | ');
- return {product:name,variant:id?'ID '+id.slice(0,147):'Por confirmar',guarantee:'Por confirmar',duration:null,unit:'pendiente',price,currency:validCurrency,priceLabel:price?'':'Precio pendiente o campo no reconocido',stock,seller:providerName,url:link(mapping.sourceUrl),purchaseUrl:link(mapping.purchaseUrl),availabilitySignal,profiles:null,devices:null,sourceId:id,description,notes};
+ const durationDays=mapping.durationDays?getPath(raw,mapping.durationDays):null;
+ const duration=Number.isSafeInteger(durationDays)&&durationDays>0&&durationDays<=3650?durationDays:null;
+ return {product:name,variant:id?'ID '+id.slice(0,147):'Por confirmar',guarantee:'Por confirmar',duration,unit:duration?'dias':'pendiente',price,currency:validCurrency,priceLabel:price?'':'Precio pendiente o campo no reconocido',stock,seller:providerName,url:link(mapping.sourceUrl),purchaseUrl:link(mapping.purchaseUrl),availabilitySignal,profiles:null,devices:null,sourceId:id,description,notes};
 }
 export function validateGenericConfig(input){
  const name=clean(input.name,80);if(!name)throw Error('Escribe el nombre del proveedor.');
@@ -68,7 +70,8 @@ export function validateGenericConfig(input){
   currency:field(input.mapCurrency??saved.currency,'currency'),
   ...(optional(input.mapSourceUrl??saved.sourceUrl)?{sourceUrl:optional(input.mapSourceUrl??saved.sourceUrl)}:{}),
   ...(optional(input.mapPurchaseUrl??saved.purchaseUrl)?{purchaseUrl:optional(input.mapPurchaseUrl??saved.purchaseUrl)}:{}),
-  ...(optional(input.mapAvailable??saved.available)?{available:optional(input.mapAvailable??saved.available)}:{})
+  ...(optional(input.mapAvailable??saved.available)?{available:optional(input.mapAvailable??saved.available)}:{}),
+  ...(optional(input.mapDurationDays??saved.durationDays)?{durationDays:optional(input.mapDurationDays??saved.durationDays)}:{})
  };
  if(!/^[A-Za-z0-9_.]+$/.test(productsPath)||Object.values(mapping).some(v=>!v))throw Error('Revisa las rutas de campos JSON; usa nombres separados por puntos.');
  return {name,baseUrl,productPath,balancePath,authMode,authName,productsPath,mapping};
