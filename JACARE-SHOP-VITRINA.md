@@ -1,7 +1,7 @@
-# Vitrina sin precios
+# Vitrina de consulta
 `PUBLIC_SHOP_SHOWCASE=true` en combinación con `PUBLIC_SHOP_PREVIEW=true`
 y `PUBLIC_SHOP_ENABLED=false` habilita la vitrina de consulta en `/shop`.
-No contiene carrito, precios, reserva, ventas, checkout, cobros ni WhatsApp.
+No contiene carrito, reserva, ventas, checkout, cobros ni WhatsApp.
 No cambia el catálogo de venta o los datos de ningún proveedor. El endpoint
 anónimo sirve únicamente nombres canónicos de servicios, categorías y
 combinaciones normalizadas y deduplicadas de las ofertas guardadas de
@@ -16,3 +16,13 @@ fuente de plazos es el dato registrado o una duración inequívoca en la oferta.
 Las portadas son SVG y tipografía del sitio, independientes de servicios de
 imágenes externos. Para volver a la vista previa anterior, desactivar
 `PUBLIC_SHOP_SHOWCASE` y desplegar.
+
+## Precios de la vitrina
+
+Los precios de venta en bolivianos salen exclusivamente de `src/shop-sale-prices.mjs`.
+No se calculan con los precios del distribuidor y no habilitan pedidos ni pagos.
+Los servicios y las variantes sin un monto editorial conservan la opción «Consultar».
+El catálogo combina los productos registrados e identificables con fichas editoriales
+de los servicios encontrados fuera del registro automático. No se vuelcan nombres crudos.
+Las dos fichas APK son referencias de aplicaciones de terceros, sin enlaces de descarga
+y sin presentarlas como cuentas oficiales.

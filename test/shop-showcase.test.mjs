@@ -23,7 +23,7 @@ const fixture={providers:[{id:'PRIVATE-PROVIDER',apiConnection:{secret:'TEST-SEC
  offer('CapCut Pro 20-30 Days'),offer('CapCut Pro 20 meses nonrenewable')
  ]};
 test('canonicaliza por servicio y expone solo combinaciones acotadas, sin datos internos',()=>{
- const out=shopShowcase(fixture), pick=id=>out.services.find(s=>s.id===id);
+ const out=shopShowcase(fixture,{showRetail:false}), pick=id=>out.services.find(s=>s.id===id);
  assert.deepEqual(pick('netflix').plans,[
    {type:'Perfil',tier:null,value:30,unit:'d',warranty:'yes',renewal:'no'},
    {type:'Cuenta completa',tier:null,value:2,unit:'m',warranty:'yes',renewal:'yes'},
@@ -38,7 +38,20 @@ test('canonicaliza por servicio y expone solo combinaciones acotadas, sin datos 
  assert.ok(pick('combo-disney-netflix'));assert.equal(pick('notion'),undefined);assert.equal(pick('steam'),undefined);assert.equal(pick('claude'),undefined);
  assert.doesNotMatch(JSON.stringify(out),/PRIVATE|BOB|42\.674|TEST-SECRET|example\.org|cookie|\bprice\b/i);
 });
-test('HTTP: la vitrina se activa solo en preview y no crea pedidos ni exfiltra precio',async t=>{
+test('Precios públicos editoriales, no mayoristas ni APK oficiales',()=>{
+ const out=shopShowcase(fixture), pick=id=>out.services.find(s=>s.id===id);
+ assert.deepEqual(pick('netflix').plans.map(({type,value,priceBob})=>[type,value,priceBob]),[['Perfil',1,45],['Cuenta completa',null,200],['Perfil',15,undefined],['Modalidad por confirmar',7,undefined]]);
+ assert.deepEqual(pick('flujo-tv').plans.map(p=>[p.type,p.value,p.priceBob]),[['Acceso para 3 dispositivos',1,30]]);
+ assert.deepEqual(pick('disney').plans.map(p=>p.priceBob),[25,40,140]);
+ assert.equal(pick('directv').zone,'sports');
+ assert.equal(pick('strava').zone,'wellness');
+ assert.equal(pick('canva').plans[0].priceBob,undefined);
+ const apk=pick('android-video-apps');
+ assert.deepEqual(apk.plans.map(p=>[p.unit,p.priceBob]),[['once',75],['once',95]]);
+ assert.match(apk.note,/no es una cuenta de Netflix ni una app oficial/);
+ assert.doesNotMatch(JSON.stringify(out),/PRIVATE|42\.674|TEST-SECRET|example\.org/);
+});
+test('HTTP: la vitrina se activa solo en preview y no crea pedidos ni exfiltra costos',async t=>{
  const store=new MemoryStore();
  Object.assign(store.state,fixture,{shop:{listings:[]}});const untouched=structuredClone(store.state);
  const cfg={origin:'http://127.0.0.1',secret:'synthetic-test-session-secret-123456',password:'synthetic-test-password-1234',shopPreview:true,shopShowcase:true};
@@ -67,17 +80,18 @@ test('UI: buscar, filtrar categorías, ficha aislada y filtros por combinaciones
    await import('../public/shop/showcase/shop.js');
    assert.ok(document.querySelectorAll('.card svg').length>5);
    click(document.querySelector('.zone[data-id="music"]'));
-   assert.equal(document.querySelectorAll('.card').length,2);
+   assert.equal(document.querySelectorAll('.card').length,3);
    assert.equal(document.querySelector('.zone[data-id="music"]').getAttribute('aria-pressed'),'true');
    click(document.querySelector('.zone[data-id=""]'));
    get('search').value='netflix';get('search').dispatchEvent(new Event('input'));
    click(document.querySelector('.card[aria-label="Ver Netflix"]'));
    assert.equal(get('detail').open,true);assert.equal(get('product-title').textContent,'Netflix');
    assert.equal(document.querySelectorAll('.plan').length,4);assert.doesNotMatch(get('detail').textContent,/Spotify|BOB|42\.674/);
+   assert.match(get('plans').textContent,/Bs 45.*Bs 200/);
    const select=document.querySelector('#plan-filters select');
    Object.defineProperty(select,'value',{value:'Perfil',configurable:true});
    select.dispatchEvent(new Event('change'));
-   assert.equal(document.querySelectorAll('.plan').length,1);assert.match(get('plans').textContent,/30 días.*Con garantía.*No renovable/);
+   assert.equal(document.querySelectorAll('.plan').length,2);assert.match(get('plans').textContent,/Bs 45.*1 mes.*Consultar precio.*15 días/);
  } finally {Object.assign(globalThis,original);}
 });
 

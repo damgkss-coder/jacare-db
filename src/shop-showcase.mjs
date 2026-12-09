@@ -1,5 +1,6 @@
 // Editorial allowlist, not a dump of distributor copy. Only canonical labels and
 // bounded, interpreted plan attributes leave the server; no costs, links, IDs or notes.
+import { retailPlans, retailServiceIds } from './shop-sale-prices.mjs';
 export const zones=[
  ['video','Streaming','Cine, series y TV','01'],
  ['music','Música y audio','Tu sonido, a otro nivel','02'],
@@ -10,7 +11,9 @@ export const zones=[
  ['learn','Educación y lectura','Aprende a tu ritmo','07'],
  ['security','Seguridad y VPN','Protege tu conexión','08'],
  ['social','Redes y comunicación','Conecta y colabora','09'],
- ['bundles','Combos','Varios servicios en un plan','10']
+ ['bundles','Combos','Varios servicios en un plan','10'],
+ ['sports','Deportes','Canales, ligas y competencias','11'],
+ ['wellness','Bienestar','Sueño, audios y actividad','12'],
 ].map(([id,name,tag,code])=>({id,name,tag,code}));
 const brands={
  video:[
@@ -19,7 +22,7 @@ const brands={
  ['prime','Prime Video','(?:amazon )?prime videos?|amazon prime','blue','PV'],
  ['crunchyroll','Crunchyroll','crunchyroll','orange','CR'],['apple-tv','Apple TV+','apple tv(?: plus|\\+)?','silver','TV+'],
  ['paramount','Paramount+','paramount(?: plus|\\+)?','blue','P+'],['peacock','Peacock','peacock','silver','PK'],
- ['vix','ViX','vix','orange','VX'],['directv','DIRECTV','directv|direc tv|dgo','blue','DTV'],
+ ['vix','ViX','vix','orange','VX'],['directv','DIRECTV GO','directv|direc tv|dgo','blue','DTV'],
  ['universal','Universal+','universal(?: plus|\\+)?','purple','U+'],['rakuten-viki','Rakuten Viki','(?:rakuten )?viki|viki rakuten','blue','V'],
  ['shahid','Shahid','shahid','green','SH'],['sonyliv','SonyLIV','sony ?liv','purple','SL'],
  ['zee5','ZEE5','zee ?5','purple','Z5'],['tele-latino','Tele Latino','tele ?latino','orange','TL'],
@@ -98,8 +101,19 @@ const brands={
  ['linkedin','LinkedIn','linked(?:in|ln)','blue','IN'],['vidiq','vidIQ','vidiq','green','IQ']
  ]
 };
-const registry=Object.entries(brands).flatMap(([zone,list])=>list.map(([id,name,aliases,tone,mark])=>({
- id,name,zone,tone,mark,pattern:new RegExp('(?:^|[^a-z0-9])(?:'+aliases+')(?=$|[^a-z0-9])','g'),
+const additional={
+ video:[['dramabox','DramaBox','drama ?box','purple','DB'],['xuper','Xuper TV','xuper ?tv','blue','X'],['ibo','IBO Player','ibo ?player','blue','IB'],['mubi','MUBI','mubi','blue','MU'],['plex','Plex','plex','orange','PX'],['clarovideo','Claro Video','claro video','red','CV']],
+ sports:[['dazn','DAZN','dazn','silver','DZ'],['f1tv','F1 TV','f1 ?tv','red','F1']],
+ wellness:[['calm','Calm','calm','blue','C'],['hallow','Hallow','hallow','purple','H'],['dailies','Dailies','dailies','orange','D'],['strava','Strava','strava','orange','ST']],
+ music:[['brainfm','Brain.fm','brain[ .]?fm','purple','BF']],
+ ai:[['jenny','Jenni AI','jenn[yi] ai','purple','JA'],['beautiful','Beautiful.ai','beautiful[ .]ai','purple','BA'],['arize','Arize','arize','orange','AR'],['muse','Muse AI','muse ai','purple','M']],
+ gaming:[['clash-of-clans','Clash of Clans','clash of clans','orange','COC'],['clash-royale','Clash Royale','clash royale','blue','CR'],['brawl-stars','Brawl Stars','brawl stars','purple','BS']],
+ creative:[['supercut','Supercut','supercut','purple','SC']],
+ software:[['n8n','n8n','n8n','orange','n8n'],['nitro-pdf','Nitro PDF','nitro pdf','orange','NP'],['s10','S10 Presupuestos','s10 presupuestos','blue','S10']],
+};
+const sports=new Set(['directv','espn','nba','mlb']);
+const registry=zones.flatMap(({id:zone})=>[...(brands[zone]||[]),...(additional[zone]||[])].map(([id,name,aliases,tone,mark])=>({
+ id,name,zone:sports.has(id)?'sports':zone,tone,mark,pattern:new RegExp('(?:^|[^a-z0-9])(?:'+aliases+')(?=$|[^a-z0-9])','g'),
 })));
 const fold=value=>String(value??'').slice(0,300).normalize('NFKD').replace(/\p{M}+/gu,'').toLowerCase();
 const excluded=/\b(?:cookies?|sessions?|otp|sms|bypass|adult|pornhub|onlyfans?|pre[ -]?made|ready[ -]?made|crack(?:ed)?|spam|olen|crack|cvv|card needed|stolen|rented number|lifetime method|autopay|groups? telegram|admin panel|panel (?:nuevo|admin|autodesk|canva)|proxy|gopay|upi|vcc|api tokens?|api keys?|api credits?|shared cookie|activation method|cracking|rent otp|config apk|vietnamese trial|telegram acc|clone facebook|business manager|test product|gmail|hotmail|outlook mail|free trial|sell groups)\b/;
@@ -111,7 +125,7 @@ function identify(text) {
  for(const h of hits) if(!positions.some(other=>h.start<other.end&&h.end>other.start))positions.push(h);
  const unique=[...new Map(positions.map(({b})=>[b.id,b])).values()];
  if(unique.length===1)return unique[0];
- if(unique.length>1&&unique.every(b=>['video','music'].includes(b.zone))&&/\b(?:combo|paquete|pack)\b/.test(text)){
+ if(unique.length>1&&unique.every(b=>['video','music','sports'].includes(b.zone))&&/\b(?:combo|paquete|pack)\b/.test(text)){
    const list=unique.slice().sort((a,b)=>a.id.localeCompare(b.id));
    return {id:'combo-'+list.map(x=>x.id).join('-'),name:list.map(x=>x.name).join(' + '),mark:'＋',tone:'purple',zone:'bundles'};
  }
@@ -164,7 +178,17 @@ function plan(raw){
   renewal:ternary(/\b(?:no renovable|non[ -]?renew(?:able|al)?|not renewable|sin renovacion)\b/g,/\b(?:renovable|renewable|se puede renovar)\b/,label)
  };
 }
-export function shopShowcase({offers,providers,listings}={}){
+const supplement=['dramabox','xuper','ibo','clarovideo','dazn','f1tv','calm','hallow','dailies','strava','nitro-pdf','s10','n8n'];
+const apkCard={
+ id:'android-video-apps',name:'APK de video para Android',mark:'APK',zone:'software',tone:'silver',
+ note:'Aplicación de terceros, no es una cuenta de Netflix ni una app oficial. Origen, permisos y disponibilidad por verificar. No hay descarga ni compra en esta vitrina.',
+};
+const noSupplierPlans=new Set(['netflix','flujo-tv']);
+const referencePlan=(type,value,unit)=>({type,tier:null,value,unit,warranty:'unknown',renewal:'unknown'});
+const pendingShortNetflix=[referencePlan('Perfil',15,'d'),referencePlan('Modalidad por confirmar',7,'d')];
+const period=p=>p.value===30&&p.unit==='d'?'1m':p.value==null?(p.unit||''):`${p.value}${p.unit}`;
+const samePlan=(a,b)=>a.type===b.type&&a.tier===b.tier&&period(a)===period(b);
+export function shopShowcase({offers,providers,listings}={}, {showRetail=true}={}){
  const active=new Set((providers||[]).filter(x=>x&&!x.archived).map(x=>x.id));
  const found=new Map();
  const byListing=new Map((listings||[]).filter(x=>x?.offerId).map(x=>[x.offerId,x]));
@@ -173,7 +197,7 @@ export function shopShowcase({offers,providers,listings}={}){
   const l=byListing.get(o.id);
   const text=fold(o.product)+' '+fold(l?.service&&l.service!==o.product?l.service:'');
   const v=fold(o.variant);
-  if(/https?:|www\./.test(text)||excluded.test(text)||(!/^\s*(?:canboso )?id\s+/.test(v)&&excluded.test(v)))continue;
+  if(/https?:|www\.|\bapk\b/.test(text)||excluded.test(text)||(!/^\s*(?:canboso )?id\s+/.test(v)&&(/\bapk\b/.test(v)||excluded.test(v))))continue;
   const brand=identify(text);if(!brand)continue;
   // Merge only structured editorial fields, never pass through supplier or listing text.
   const p=plan({...o,variant:l?.variant||o.variant,guarantee:l?.guarantee||o.guarantee,durationText:l?.durationText});
@@ -183,11 +207,24 @@ export function shopShowcase({offers,providers,listings}={}){
   }
   found.get(brand.id).plans.set(JSON.stringify(p),p);
  }
+ if(showRetail){
+  for(const id of [...retailServiceIds,...supplement]){
+   if(found.has(id))continue;
+   const source=id===apkCard.id?apkCard:registry.find(x=>x.id===id);
+   if(source){const {pattern,...card}=source;found.set(id,{...card,plans:new Map()});}
+  }
+ }
  const rank=Object.fromEntries(accountTypes.map(([v],i)=>[v,i]));
- const services=[...found.values()].map(c=>({...c,plans:[...c.plans.values()].sort((a,b)=>
+ const services=[...found.values()].map(c=>{
+  const prices=showRetail?retailPlans(c.id):[];
+  const references=showRetail&&noSupplierPlans.has(c.id)?[]:[...c.plans.values()].filter(p=>!prices.some(s=>samePlan(p,s))).sort((a,b)=>
   (rank[a.type]??999)-(rank[b.type]??999)||
   (a.value==null?Infinity:a.value*(a.unit==='m'?30:1))-(b.value==null?Infinity:b.value*(b.unit==='m'?30:1))||
-  (a.tier||'').localeCompare(b.tier||'','es')).slice(0,160)}))
+  (a.tier||'').localeCompare(b.tier||'','es'));
+  const pending=showRetail&&c.id==='netflix'?pendingShortNetflix:[];
+  const plans=[...prices,...pending,...references].slice(0,160);
+  return {...c,plans:plans.length?plans:[referencePlan('Acceso',null,null)]};
+ })
  .sort((a,b)=>zones.findIndex(z=>z.id===a.zone)-zones.findIndex(z=>z.id===b.zone)||a.name.localeCompare(b.name,'es'));
  return {mode:'showcase',zones:zones.filter(z=>services.some(s=>s.zone===z.id)),services};
 }
