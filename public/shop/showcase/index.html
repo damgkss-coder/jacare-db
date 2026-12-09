@@ -7,14 +7,14 @@
 <meta name="robots" content="noindex,nofollow">
 <meta name="description" content="Explora el catálogo digital de JACARE SHOP.">
 <title>JACARE SHOP / Catálogo digital</title>
-<link rel="stylesheet" href="/shop/shop.css?v=retail-1">
-<script type="module" src="/shop/shop.js?v=retail-1"></script>
+<link rel="stylesheet" href="/shop/shop.css?v=retail-2">
+<script type="module" src="/shop/shop.js?v=retail-2"></script>
 </head>
 <body>
 <a class="skip" href="#catalogo">Ir al catálogo</a>
 <header class="bar">
  <a class="wordmark" href="/shop"><img src="/logo.png" alt="" width="35" height="35"> JACARE <b>SHOP</b></a>
- <a class="top-link" href="#catalogo">Catálogo <span aria-hidden="true">↘</span></a>
+ <nav class="top-nav" aria-label="Principal"><a class="top-link" href="#catalogo">Catálogo</a><button class="cta" id="cart-open" type="button">Carrito <span id="cart-count">0</span></button></nav>
 </header>
 <main class="shell">
  <section class="hero" aria-labelledby="hero-title">
@@ -27,11 +27,13 @@
   <div class="core" aria-hidden="true"><div class="core-ring"></div><div class="core-orbit"></div><img src="/logo.png" alt=""><span>JCR–01 / DIGITAL HUB</span></div>
  </section>
  <section class="catalog" id="catalogo" aria-labelledby="catalog-title">
-  <div class="section-cap"><div><p class="eyebrow">01 / DIRECTORIO</p><h2 id="catalog-title">Elegí tu zona</h2></div>
+  <div class="section-cap"><div><p class="eyebrow">01 / DIRECTORIO</p><h2 id="catalog-title">Explorá los servicios</h2></div>
   <label class="finder"><span>Buscar servicio</span><input id="search" type="search" placeholder="Netflix, Spotify, Canva…" autocomplete="off"></label></div>
   <div class="zones" id="zones" role="group" aria-label="Filtrar por categoría"></div>
-  <div class="results"><span id="status" role="status">Cargando catálogo…</span><span>PREVIA · SIN COMPRAS</span></div>
+  <div class="catalog-tools"><label><input type="checkbox" id="in-stock"> Solo disponibles ahora</label><label>Entrega <select id="delivery"><option value="">Todas</option><option value="instant">Inmediata</option><option value="manual">Manual</option></select></label></div>
+  <div class="results"><span id="status" role="status">Cargando catálogo…</span><span>SIN COBROS EN LÍNEA</span></div>
   <div class="cards" id="cards"></div>
+  <nav id="pages" class="pages" aria-label="Páginas del catálogo"></nav>
  </section>
 </main>
 <dialog id="detail" aria-labelledby="product-title">
@@ -41,7 +43,17 @@
  <div class="plan-filters" id="plan-filters"></div>
  <p id="plan-status" class="subtle" role="status"></p><div id="plans" class="plans"></div>
 </dialog>
+<dialog id="cart-dialog" aria-labelledby="cart-title">
+ <div class="detail-top"><p class="eyebrow">03 / TU ELECCIÓN</p><form method="dialog"><button class="close" type="submit">Cerrar ×</button></form></div>
+ <h2 id="cart-title" tabindex="-1">Tu carrito</h2>
+ <p class="detail-intro">El carrito no reserva stock ni crea pedidos.</p>
+ <ul id="cart-items" class="cart-items"></ul>
+ <p id="cart-total" class="plan-price" aria-live="polite"></p>
+ <p class="detail-intro">El pago en línea aún no está habilitado. No te pediremos datos personales.</p>
+</dialog>
+<p id="cart-feedback" class="sr-only" role="status"></p>
+<div class="support-links" aria-label="Soporte de Jacare Store"><a class="top-link" href="https://t.me/Jacare_store" target="_blank" rel="noopener noreferrer">Telegram</a><a class="top-link" href="https://wa.me/59178335782" target="_blank" rel="noopener noreferrer">WhatsApp</a></div>
 <noscript><p class="shell">Activá JavaScript para ver el catálogo.</p></noscript>
-<footer class="shell"><b>JACARE SHOP</b><span>Precios en bolivianos. La vitrina no confirma stock ni recibe pagos.</span></footer>
+<footer class="shell"><b>JACARE SHOP</b><span>Precios en bolivianos. El carrito no toma pedidos ni recibe pagos.</span></footer>
 </body>
 </html>

@@ -33,6 +33,27 @@ export class Store {
     const {rows:[r]}=await this.pool.query("SELECT data#>'{shop,listings}' AS listings, data->'inventory' AS inventory, data->'offers' AS offers, data->'providers' AS providers FROM workspace WHERE id=1");
     return r?Object.fromEntries(Object.entries(r).filter(([,v])=>v!==null)):{};
   }
+  async readShopOwnStock(){
+    const {rows:[r]}=await this.pool.query(`
+      SELECT
+        (SELECT jsonb_agg(to_jsonb(l)) FROM jsonb_to_recordset(COALESCE(data#>'{shop,listings}','[]')) AS
+         l(id text, name text, service text, variant text, "durationText" text, price text, currency text,
+           mode text, published boolean, "inventoryIds" jsonb)
+         WHERE l.published IS TRUE AND l.mode='stock' AND l.currency='BOB') AS listings,
+        (SELECT jsonb_agg(jsonb_build_object('id',b.id,'purchasedAt',b."purchasedAt",'expiresAt',b."expiresAt",
+           'cancelled',b.cancelled,'slots',
+           (SELECT COALESCE(jsonb_agg(jsonb_build_object('reserved',COALESCE(s.reserved,false),'saleId',s."saleId")),'[]'::jsonb)
+            FROM jsonb_to_recordset(CASE jsonb_typeof(b.slots) WHEN 'array' THEN b.slots ELSE '[]'::jsonb END) AS s(reserved boolean,"saleId" text))))
+         FROM jsonb_to_recordset(COALESCE(data->'inventory','[]')) AS
+          b(id text,"purchasedAt" text,"expiresAt" text,cancelled boolean,slots jsonb)
+         WHERE EXISTS (
+          SELECT 1 FROM jsonb_to_recordset(COALESCE(data#>'{shop,listings}','[]')) AS
+            l(mode text,published boolean,currency text,"inventoryIds" jsonb)
+          WHERE l.published IS TRUE AND l.mode='stock' AND l.currency='BOB' AND l."inventoryIds" ? b.id
+         )) AS inventory
+      FROM workspace WHERE id=1`);
+    return r||{};
+  }
   async readShopShowcase(){
     // The storefront never reads supplier credentials, stock, costs or notes.
     const {rows:[r]}=await this.pool.query(`
@@ -120,6 +141,16 @@ export class MemoryStore {
     return {...s,operationCount:s.operations.length};
   }
   async readShopCatalog(){return structuredClone({listings:this.state.shop?.listings,inventory:this.state.inventory,offers:this.state.offers,providers:this.state.providers});}
+  async readShopOwnStock(){
+    const listings=(this.state.shop?.listings||[]).filter(l=>l.published===true&&l.mode==='stock'&&l.currency==='BOB');
+    const ids=new Set(listings.flatMap(l=>Array.isArray(l.inventoryIds)?l.inventoryIds:[]));
+    return {
+      listings:listings.map(({id,name,service,variant,durationText,price,currency,mode,published,inventoryIds})=>
+        ({id,name,service,variant,durationText,price,currency,mode,published,inventoryIds})),
+      inventory:(this.state.inventory||[]).filter(b=>ids.has(b.id)).map(({id,purchasedAt,expiresAt,cancelled,slots})=>
+        ({id,purchasedAt,expiresAt,cancelled,slots:Array.isArray(slots)?slots.filter(Boolean).map(({reserved,saleId})=>({reserved,saleId})):[]}))
+    };
+  }
   async readShopShowcase(){return structuredClone({listings:this.state.shop?.listings,offers:this.state.offers,providers:this.state.providers});}
   async change(action,revision,fn,actor=null){const run=this.tail.then(async()=>{const next=structuredClone(this.state);if(revision!=null&&revision!==next.revision)throw Error('Los datos cambiaron.');const result=await fn(next);if(result?.duplicate)return result;next.revision++;this.state=next;return result||{ok:true};});this.tail=run.catch(()=>{});return run;}
   async operation(command,key,actor=null){return this.change('operation',null,s=>{const r=applyOperation(s,command,{id:randomUUID(),idempotencyKey:key,date:new Date().toISOString(),businessDate:today(),userId:actor?.id,userName:actor?.name});s.inventory=r.state.inventory||s.inventory||[];s.loans=r.state.loans||s.loans||[];s.financeBaseline=r.state.financeBaseline||s.financeBaseline||null;s.accounts=r.state.accounts||s.accounts||[];s.wallets=r.state.wallets;s.providers=r.state.providers;s.clients=r.state.clients||s.clients||[];s.operations=r.state.operations;return {ok:true,duplicate:r.duplicate,id:r.operation.id};},actor);}

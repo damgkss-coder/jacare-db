@@ -77,7 +77,10 @@ export function makeServer(store,config){
         if(shopFiles.has(p)){const [file,type]=shopFiles.get(p),asset=showcase?file.replace('shop/','shop/showcase/'):shopDemo?file.replace('shop/','shop/demo/'):file;return send(200,await readFile(new URL('../public/'+asset,import.meta.url)),type);}
         if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'Solicitud externa bloqueada.'});
         try{
-          if(showcase)return send(200,shopShowcase(await store.readShopShowcase()));
+          if(showcase){
+            const [references, checkoutCatalog]=await Promise.all([store.readShopShowcase(),store.readShopOwnStock()]);
+            return send(200,shopShowcase(references,{stockListings:publicShopCatalog(checkoutCatalog,today()).listings}));
+          }
           const catalog=publicShopCatalog(await store.readShopCatalog(),today());
           return send(200,shopPreview?previewShopCatalog(catalog):{...catalog,...(shopDemo?{demoCheckout:true}:{})});
         }
