@@ -19,6 +19,8 @@ En Jacare ya están la vitrina con precios y la consulta de solo lectura de Stre
 
 `PORT=3000 node src/shop-demo.mjs` arranca el sitio local en `http://127.0.0.1:3000/shop`. Añadir **Estudio Creativo**, crear el pedido y confirmar el **pago simulado**. El proveedor ficticio asigna el único cupo, entrega un código DEMO y la ficha cambia a no disponible. Repetir la confirmación no genera otra venta.
 
+La interfaz de pruebas está pensada para quien compra para su uso: un plan, duración, total en bolivianos y tres pasos visibles (elegir, pagar, recibir). No muestra costos, margen, operadores, wallet mayorista ni registro de revendedor. El canal y los datos mínimos para entregar se definirán al activar el piloto; la demo no recopila datos personales. Un portal para distribuidores queda para otra etapa.
+
 Las pruebas también comprueban el último cupo con pedidos concurrentes, costo cambiado, proveedor pendiente y cotización vencida. Solo se usa memoria temporal. No se utiliza la clave de StreamZone, no se consulta o reserva inventario real, no se envían mensajes y no se llama a ningún banco. Las rutas simuladas permanecen fuera de producción.
 
 ## Puerta de salida a operación real
