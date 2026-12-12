@@ -13,6 +13,7 @@ test('only documented equivalent plans and denominated prices get compared',()=>
   const {dataset}=mergeSupplierComparison(null,payload(item(),sky({price:2.35,unit:'dias',duration:30}),sky({sourceId:'sku2',matchKey:'cuenta propia',price:4,currency:'PEN'}),sky({sourceId:'sku3',matchKey:''})));
   const out=supplierComparisonView(dataset);
   assert.equal(out.rows.length,3);
+  assert.equal(new Set(out.rows.map(r=>r.productTermKey)).size,1);
   const same=out.rows.find(r=>r.state==='both');
   assert.equal(same.tecno[0].priceBob,25.87);
   assert.equal(same.sky[0].priceBob,30.55);

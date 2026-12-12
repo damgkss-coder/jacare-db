@@ -12,10 +12,10 @@ function el(tag,text,cls){
   return n;
 }
 function line(parent,label,value){if(value){const p=el('div');p.append(el('strong',label+': '),document.createTextNode(value));parent.append(p);}}
-function vendor(key,list){
+function vendor(key,list,empty='No observado en los registros.'){
   const cell=el('section',null,'vendor');
   cell.append(el('h3',names[key]));
-  if(!list.length)cell.append(el('p','No observado en los registros.'));
+  if(!list.length)cell.append(el('p',empty));
   for(const offer of list){
     const box=el('div',null,'offer');
     const price=offer.price==null?'Sin precio documentado':num.format(offer.price)+' '+offer.currency+(offer.priceBob==null||offer.currency==='BOB'?'':' → Bs '+num.format(offer.priceBob));
@@ -37,13 +37,30 @@ function render(){
   const q=fold($('#query').value);
   const category=$('#category').value, match=$('#match').value;
   const chosen=data.rows.filter(r=>(!category||r.category===category)&&(!match||r.state===match)&&(!q||fold([r.product,r.variant,r.term,...r.tecno.concat(r.sky).flatMap(o=>[o.variant,o.description,o.seller])].join(' ')).includes(q)));
-  const max=Math.max(1,Math.ceil(chosen.length/pageSize));
+  const groups=new Map();
+  for(const r of chosen){
+    if(!groups.has(r.productTermKey))groups.set(r.productTermKey,[]);
+    groups.get(r.productTermKey).push(r);
+  }
+  const families=[...groups.values()];
+  const max=Math.max(1,Math.ceil(families.length/pageSize));
   page=Math.min(page,max);
-  $('#count').textContent=chosen.length+' variantes observadas';
-  const nodes=chosen.slice((page-1)*pageSize,page*pageSize).map(r=>{
-    const card=el('article');
-    card.append(el('h2',r.product+' · '+r.term),el('p',r.variant+' · '+r.category,'note'));
-    const vendors=el('div',null,'vendors');vendors.append(vendor('tecno',r.tecno),vendor('sky',r.sky));card.append(vendors);
+  $('#count').textContent=chosen.length+' variantes observadas · '+families.length+' grupos por producto y plazo';
+  const pair=(left,right,empty)=>{
+    const vendors=el('div',null,'vendors');vendors.append(vendor('tecno',left,empty),vendor('sky',right,empty));return vendors;
+  };
+  const nodes=families.slice((page-1)*pageSize,page*pageSize).map(list=>{
+    const [r]=list, card=el('article');
+    card.append(el('h2',r.product+' · '+r.term),el('p',r.category,'note'));
+    const confirmed=list.filter(x=>x.state==='both'), others=list.filter(x=>x.state!=='both');
+    for(const row of confirmed){
+      card.append(el('p','Coincidencia confirmada: '+row.variant,'tag'),pair(row.tecno,row.sky));
+    }
+    if(others.length){
+      const left=others.flatMap(x=>x.tecno), right=others.flatMap(x=>x.sky);
+      card.append(el('p',left.length&&right.length?'Alternativas · equivalencia no confirmada':'Variantes sin equivalente confirmado','note'));
+      card.append(pair(left,right,confirmed.length?'Sin otra variante comparable registrada.':undefined));
+    }
     return card;
   });
   $('#rows').replaceChildren(...(nodes.length?nodes:[el('p','No hay registros que coincidan con estos filtros.')]));

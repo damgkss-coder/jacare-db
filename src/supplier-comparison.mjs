@@ -80,7 +80,9 @@ export function supplierComparisonView(dataset){
     const k = o.matchKey && o.unit!=='pendiente'
       ? JSON.stringify([norm(o.product),o.unit==='dias'&&o.duration===30?'meses':o.unit,o.unit==='dias'&&o.duration===30?1:o.duration,norm(o.matchKey)])
       : JSON.stringify([o.supplier,o.sourceId]);
-    if(!rows.has(k))rows.set(k,{key:k,product:o.product,category:o.category,variant:o.variant,unit:o.unit,duration:o.duration,tecno:[],sky:[]});
+    const month = o.unit==='dias' && o.duration===30;
+    const productTermKey = JSON.stringify([norm(o.product),month?'meses':o.unit,month?1:o.duration]);
+    if(!rows.has(k))rows.set(k,{key:k,productTermKey,product:o.product,category:o.category,variant:o.variant,unit:month?'meses':o.unit,duration:month?1:o.duration,tecno:[],sky:[]});
     const group=rows.get(k);
     group[o.supplier].push({...o,priceBob:convert(o.price,o.currency),detail});
     const summary=stats[o.supplier];summary.offers++;if(detail)summary.detail++;if(o.observedAt && (!summary.latest||summary.latest<o.observedAt))summary.latest=o.observedAt;
