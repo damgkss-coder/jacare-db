@@ -28,6 +28,10 @@ export class Store {
       await c.query('COMMIT');return {...r.data,revision:Number(r.revision),operations:rows.map(r=>r.data),operationCount:count.total};
     }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
   }
+  async readSupplierComparison(){
+    const {rows:[r]}=await this.pool.query("SELECT data->'supplierComparison' AS dataset FROM workspace WHERE id=1");
+    return r?.dataset||null;
+  }
   async readShopCatalog(){
     // Una lectura coherente de las dos piezas necesarias, sin consultar operaciones, clientes ni credenciales.
     const {rows:[r]}=await this.pool.query("SELECT data#>'{shop,listings}' AS listings, data->'inventory' AS inventory, data->'offers' AS offers, data->'providers' AS providers FROM workspace WHERE id=1");
@@ -140,6 +144,7 @@ export class MemoryStore {
     if(userId){const mine=new Set(s.operations.filter(o=>o.userId===userId).map(o=>o.id));s.operations=s.operations.filter(o=>mine.has(o.id)||mine.has(o.reverses));}
     return {...s,operationCount:s.operations.length};
   }
+  async readSupplierComparison(){return structuredClone(this.state.supplierComparison||null);}
   async readShopCatalog(){return structuredClone({listings:this.state.shop?.listings,inventory:this.state.inventory,offers:this.state.offers,providers:this.state.providers});}
   async readShopOwnStock(){
     const listings=(this.state.shop?.listings||[]).filter(l=>l.published===true&&l.mode==='stock'&&l.currency==='BOB');
