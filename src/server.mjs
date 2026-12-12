@@ -1,3 +1,4 @@
+import {mergeSupplierComparison,supplierComparisonView} from './supplier-comparison.mjs';
 import {checkOfferUrl,linkView} from './offer-links.mjs';
 import {saveAccount,publicAccount,unseal} from './accounts.mjs';
 import {syncSaleAccounts} from './account-model.mjs';
@@ -35,6 +36,8 @@ import { STREAMZONE_ROUTE,checkStreamzoneWebhook,connectStreamzone,createStreamz
 import { makeShopDrafts,saveShopListing,shopAdminView,validateRestoredShop } from './shop-admin.mjs';
 const shopFiles=new Map([['/shop',['shop/index.html','text/html; charset=utf-8']],['/shop/',['shop/index.html','text/html; charset=utf-8']],['/shop/shop.js',['shop/shop.js','text/javascript; charset=utf-8']],['/shop/shop.css',['shop/shop.css','text/css; charset=utf-8']]]);
 const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/shop-admin.js',['shop-admin.js','text/javascript; charset=utf-8']],['/account-messages.js',['account-messages.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/logo.png',['logo.png','image/png']]]);
+files.set('/supplier-comparison.js',['supplier-comparison.js','text/javascript; charset=utf-8']);
+files.set('/supplier-comparison.css',['supplier-comparison.css','text/css; charset=utf-8']);
 files.set('/gemini-chat.js',['gemini-chat.js','text/javascript; charset=utf-8']);
 files.set('/gemini-chat.css',['gemini-chat.css','text/css; charset=utf-8']);
 export function makeServer(store,config){
@@ -167,6 +170,20 @@ export function makeServer(store,config){
       if(p==='/api/logout'&&mutation){res.setHeader('Set-Cookie',auth.logout());return send(200,{ok:true});}
       // Los vendedores solo pueden usar estas rutas; el resto es del usuario madre.
       if(!admin&&!['/api/state','/api/report','/api/binance','/api/operation','/api/config','/api/accounts/save','/api/accounts/secret','/api/password'].includes(p))return forbid();
+      if(p==='/api/supplier-comparison/view'&&req.method==='GET'){
+        res.setHeader('X-Robots-Tag','noindex, nofollow');
+        return send(200,await readFile(new URL('../public/supplier-comparison.html',import.meta.url)),'text/html; charset=utf-8');
+      }
+      if(p==='/api/supplier-comparison'&&req.method==='GET')return send(200,supplierComparisonView(await store.readSupplierComparison()));
+      if(p==='/api/supplier-comparison'&&mutation){
+        const payload=await body();
+        const result=await store.change('supplier-comparison:import',null,state=>{
+          const {dataset,inserted,updated,stale}=mergeSupplierComparison(state.supplierComparison,payload);
+          state.supplierComparison=dataset;
+          return {ok:true,inserted,updated,stale};
+        },me);
+        return send(200,result);
+      }
       if(p==='/api/binance'&&req.method==='GET')return send(200,await quote());
       if(p==='/api/state'&&req.method==='GET'){
         const s=scopeState(me,await store.read(admin?null:me.id));
@@ -181,6 +198,7 @@ export function makeServer(store,config){
             .map(offer=>({...offer,links:linkView(offer,providersById.get(offer.providerId)?.url)}));
         }
         delete s.shop;
+        delete s.supplierComparison;
         const users=admin?(await store.listUsers()).map(u=>({id:u.id,name:u.name,username:u.username,active:u.active!==false})):[];
         return send(200,{...s,providers:providerView,accounts:(s.accounts||[]).map(publicAccount),me:{id:me.id,username:me.username,name:me.name,role:me.role},users,version:'4.9.0',demo:!!config.demo,aiEnabled:admin&&!!(config.aiEnabled&&config.apiKey),integrations:admin?{telegramBot:!!(config.telegramToken&&config.telegramSecret&&config.telegramOwnerId),extension:!!config.importToken,canboso:canbosoConfigured,canbosoUpdatedAt,genericProviders}:{}});
       }

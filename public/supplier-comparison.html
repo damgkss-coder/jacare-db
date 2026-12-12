@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
+  <title>Comparador de proveedores | Jacare Store</title>
+  <link rel="stylesheet" href="/supplier-comparison.css"><script type="module" src="/supplier-comparison.js"></script>
+</head>
+<body><main>
+  <a href="/">← Volver a Jacare Store</a>
+  <header><p class="tag">JACARE STORE / ADMINISTRACIÓN</p><h1>Comparador de proveedores</h1><p>Tecno Streaming y SkyStreaming. Costos internos, no precios de venta.</p></header>
+  <p id="status" role="status">Cargando catálogo guardado…</p>
+  <p id="coverage"></p>
+  <p class="note">Referencia: 1 USD o USDT × 13 = Bs. Se conserva la moneda original. «No observado» no significa que el proveedor no lo venda. La fecha corresponde a la revisión registrada, no a stock en vivo.</p>
+  <section class="filters" aria-label="Filtros de catálogo">
+    <label>Buscar<input id="query" type="search" placeholder="Spotify, Disney, cuenta propia…"></label>
+    <label>Categoría<select id="category"><option value="">Todas</option></select></label>
+    <label>Coincidencia<select id="match"><option value="">Todas las ofertas</option><option value="both">Misma variante en ambos</option><option value="tecno">Solo observada en Tecno</option><option value="sky">Solo observada en Sky</option></select></label>
+  </section>
+  <p id="count"></p>
+  <div id="rows" class="results"></div>
+  <nav aria-label="Páginas de resultados"><button id="prev" type="button">Anterior</button><span id="page"></span><button id="next" type="button">Siguiente</button></nav>
+  <details class="import"><summary>Importar o actualizar observaciones</summary>
+    <p>Selecciona un JSON v1. La importación actualiza por proveedor e ID de oferta; no realiza compras, no borra ofertas ausentes en el archivo y no actualiza inventario.</p>
+    <form id="import"><label>Archivo JSON<input id="file" type="file" accept=".json,application/json" required></label><button type="submit">Importar</button></form>
+    <p id="import-status" role="status"></p>
+  </details>
+</main></body></html>
