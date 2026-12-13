@@ -31,7 +31,7 @@ import { projectOfferAvailability } from './offer-availability.mjs';
 import { publicShopCatalog } from './shop.mjs';
 import { previewShopCatalog } from './shop-preview.mjs';
 import { shopShowcase,quoteLines,sanitizePromo } from './shop-showcase.mjs';
-import { STREAMZONE_ROUTE,checkStreamzoneWebhook,connectStreamzone,createStreamzoneRefresh,streamzoneWebhookUrl } from './streamzone.mjs';
+import { STREAMZONE_ROUTE,checkStreamzoneWebhook,connectStreamzone,probeStreamzoneCatalog,createStreamzoneRefresh,streamzoneWebhookUrl } from './streamzone.mjs';
 import { makeShopDrafts,saveShopListing,shopAdminView,validateRestoredShop } from './shop-admin.mjs';
 const shopFiles=new Map([['/shop',['shop/index.html','text/html; charset=utf-8']],['/shop/',['shop/index.html','text/html; charset=utf-8']],['/shop/shop.js',['shop/shop.js','text/javascript; charset=utf-8']],['/shop/shop.css',['shop/shop.css','text/css; charset=utf-8']]]);
 const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/shop-admin.js',['shop-admin.js','text/javascript; charset=utf-8']],['/account-messages.js',['account-messages.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/logo.png',['logo.png','image/png']]]);
@@ -142,7 +142,12 @@ export function makeServer(store,config){
           return send(400,{error:'La sincronización no admite parámetros ni cuerpo.'});
         try{
           if(!await authorizeCatalogScheduler(req.headers.authorization))return send(401,{error:'No autorizado.'});
-          const result=await runCatalogScheduler(store,config);
+          const result=config.catalogSyncStreamzoneProbe===true
+            ?await probeStreamzoneCatalog(store,config):await runCatalogScheduler(store,config);
+          if(config.catalogSyncStreamzoneProbe===true){
+            const [r]=result.providers;
+            console.info('Catalog probe: StreamZone '+JSON.stringify({status:r.status,products:r.products,withQuantity:r.withQuantity}));
+          }
           return send(200,{ok:result.ok,providers:result.providers});
         }catch{
           return send(503,{error:'No se pudo completar la sincronización del catálogo.'});
@@ -540,7 +545,7 @@ export async function start(){
   const pool=new pg.Pool({connectionString:u.href,ssl:{rejectUnauthorized:true},max:3,idleTimeoutMillis:15000,connectionTimeoutMillis:15000});
   pool.on('error',()=>console.error('Conexión de base de datos interrumpida.'));
   const store=new Store(pool);await store.init();
-  const server=makeServer(store,{origin,catalogSyncToken:process.env.CATALOG_SYNC_TOKEN||'',catalogSyncGithubEnabled:process.env.CATALOG_SYNC_GITHUB_ENABLED==='true',shopCacheMs:Number.isFinite(Number(process.env.SHOP_CACHE_MS))&&process.env.SHOP_CACHE_MS!==undefined?Number(process.env.SHOP_CACHE_MS):30000,shopEnabled:process.env.PUBLIC_SHOP_ENABLED==='true',shopPreview:process.env.PUBLIC_SHOP_PREVIEW==='true',shopShowcase:process.env.PUBLIC_SHOP_SHOWCASE==='true',password:process.env.ADMIN_PASSWORD,adminUser:(process.env.ADMIN_USER||'admin').trim().toLowerCase(),adminName:process.env.ADMIN_NAME||'Administrador',trustProxy:process.env.TRUST_PROXY==='true',importToken:(process.env.IMPORT_TOKEN||'').length>=32?process.env.IMPORT_TOKEN:'',telegramToken:process.env.TELEGRAM_BOT_TOKEN||'',telegramSecret:(process.env.TELEGRAM_WEBHOOK_SECRET||'').length>=24?process.env.TELEGRAM_WEBHOOK_SECRET:'',telegramOwnerId:process.env.TELEGRAM_OWNER_ID||'',secret:process.env.SESSION_SECRET,apiKey:process.env.GEMINI_API_KEY,canbosoApiKey:process.env.CANBOSO_API_KEY||'',canbosoBaseUrl:process.env.CANBOSO_API_BASE_URL||'https://canboso.com',model:process.env.GEMINI_MODEL||'gemini-3.1-flash-lite',aiEnabled:process.env.GEMINI_ENABLED==='true',aiLimit:Math.min(100,Math.max(1,Number(process.env.AI_DAILY_LIMIT)||20))});
+  const server=makeServer(store,{origin,catalogSyncToken:process.env.CATALOG_SYNC_TOKEN||'',catalogSyncGithubEnabled:process.env.CATALOG_SYNC_GITHUB_ENABLED==='true',catalogSyncStreamzoneProbe:process.env.CATALOG_SYNC_STREAMZONE_PROBE==='true',shopCacheMs:Number.isFinite(Number(process.env.SHOP_CACHE_MS))&&process.env.SHOP_CACHE_MS!==undefined?Number(process.env.SHOP_CACHE_MS):30000,shopEnabled:process.env.PUBLIC_SHOP_ENABLED==='true',shopPreview:process.env.PUBLIC_SHOP_PREVIEW==='true',shopShowcase:process.env.PUBLIC_SHOP_SHOWCASE==='true',password:process.env.ADMIN_PASSWORD,adminUser:(process.env.ADMIN_USER||'admin').trim().toLowerCase(),adminName:process.env.ADMIN_NAME||'Administrador',trustProxy:process.env.TRUST_PROXY==='true',importToken:(process.env.IMPORT_TOKEN||'').length>=32?process.env.IMPORT_TOKEN:'',telegramToken:process.env.TELEGRAM_BOT_TOKEN||'',telegramSecret:(process.env.TELEGRAM_WEBHOOK_SECRET||'').length>=24?process.env.TELEGRAM_WEBHOOK_SECRET:'',telegramOwnerId:process.env.TELEGRAM_OWNER_ID||'',secret:process.env.SESSION_SECRET,apiKey:process.env.GEMINI_API_KEY,canbosoApiKey:process.env.CANBOSO_API_KEY||'',canbosoBaseUrl:process.env.CANBOSO_API_BASE_URL||'https://canboso.com',model:process.env.GEMINI_MODEL||'gemini-3.1-flash-lite',aiEnabled:process.env.GEMINI_ENABLED==='true',aiLimit:Math.min(100,Math.max(1,Number(process.env.AI_DAILY_LIMIT)||20))});
   server.listen(Number(process.env.PORT)||3000,'0.0.0.0',()=>console.log('JACARE STORE listo.'));
   const shutdown=()=>server.close(()=>pool.end().finally(()=>process.exit(0)));process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
   return server;

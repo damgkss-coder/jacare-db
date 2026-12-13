@@ -6,6 +6,10 @@ const repo = 'damgkss-coder/jacare-db';
 const repoId = '1426178930';
 const ownerId = '345002704';
 const ref = 'refs/heads/main';
+const subjects = new Set([
+  `repo:${repo}:ref:${ref}`,
+  `repo:damgkss-coder@${ownerId}/jacare-db@${repoId}:ref:${ref}`,
+]);
 const workflow = repo + '/.github/workflows/catalog-sync.yml@' + ref;
 const b64 = /^[A-Za-z0-9_-]+$/;
 
@@ -21,7 +25,7 @@ function trustedClaims(claims, now) {
     claims.repository === repo && claims.repository_id === repoId &&
     claims.repository_owner_id === ownerId && claims.ref === ref &&
     claims.workflow_ref === workflow &&
-    claims.sub === `repo:${repo}:ref:${ref}` &&
+    subjects.has(claims.sub) &&
     ['schedule', 'workflow_dispatch'].includes(claims.event_name) &&
     [claims.iat, claims.nbf, claims.exp].every(Number.isSafeInteger) &&
     claims.iat >= now - 660 && claims.iat <= now + 30 &&
