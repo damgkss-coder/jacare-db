@@ -37,7 +37,8 @@ export function publicShopCatalog({listings,inventory,offers,providers}={}, date
     const name=clean(entry.name,120),price=String(entry.price??'');
     if (!name || !isValidRetailPrice(price)) continue;
     const batches=Array.isArray(entry.inventoryIds) ? new Set(entry.inventoryIds) : new Set();
-    const available=entry.mode==='stock' && [...batches].some(id=>(stock.get(id)||0)>0);
+    const units=entry.mode==='stock'?[...batches].reduce((sum,id)=>sum+(stock.get(id)||0),0):0;
+    const available=entry.mode==='stock' && units>0;
     const offer=entry.offerId&&byId.get(entry.offerId),provider=offer&&byProvider.get(offer.providerId);
     if(entry.mode==='on_request'&&entry.offerId&&(!offer||offer.archived||!provider||provider.archived))continue;
     const supplierState=entry.mode==='on_request'&&entry.offerId?shopOfferState(offer,provider,now):null;
@@ -45,6 +46,7 @@ export function publicShopCatalog({listings,inventory,offers,providers}={}, date
     found.push({id:entry.id,name,category:clean(entry.category,60)||'Otros',variant:clean(entry.variant,90),
       description:clean(entry.description,1000),price,currency:entry.currency,mode:entry.mode,
       availability:entry.mode==='on_request'&&supplierState!=='empty'?'confirmation_required':available?'available':'unavailable',
+      ...(entry.mode==='stock'?{units:Math.min(units,20)}:{}),
       ...(entry.service?{service:clean(entry.service,120)}:{}),
       ...(entry.durationText?{durationText:clean(entry.durationText,80)}:{}),
       ...(entry.guarantee?{guarantee:clean(entry.guarantee,150)}:{})});

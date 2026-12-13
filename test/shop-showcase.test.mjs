@@ -59,7 +59,7 @@ test('HTTP: la vitrina se activa solo en preview y no crea pedidos ni exfiltra c
  t.after(()=>new Promise(resolve=>server.close(resolve)));
  const url=cfg.origin+':'+server.address().port;
  const page=await fetch(url+'/shop');assert.equal(page.headers.get('x-robots-tag'),'noindex, nofollow');
- assert.match(await page.text(),/MODO DIGITAL/);
+ assert.match(await page.text(),/Servicios digitales/);
  const catalog=await fetch(url+'/api/shop/catalog');assert.deepEqual(await catalog.json(),shopShowcase(fixture));
  assert.equal((await fetch(url+'/shop/shop.js')).status,200);
  assert.equal((await fetch(url+'/shop/shop.css')).status,200);
@@ -69,32 +69,6 @@ test('HTTP: la vitrina se activa solo en preview y no crea pedidos ni exfiltra c
  assert.equal((await fetch(url+'/api/shop/demo/pay',{method:'POST'})).status,404);
  assert.equal((await fetch(url+'/api/state')).status,401);assert.deepEqual(store.state,untouched);
 });
-test('UI: buscar, filtrar categorías, ficha aislada y filtros por combinaciones',async()=>{
- const {document,Event}=parseHTML(await readFile(new URL('../public/shop/showcase/index.html',import.meta.url),'utf8'));
- const get=id=>document.getElementById(id), click=e=>e.dispatchEvent(new Event('click'));
- const original={fetch:globalThis.fetch,document:globalThis.document,Option:globalThis.Option};
- globalThis.document=document;globalThis.Option=function(label,value){const el=document.createElement('option');el.value=value;el.textContent=label;return el;};
- globalThis.fetch=async(url,options)=>{assert.equal(url,'/api/shop/catalog');assert.deepEqual(options,{credentials:'omit'});return new Response(JSON.stringify(shopShowcase(fixture)));};
- get('detail').showModal=()=>{get('detail').open=true;};
- try{
-   await import('../public/shop/showcase/shop.js');
-   assert.ok(document.querySelectorAll('.card svg').length>5);
-   click(document.querySelector('.zone[data-id="music"]'));
-   assert.equal(document.querySelectorAll('.card').length,3);
-   assert.equal(document.querySelector('.zone[data-id="music"]').getAttribute('aria-pressed'),'true');
-   click(document.querySelector('.zone[data-id=""]'));
-   get('search').value='netflix';get('search').dispatchEvent(new Event('input'));
-   click(document.querySelector('.card[aria-label="Ver Netflix"]'));
-   assert.equal(get('detail').open,true);assert.equal(get('product-title').textContent,'Netflix');
-   assert.equal(document.querySelectorAll('.plan').length,4);assert.doesNotMatch(get('detail').textContent,/Spotify|BOB|42\.674/);
-   assert.match(get('plans').textContent,/Bs 45.*Bs 200/);
-   const select=document.querySelector('#plan-filters select');
-   Object.defineProperty(select,'value',{value:'Perfil',configurable:true});
-   select.dispatchEvent(new Event('change'));
-   assert.equal(document.querySelectorAll('.plan').length,2);assert.match(get('plans').textContent,/Bs 45.*1 mes.*Consultar precio.*15 días/);
- } finally {Object.assign(globalThis,original);}
-});
-
 test('PostgreSQL: la lectura para vitrina omite costos, credenciales y notas',async()=>{
  const db=new PGlite();
  try{

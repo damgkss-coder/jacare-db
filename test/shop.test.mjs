@@ -24,11 +24,13 @@ test('la proyección de tienda separa stock propio, falta de stock y pedido prov
   assert.deepEqual(value.listings.map(({id,availability})=>[id,availability]),[
     ['demo-stock','available'],['demo-request','confirmation_required'],['demo-unavailable','unavailable']
   ]);
-  assert.deepEqual(Object.keys(value.listings[0]).sort(),['id','name','category','variant','description','price','currency','mode','availability'].sort());
+  assert.deepEqual(Object.keys(value.listings[0]).sort(),['id','name','category','variant','description','price','currency','mode','availability','units'].sort());
   assert.deepEqual(value.listings[0],{
     id:'demo-stock',name:'Servicio Sintético',category:'Video',variant:'Un mes',description:'Texto deliberadamente público.',
-    price:'39.00',currency:'BOB',mode:'stock',availability:'available'
+    price:'39.00',currency:'BOB',mode:'stock',availability:'available',units:1
   });
+  // Sin stock propio no hay unidades que mostrar; el pedido provisional nunca las declara.
+  assert.equal(value.listings[1].units,undefined);assert.equal(value.listings[2].units,0);
   assert.deepEqual(publicShopCatalog({offers:[stock],inventory},'2026-12-03'),{listings:[]});
 });
 
