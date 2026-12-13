@@ -1,0 +1,103 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import vm from 'node:vm';
+import {parseHTML} from 'linkedom';
+import {PGlite} from '@electric-sql/pglite';
+import {MemoryStore,Store} from '../src/store.mjs';
+import {makeServer} from '../src/server.mjs';
+import {report} from '../src/analytics.mjs';
+import {validateBackup} from '../src/validation.mjs';
+import {syncSaleAccounts} from '../src/account-model.mjs';
+
+const fixture=()=>({
+ type:'sale',product:'Combo <Promo>',client:{name:'Clienta ficticia',phone:'+59170000000'},
+ destinationId:'bank',rate:'13',received:'79.90',items:[
+  {product:'Plataforma A',providerId:'gudfy',cost:'12',costCurrency:'BOB',alreadyPaid:true,expiresAt:'2099-01-01'},
+  {product:'Plataforma B',providerId:'tecno',cost:'1.5',costCurrency:'USDT',alreadyPaid:true},
+  {product:'Plataforma C',providerId:'gudfy',cost:'10',costCurrency:'BOB',alreadyPaid:true},
+ ],
+});
+const inv={type:'inventory_purchase',providerId:'gudfy',product:'Perfiles del lote',currency:'BOB',cost:'20',totalSlots:2,reservedSlots:0,alreadyIncluded:true,purchasedAt:'2020-01-02',expiresAt:'2099-01-02',rate:'13'};
+
+test('HTTP autenticado: guarda tres fichas, un cobro e idempotencia; la vitrina no revela el combo',async t=>{
+ const store=new MemoryStore(),server=makeServer(store,{origin:'http://127.0.0.1',secret:'secreto-combos-solo-prueba-abcdefghijklmnopqrstuvwxyz',password:'clave-test-larga-123',shopPreview:true,shopShowcase:true});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const origin='http://127.0.0.1:'+server.address().port;let cookie='';
+ const post=(path,data)=>fetch(origin+'/api/'+path,{method:'POST',headers:{Cookie:cookie,Origin:'http://127.0.0.1','Content-Type':'application/json','X-Jacare-Request':'1'},body:JSON.stringify(data)});
+ assert.equal((await post('operation',{command:fixture(),key:'combo-uno'})).status,401);
+ const login=await post('login',{password:'clave-test-larga-123'});
+ assert.equal(login.status,200);cookie=login.headers.get('set-cookie').split(';')[0];
+ const payload={command:fixture(),key:'combo-uno'};
+ const response=await post('operation',payload);assert.equal(response.status,200);
+ const first=await response.json();
+ const repeated=await (await post('operation',payload)).json();assert.equal(repeated.duplicate,true);assert.equal(repeated.id,first.id);
+ assert.equal((await post('operation',{...payload,command:{...fixture(),received:'80'}})).status,400);
+ const state=await (await fetch(origin+'/api/state',{headers:{Cookie:cookie}})).json();
+ assert.equal(state.operations.length,1);assert.equal(state.accounts.length,3);
+ assert.equal(state.wallets.find(w=>w.id==='bank').balance,'79.900000');
+ assert.equal(state.operations[0].costBOB,'41.500000');assert.equal(state.operations[0].profitBOB,'38.400000');
+ assert.deepEqual(state.accounts.map(a=>[a.saleId,a.comboItem,a.providerId]),[[first.id,1,'gudfy'],[first.id,2,'tecno'],[first.id,3,'gudfy']]);
+ assert.equal(state.accounts.every(a=>a.sealed===undefined),true);
+ const cat=await (await fetch(origin+'/api/shop/catalog')).text();assert.doesNotMatch(cat,/Clienta ficticia|Combo <Promo>|Plataforma [ABC]/);
+ validateBackup(await store.backup());
+ assert.equal(report(store.state,store.state.operations).saleCount,1);
+});
+test('Una fila inválida no guarda cuentas, no mueve cobro y libera perfiles; una anulación revierte todo',async()=>{
+ const s=new MemoryStore();const {id}=await s.operation(inv,'lote');const before=await s.read();
+ const command=fixture();command.items=[{inventoryId:id,slotNumber:1},{inventoryId:id,slotNumber:1},command.items[2]];
+ await assert.rejects(s.operation(command,'duplicado'),/Cuenta 2:.*perfil/);assert.deepEqual(await s.read(),before);
+ command.items[1]={inventoryId:id,slotNumber:2};
+ const sold=await s.operation(command,'válido');
+ const state=await s.read();assert.equal(state.inventory[0].slots.every(x=>x.saleId===sold.id),true);
+ assert.equal(state.accounts.length,3);assert.equal(state.wallets.find(w=>w.id==='bank').balance,'79.900000');
+ const malformed=structuredClone(await s.backup());malformed.operations.find(o=>o.id===sold.id).comboItems[1].slotNumber=1;
+ assert.throws(()=>validateBackup(malformed),/duplicado|inconsistente/);
+ validateBackup(await s.backup());
+ await s.operation({type:'reversal',targetId:sold.id,rate:'13',note:'Prueba: anular todo el combo'},'revertir');
+ const after=await s.read();assert.equal(after.inventory[0].slots.every(x=>x.saleId===null),true);
+ assert.equal(after.accounts.every(x=>x.cancelled),true);
+ assert.deepEqual(after.wallets.map(w=>[w.id,Number(w.balance)]),before.wallets.map(w=>[w.id,Number(w.balance)]));
+ assert.equal(report(after,after.operations).saleCount,0);
+ validateBackup(await s.backup());
+});
+test('PostgreSQL: registra la fecha histórica sin tocar saldos y persiste fichas recuperables',async()=>{
+ const db=new PGlite();await db.waitReady;
+ const query=(sql,args)=>!args&&sql.includes('CREATE TABLE')?db.exec(sql).then(rows=>({rows})):db.query(sql,args);
+ const store=new Store({query,connect:async()=>({query,release(){}})});
+ try{
+  await store.init();const before=await store.read();
+  const command={...fixture(),historical:true,saleDate:'2020-04-15'};
+  const {id}=await store.operation(command,'histórica');const state=await store.read();
+  assert.deepEqual(state.wallets,before.wallets);assert.equal(state.operations[0].entries.length,0);
+  assert.equal(state.operations[0].date,'2020-04-15T12:00:00.000Z');
+  assert.equal(state.accounts.filter(x=>x.saleId===id&&x.comboDate==='2020-04-15').length,3);
+  const backup=await store.backup();validateBackup(backup);
+  const cloned=structuredClone(state);cloned.accounts.splice(1,1);
+  assert.equal(syncSaleAccounts(cloned,cloned.operations),1);assert.equal(syncSaleAccounts(cloned,cloned.operations),0);
+ }finally{await db.close();}
+});
+test('Cuentas: formulario con tres filas, cliente y cobro únicos; agrupación y búsqueda por combo',async()=>{
+ const html=await readFile(new URL('../public/index.html',import.meta.url),'utf8'),code=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
+ const {window,document}=parseHTML(html),dialog=document.querySelector('#modal');
+ dialog.showModal=()=>dialog.open=true;dialog.close=()=>dialog.open=false;
+ Object.defineProperty(window.HTMLSelectElement.prototype,'value',{configurable:true,get(){return [...this.options].find(o=>o.hasAttribute('selected'))?.value??this.options[0]?.value??'';}});
+ Object.defineProperty(window.HTMLElement.prototype,'elements',{configurable:true,get(){return this.tagName==='FORM'?new Proxy({}, {get:(_,k)=>this.querySelector('[name="'+k+'"]')}):undefined;}});
+ const store=new MemoryStore();await store.operation(fixture(),'combo-fixture');
+ const state=await store.read(),data=report(state,state.operations);
+ const context=vm.createContext({document,window,Intl,Date,URL,AbortSignal,setTimeout,clearTimeout,setInterval:()=>0,fetch:async url=>({ok:true,json:async()=>url.includes('/report')?data:state})});
+ vm.runInContext(code.replace(/^import[^\n]+\n/,'')+';globalThis.ready=reload();',context);
+ await context.ready;
+ vm.runInContext("page='accounts';accountSearch='Combo <Promo>';render();",context);
+ assert.equal(document.querySelectorAll('.combo-group').length,1);
+ assert.match(document.querySelector('.combo-group').textContent,/Combo <Promo>/);
+ assert.equal(document.querySelectorAll('.accounts-table tbody tr').length,4);
+ assert.ok(document.querySelector('[data-action="combo-new"]'));
+ vm.runInContext('comboForm()',context);
+ assert.equal(dialog.open,true);assert.equal(document.querySelectorAll('[data-combo-line]').length,3);
+ assert.equal(document.querySelectorAll('#combo-form [name="clientName"]').length,1);
+ assert.equal(document.querySelectorAll('#combo-form [name="received"]').length,1);
+ assert.equal(document.querySelector('[name="alreadyPaid_1"]').value,'true');
+ assert.ok(document.querySelector('[name="saleDate"]').disabled);
+});

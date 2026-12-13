@@ -260,3 +260,14 @@ nav [data-id="settings"] {
 .offer-group[open]>summary{border-bottom:1px solid var(--line,rgba(205,162,255,.25))}
 .offer-group>.table-wrap{max-width:100%;overflow-x:auto;margin:0}
 .observations-group{margin-top:.8rem}
+
+/* Emblema del panel privado. No cambia el logo de la tienda pública. */
+.central-mark { display: inline-grid; place-items: center; flex: 0 0 auto; width: 44px; height: 44px; border: 1px solid #63ec9c55; border-radius: 11px; color: var(--green); background: linear-gradient(145deg,#1d3026,#191d29); }
+.central-mark svg { display: block; width: 100%; height: 100%; }
+.login .central-mark { display: grid; width: 70px; height: 70px; margin: 0 auto 18px; }
+@media(max-width:650px){.brand .central-mark {width:38px;height:38px}}
+
+/* Combos de Cuentas: fichas bajo un encabezado común, sin duplicar el cobro. */
+.combo-line{min-inline-size:0;margin:0 0 12px}
+.combo-line legend{padding:0 8px;font-weight:700}
+.accounts-table .combo-group td{background:var(--panel,#202125);border-top:2px solid var(--line,#555)}

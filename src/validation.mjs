@@ -1,4 +1,4 @@
-import {validateInventory} from './inventory.mjs';
+import {validDate,validateInventory} from './inventory.mjs';
 import {validateAccounts} from './accounts.mjs';
 import { units } from './ledger.mjs';
 export function validateBackup(b){
@@ -6,7 +6,19 @@ export function validateBackup(b){
   for(const key of ['wallets','providers','offers'])if(!Array.isArray(s[key]))throw Error('Faltan registros del backup.');
   if(!s.settings||!Array.isArray(s.settings.rateHistory)||units(s.settings.rate)<=0n)throw Error('Tasa inválida.');
   if(s.clients!==undefined&&(!Array.isArray(s.clients)||s.clients.length>10000||s.clients.some(c=>typeof c.id!=='string'||typeof c.name!=='string'||typeof c.phone!=='string')))throw Error('Clientes inválidos.');
-  validateAccounts(s);validateInventory(s,b.operations);
+  validateAccounts(s);
+  for(const o of b.operations)if(o?.comboItems!==undefined){
+    const rows=o.comboItems;
+    if(o.type!=='sale'||!Array.isArray(rows)||rows.length<2||rows.length>10||!validDate(o.saleDate))throw Error('Combo inválido.');
+    const slots=new Set();
+    const amount=rows.reduce((total,l,i)=>{
+      if(!l||l.number!==i+1||typeof l.product!=='string'||!l.product.trim()||l.product.length>300||!s.providers.some(p=>p.id===l.providerId)||!['BOB','USDT'].includes(l.costCurrency)||!validDate(l.purchasedAt)||l.purchasedAt>o.saleDate||l.expiresAt&&(!validDate(l.expiresAt)||l.expiresAt<o.saleDate)||!units(l.cost))throw Error('Cuenta de combo inválida.');
+      if(l.inventoryId){const link=JSON.stringify([l.inventoryId,l.slotNumber]);if(typeof l.inventoryId!=='string'||!Number.isInteger(l.slotNumber)||l.slotNumber<1||slots.has(link))throw Error('Perfil de combo duplicado o inválido.');slots.add(link);}
+      return total+units(l.costBOB);
+    },0n);
+    if(amount!==units(o.costBOB))throw Error('El costo del combo no coincide con sus cuentas.');
+  }
+  validateInventory(s,b.operations);
   const ids=new Set(),balances=new Map(),bases=new Map();
   const signed=v=>String(v).startsWith('-')?-units(String(v).slice(1)):units(v);
   for(const w of s.wallets){if(typeof w.id!=='string'||ids.has(w.id)||!['BOB','USDT','CREDIT'].includes(w.currency)||typeof w.name!=='string')throw Error('Billetera inválida.');ids.add(w.id);units(w.balance);if(w.currency==='CREDIT')units(w.basisUSDT);balances.set(w.id,0n);bases.set(w.id,0n);}

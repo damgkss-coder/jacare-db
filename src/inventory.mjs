@@ -37,17 +37,23 @@ export function inventoryTotal(state){return (state.inventory||[]).filter(b=>!b.
 export function validateInventory(state,operations){
  if(state.inventory===undefined)return;
  if(!Array.isArray(state.inventory)||state.inventory.length>10000)throw Error('Inventario inválido.');
- const ids=new Set(),assigned=new Set(),reversed=new Set(operations.filter(o=>o.reverses).map(o=>o.reverses));
+ const ids=new Set(),assigned=new Set(),opById=new Map(operations.map(o=>[o.id,o])),reversed=new Set(operations.filter(o=>o.reverses).map(o=>o.reverses));
+ const key=(saleId,inventoryId,slotNumber)=>JSON.stringify([saleId,inventoryId,slotNumber]);
  for(const b of state.inventory){
   if(typeof b.id!=='string'||ids.has(b.id)||typeof b.product!=='string'||!validDate(b.purchasedAt)||!validDate(b.expiresAt)||b.expiresAt<b.purchasedAt||!['BOB','USDT'].includes(b.currency)||!Number.isInteger(b.totalSlots)||b.totalSlots<1||b.totalSlots>100||!Number.isInteger(b.reservedSlots)||b.reservedSlots<0||b.reservedSlots>=b.totalSlots||!Array.isArray(b.slots)||b.slots.length!==b.totalSlots-b.reservedSlots)throw Error('Cuenta completa inválida.');
-  ids.add(b.id);const purchase=operations.find(o=>o.id===b.id&&o.type==='inventory_purchase');
-  if(!purchase||purchase.purchaseCurrency!==b.currency||units(purchase.purchaseCost)!==units(b.cost)||units(purchase.purchaseCostBOB)!==units(b.costBOB)||Boolean(b.cancelled)!==reversed.has(b.id))throw Error('Compra de inventario inconsistente.');
+  ids.add(b.id);const purchase=opById.get(b.id);
+  if(purchase?.type!=='inventory_purchase'||purchase.purchaseCurrency!==b.currency||units(purchase.purchaseCost)!==units(b.cost)||units(purchase.purchaseCostBOB)!==units(b.costBOB)||Boolean(b.cancelled)!==reversed.has(b.id))throw Error('Compra de inventario inconsistente.');
   let total=0n,bob=0n;const numbers=new Set();
   for(const slot of b.slots){
    if(!Number.isInteger(slot.number)||slot.number<1||slot.number>b.slots.length||numbers.has(slot.number))throw Error('Perfil inválido.');numbers.add(slot.number);total+=units(slot.cost);bob+=units(slot.costBOB);
-   if(slot.saleId){const sale=operations.find(o=>o.id===slot.saleId&&o.type==='sale'&&o.inventoryId===b.id&&o.slotNumber===slot.number);if(!sale||reversed.has(sale.id)||assigned.has(sale.id)||units(sale.cost)!==units(slot.cost)||units(sale.costBOB)!==units(slot.costBOB)||b.cancelled)throw Error('Asignación de perfil inconsistente.');assigned.add(sale.id);}
+   if(slot.saleId){
+    const sale=opById.get(slot.saleId),item=Array.isArray(sale?.comboItems)?sale.comboItems.find(x=>x.inventoryId===b.id&&x.slotNumber===slot.number):sale;
+    const link=key(slot.saleId,b.id,slot.number);
+    if(sale?.type!=='sale'||!item||item.inventoryId!==b.id||item.slotNumber!==slot.number||reversed.has(sale.id)||assigned.has(link)||units(item.cost)!==units(slot.cost)||units(item.costBOB)!==units(slot.costBOB)||b.cancelled)throw Error('Asignación de perfil inconsistente.');
+    assigned.add(link);
+   }
   }
   if(total!==units(b.cost)||bob!==units(b.costBOB))throw Error('El costo de los perfiles no coincide con la compra.');
  }
- for(const o of operations.filter(o=>o.type==='sale'&&o.inventoryId&&!reversed.has(o.id)))if(!assigned.has(o.id))throw Error('Venta sin perfil asignado.');
+ for(const o of operations.filter(o=>o.type==='sale'&&!reversed.has(o.id)))for(const item of o.comboItems||[o])if(item.inventoryId&&!assigned.has(key(o.id,item.inventoryId,item.slotNumber)))throw Error('Venta sin perfil asignado.');
 }

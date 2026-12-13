@@ -69,7 +69,7 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   assert.throws(()=>vm.runInContext('reviewProvider("tecno", "javascript:alert(1)")',context),/HTTPS/);
   vm.runInContext('saleForm()',context);assert.ok(document.querySelector('[data-action="save-client-only"]'));
   state.wallets[0].name='<img src=x onerror=alert(1)>';
-  vm.runInContext('page="capital";render();',context);assert.equal(document.querySelectorAll('img').length,1);assert.ok(document.querySelector('main').textContent.includes('<img src=x'));
+  vm.runInContext('page="capital";render();',context);assert.equal(document.querySelectorAll('main img').length,0);assert.ok(document.querySelector('.brand .central-mark svg'));assert.ok(document.querySelector('main').textContent.includes('<img src=x'));
   vm.runInContext('reviewProvider("gudfy")',context);assert.ok(document.querySelector('#gudfy-catalog'));assert.equal(document.querySelector('#provider-frame'),null);
   vm.runInContext('saleForm()',context);assert.equal(document.querySelector('#sale-form [name="fee"]'),null);assert.ok(document.querySelector('#sale-form [name="historyMode"]'));
   vm.runInContext('page="finance";render();',context);assert.ok(document.querySelector('main').textContent.includes('Capital prestado'));assert.ok(document.querySelector('[data-action="loan_receive"]'));

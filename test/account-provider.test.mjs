@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import {parseHTML} from 'linkedom';
+import {saveAccount,validateAccounts} from '../src/accounts.mjs';
+import {addSaleAccount} from '../src/account-model.mjs';
+import {MemoryStore} from '../src/store.mjs';
+import {makeServer} from '../src/server.mjs';
+import {report} from '../src/analytics.mjs';
+
+const secret='secret-account-provider-long-enough-for-tests';
+const form={product:'Netflix',purchasedAt:'2026-12-01',cost:'1',currency:'BOB',rate:'13',accountType:'Perfil'};
+test('Proveedor operativo: selección, nombre manual y compatibilidad con cuentas anteriores',()=>{
+ const state={providers:[{id:'p1',name:'Distribuidor disponible'},{id:'p2',name:'Archivado',archived:true}],accounts:[]};
+ assert.throws(()=>saveAccount(state,{...form,providerId:'p2'},secret),/no está disponible/);
+ assert.throws(()=>saveAccount(state,{...form,providerId:'inexistente'},secret),/no está disponible/);
+ assert.throws(()=>saveAccount(state,{...form,providerId:'p1',providerName:'Otro'},secret),/no ambos/);
+ assert.throws(()=>saveAccount(state,{...form,providerName:'x'.repeat(151)},secret),/inválido/);
+ assert.equal(state.accounts.length,0);
+ const {id}=saveAccount(state,{...form,providerId:'p1'},secret);
+ const [account]=state.accounts;
+ assert.equal(account.providerId,'p1');assert.equal(account.providerName,'Distribuidor disponible');
+ saveAccount(state,{...form,id},secret);assert.equal(account.providerId,'p1');
+ state.providers[0].archived=true;
+ saveAccount(state,{...form,id,providerId:'p1'},secret);
+ state.providers.shift();
+ saveAccount(state,{...form,id,providerId:'p1'},secret);
+ assert.equal(account.providerName,'Distribuidor disponible');
+ saveAccount(state,{...form,id,providerId:'',providerName:'  Distribuidor no listado  '},secret);
+ assert.equal(account.providerName,'Distribuidor no listado');assert.equal(account.providerId,'');
+ saveAccount(state,{...form,id,providerId:''},secret);
+ assert.equal(account.providerName,'');assert.equal(account.providerId,'');
+ validateAccounts(state);
+ delete account.providerName;delete account.providerId;validateAccounts(state);
+});
+test('Una cuenta procedente de venta hereda el proveedor de compra sin cambiar la venta',()=>{
+ const op={id:'op-1',type:'sale',providerId:'p1',product:'Netflix',saleDate:'2026-12-01',date:'2026-12-01',cost:'1',rate:'13',costUSDT:'1',client:{}};
+ const state={providers:[{id:'p1',name:'Mi distribuidor'}],accounts:[]};
+ const baseline=structuredClone(op);
+ addSaleAccount(state,op);
+ assert.equal(state.accounts[0].providerName,'Mi distribuidor');
+ assert.deepEqual(op,baseline);
+});
+test('HTTP: guardar proveedor en la ficha no toca saldos ni lo expone en la tienda',async()=>{
+ const store=new MemoryStore();
+ const config={origin:'http://127.0.0.1',secret,password:'password-for-account-tests',shopPreview:true,shopShowcase:true};
+ const server=makeServer(store,config);
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ try{
+  const url='http://127.0.0.1:'+server.address().port;config.origin=url;
+  let cookie='';
+  const post=(path,b)=>fetch(url+'/api/'+path,{method:'POST',headers:{Origin:url,'Content-Type':'application/json','X-Jacare-Request':'1',Cookie:cookie},body:JSON.stringify(b)});
+  const read=async()=>await (await fetch(url+'/api/state',{headers:{Cookie:cookie}})).json();
+  const login=await post('login',{password:'password-for-account-tests'});
+  assert.equal(login.status,200);cookie=login.headers.get('set-cookie').split(';')[0];
+  const before=await read();const saved=await post('accounts/save',{revision:before.revision,data:{...form,providerName:'Proveedor privado de prueba'}});
+  assert.equal(saved.status,200);
+  const after=await read();assert.equal(after.accounts[0].providerName,'Proveedor privado de prueba');
+  assert.deepEqual(after.wallets,before.wallets);assert.deepEqual(after.operations,before.operations);
+  const publicCatalog=await fetch(url+'/api/shop/catalog');
+  assert.equal(publicCatalog.status,200);assert.doesNotMatch(await publicCatalog.text(),/Proveedor privado de prueba/);
+  assert.equal((await fetch(url+'/api/state')).status,401);
+ }finally{await new Promise(resolve=>server.close(resolve));}
+});
+test('Cuentas muestra y busca al proveedor, y ofrece editarlo con opción manual',async()=>{
+ const {window,document}=parseHTML(fs.readFileSync(new URL('../public/index.html',import.meta.url),'utf8'));
+ const store=new MemoryStore();saveAccount(store.state,{...form,providerName:'Proveedor <demo>'},secret);
+ const state=await store.read(),summary=report(state,[]);
+ const dialog=document.querySelector('#modal');dialog.showModal=()=>dialog.open=true;dialog.close=()=>dialog.open=false;
+ const context=vm.createContext({document,window,console,Intl,Date,URL,AbortSignal,crypto:globalThis.crypto,FormData:globalThis.FormData,setTimeout,clearTimeout,setInterval:()=>0,sessionStorage:{getItem:()=>null},fetch:async url=>({ok:true,json:async()=>url.includes('/report')?summary:state})});
+ vm.runInContext(fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/,'')+';globalThis.ready=reload();',context);
+ await context.ready;
+ vm.runInContext('page="accounts";accountSearch="proveedor <demo>";render()',context);
+ assert.match(document.querySelector('.accounts-table').textContent,/Proveedor: Proveedor <demo>/);
+ assert.equal(document.querySelector('.accounts-table demo'),null);
+ vm.runInContext('accountForm(state.accounts[0].id)',context);
+ assert.equal(document.querySelector('[name="accountProviderName"]').value,'Proveedor <demo>');
+ assert.equal(document.querySelector('#account-provider-custom').hidden,false);
+ assert.equal(document.querySelector('[name="accountProvider"] option[selected]').value,':manual:');
+});

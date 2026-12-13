@@ -1,6 +1,7 @@
 import {purchaseInventory,prepareProfileSale,inventoryTotal} from './inventory.mjs';
 import {financialReport} from './finance.mjs';
 import {addSaleAccount} from './account-model.mjs';
+import {recordComboSale} from './combo-sale.mjs';
 // Motor financiero puro. Seis decimales, aritmética entera y salida serializable.
 // El repositorio debe ejecutarlo dentro de una transacción con bloqueo de filas.
 const SCALE = 1000000n;
@@ -84,6 +85,8 @@ export function applyOperation(original, command, meta) {
     }
     const delta=next-units(w.balance),basis=valueUSDT(w,delta<0n?-delta:delta,rate);
     w.balance=decimal(next);entry(w,delta,delta<0n?-basis:basis);
+  } else if (command.type === 'sale' && command.items!==undefined) {
+    recordComboSale(state,command,op,{units,decimal,rate,positive,wallet,debit,credit,entry,valueUSDT,divide,text,today:meta.businessDate||meta.date.slice(0,10)});
   } else if (command.type === 'sale') {
     const historical=command.historical===true;
     const saleDate=historical?String(command.saleDate||''):(meta.businessDate||meta.date.slice(0,10));
@@ -156,6 +159,12 @@ export function applyOperation(original, command, meta) {
       const batch=state.inventory?.find(b=>b.id===target.id);if(!batch||batch.slots.some(s=>s.saleId))throw Error('Primero anula las ventas vinculadas a esta cuenta completa.');batch.cancelled=true;
     }
     if(target.type==='sale'&&target.inventoryId){const batch=state.inventory?.find(b=>b.id===target.inventoryId),slot=batch?.slots.find(s=>s.saleId===target.id);if(!slot)throw Error('No se encontró el perfil de la venta.');slot.saleId=null;delete slot.clientName;delete slot.expiresAt;op.inventoryId=batch.id;op.slotNumber=slot.number;}
+    if(target.type==='sale'&&Array.isArray(target.comboItems))for(const item of target.comboItems){
+      if(!item.inventoryId)continue;
+      const batch=state.inventory?.find(b=>b.id===item.inventoryId),slot=batch?.slots.find(s=>s.number===item.slotNumber&&s.saleId===target.id);
+      if(!slot)throw Error('No se encontró el perfil del combo.');
+      slot.saleId=null;delete slot.clientName;delete slot.expiresAt;
+    }
     if(target.loanId){const loan=state.loans?.find(l=>l.id===target.loanId);if(!loan||units(loan.outstanding)===0n||units(loan.repaidUsed??0)>0n)throw Error('No se anula una venta financiada después de registrar devoluciones. Conserva el historial del préstamo.');loan.used=decimal(units(loan.used)-units(target.cost));}
     const signed=v=>String(v).startsWith('-')?-units(String(v).slice(1)):units(v);
     for(const e of target.entries){
