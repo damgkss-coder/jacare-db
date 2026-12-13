@@ -139,7 +139,8 @@ const accountTypes=[
  ['Invitación',/\b(?:invitacion|invitation|invite|seat)\b/],
  ['Licencia',/\b(?:licencia|license|activation key|retail key|key)\b/],
  ['Tarjeta digital',/\b(?:gift ?cards?|tarjeta (?:regalo|digital)|redeem code)\b/],
- ['Recarga',/\b(?:recarga|top[ -]?up|saldo|robux|v[ -]?bucks|credits|creditos)\b/]
+ ['Recarga',/\b(?:recarga|top[ -]?up|saldo|robux|v[ -]?bucks|credits|creditos)\b/],
+ ['Activación en tu correo',/\b(?:activacion (?:en|con|sobre) (?:tu|su|tus|sus) (?:propio )?(?:correo|email|cuenta)|(?:correo|email) (?:propio|personal)|(?:your|own|personal) (?:own )?(?:e-?mail|account) (?:activation|upgrade)|activation (?:on|to|with) (?:your|own|personal) (?:own )?(?:e-?mail|account)|use your own (?:e-?mail|account))\b/]
 ];
 const tiers=[['Premium',/\bpremium\b/],['Plus',/\bplus\b/],['Pro',/\bpro\b/],['Ultra',/\bultra\b/],['Estándar',/\b(?:estandar|standard|standar)\b/],['Básico',/\b(?:basic(?:o)?)\b/],['Go',/\bchat\s?gpt\s+go\b/],['Platino',/\bplatino\b/],['Mega Fan',/\bmega fan\b/],['Fan',/\b(?:crunchyroll fan|plan fan)\b/],['Duo',/\bduo\b/],['Educación',/\b(?:edu|education|educacion)\b/],['Empresarial',/\b(?:business|empresarial)\b/],['Equipos',/\b(?:team|teams|equipos)\b/]];
 const positive=(v,max)=>/^\d{1,4}$/.test(String(v??''))&&Number(v)>0&&Number(v)<=max?Number(v):null;
@@ -168,14 +169,20 @@ function warranty(label){
    return /\b(?:sin garantia|no warranty|without warranty|no guarantee)\b\s+(?:y|or|o)\b/.test(label)?'unknown':'no';
  return /\b(?:con garantia|garantia (?:total|completa)|full warra?n(?:t)?ty|full warranty|with warranty|\d+\s*(?:dias?|days?|d|h|hours?|mes(?:es)?|months?)\s*(?:de\s+)?(?:garantia|warranty)|(?:warranty|garantia)\s*[:=-]?\s*(?:de\s+)?\d+)\b/.test(label)?'yes':'unknown';
 }
+const activationOnly=/\b(?:(?:garantia|warranty) (?:de |solo |only |for )?(?:activacion|activation|login)|(?:solo|only|unicamente) (?:garantia (?:de )?)?(?:activacion|activation)|(?:activacion|activation) (?:only|solamente|unicamente))\b/;
+const fullTerm=/\b(?:full[ -]?(?:term|period|time) warra?n?ty|full warranty|garantia (?:total|completa|full|durante todo|por todo)|warranty (?:for|during|over) (?:the )?(?:whole|full|entire))\b/;
+const deviceCount=text=>{const m=fold(text).match(/\b(\d{1,2})\s*(?:dispositivos?|devices?|pantallas?|screens?)\b/);return m&&Number(m[1])>0?Number(m[1]):null;};
 function plan(raw){
  const title=fold(raw.product), rawVariant=fold(raw.variant), label=(/^\s*(?:(?:canboso )?id\s+|por confirmar)/.test(rawVariant)||rawVariant===title?'':rawVariant)+' '+title;
  const matches=accountTypes.filter(([,p])=>p.test(label));
  const rowType=matches.length===1?matches[0][0]:'Por especificar';
  const [value,unit]=duration(raw,label);
+ const scope=fold(raw.guarantee)+' '+label,declared=(/^(?:\d{1,4}\s*(?:dias?|days?|hours?|horas?|mes(?:es)?|months?)|total|completa)$/.test(fold(raw.guarantee).trim())?'yes':warranty(fold(raw.guarantee)+' '+label)),guaranteed=declared==='unknown'&&activationOnly.test(scope)?'yes':declared;
+ const coverage=guaranteed==='yes'?(activationOnly.test(scope)?'activation':fullTerm.test(scope)?'full':null):null,devices=deviceCount(label);
  return {type:rowType,tier:tiers.find(([,p])=>p.test(label))?.[0]||null,value,unit,
-  warranty:(/^(?:\d{1,4}\s*(?:dias?|days?|hours?|horas?|mes(?:es)?|months?)|total|completa)$/.test(fold(raw.guarantee).trim())?'yes':warranty(fold(raw.guarantee)+' '+label)),
-  renewal:ternary(/\b(?:no renovable|non[ -]?renew(?:able|al)?|not renewable|sin renovacion)\b/g,/\b(?:renovable|renewable|se puede renovar)\b/,label)
+  warranty:guaranteed,
+  renewal:ternary(/\b(?:no renovable|non[ -]?renew(?:able|al)?|not renewable|sin renovacion)\b/g,/\b(?:renovable|renewable|se puede renovar)\b/,label),
+  ...(coverage?{coverage}:{}),...(devices?{devices}:{})
  };
 }
 const supplement=['dramabox','xuper','ibo','clarovideo','dazn','f1tv','calm','hallow','dailies','strava','nitro-pdf','s10','n8n'];
@@ -198,7 +205,7 @@ function stockFor(id, retail, listings){
  });
  if(matches.length!==1)return {};
  const l=matches[0];
- if(l.availability==='available'&&l.mode==='stock')return {availability:'available',delivery:'manual'};
+ if(l.availability==='available'&&l.mode==='stock')return {availability:'available',delivery:'manual',units:Number.isInteger(l.units)&&l.units>0?Math.min(l.units,20):1};
  if(l.availability==='unavailable')return {availability:'unavailable'};
  return {};
 }
@@ -230,7 +237,7 @@ export function shopShowcase({offers,providers,listings}={}, {showRetail=true,st
  }
  const rank=Object.fromEntries(accountTypes.map(([v],i)=>[v,i]));
  const services=[...found.values()].map(c=>{
-  const prices=showRetail?retailPlans(c.id).map(p=>({...p,...stockFor(c.id,p,stockListings)})):[];
+  const prices=showRetail?retailPlans(c.id).map(p=>({...p,...(deviceCount(p.type)?{devices:deviceCount(p.type)}:{}),...stockFor(c.id,p,stockListings)})):[];
   const references=showRetail&&noSupplierPlans.has(c.id)?[]:[...c.plans.values()].filter(p=>!prices.some(s=>samePlan(p,s))).sort((a,b)=>
   (rank[a.type]??999)-(rank[b.type]??999)||
   (a.value==null?Infinity:a.value*(a.unit==='m'?30:1))-(b.value==null?Infinity:b.value*(b.unit==='m'?30:1))||
@@ -241,4 +248,29 @@ export function shopShowcase({offers,providers,listings}={}, {showRetail=true,st
  })
  .sort((a,b)=>zones.findIndex(z=>z.id===a.zone)-zones.findIndex(z=>z.id===b.zone)||a.name.localeCompare(b.name,'es'));
  return {mode:'showcase',zones:zones.filter(z=>services.some(s=>s.zone===z.id)),services};
+}
+
+// Identifica una variante sin exponer nada interno: servicio + tipo + plan + periodo.
+export const variantKey=(serviceId,p)=>[serviceId,p.type,p.tier||'',p.value??'',p.unit||''].join('|');
+// Revisa en el servidor el precio y el stock propio de cada línea del carrito. No crea pedidos ni cobra.
+export function quoteLines(catalog, lines){
+  const out=[];let total=0,allOk=true;
+  for(const raw of Array.isArray(lines)?lines.slice(0,20):[]){
+    const service=catalog.services.find(s=>s.id===raw?.id);
+    const plan=service?.plans.find(p=>variantKey(service.id,p)===variantKey(service.id,{type:raw.type,tier:raw.tier||'',value:raw.value??'',unit:raw.unit||''}));
+    const qty=Number.isInteger(raw?.qty)&&raw.qty>0&&raw.qty<=20?raw.qty:null;
+    const priced=typeof plan?.priceBob==='number'&&plan.priceBob>0;
+    const maxQty=plan?.availability==='available'?(plan.units||1):0;
+    const reason=!plan?'not_found':!priced?'no_price':plan.availability!=='available'?'not_available':!qty?'bad_quantity':qty>maxQty?'quantity_exceeds_stock':null;
+    if(reason)allOk=false;else total+=Math.round(plan.priceBob*100)*qty;
+    out.push({id:raw?.id??null,type:raw?.type??null,tier:raw?.tier||null,value:raw?.value??null,unit:raw?.unit||null,qty,ok:!reason,...(reason?{reason}:{}),...(priced?{priceBob:plan.priceBob}:{}),maxQty});
+  }
+  return {ok:allOk&&out.length>0,lines:out,totalBob:total/100};
+}
+
+// Banner editable (public/shop/promo.json): texto corto y, como máximo, un enlace interno o a Telegram/WhatsApp.
+export function sanitizePromo(x){
+  const text=typeof x?.text==='string'?x.text.trim().slice(0,140):'',label=typeof x?.label==='string'?x.label.trim().slice(0,30):'';
+  const href=typeof x?.href==='string'&&/^(?:#[a-z0-9-]{1,40}|https:\/\/(?:t\.me|wa\.me)\/[A-Za-z0-9_\/+?=&.-]{1,80})$/.test(x.href)?x.href:'';
+  return x?.active===true&&text?{text,...(label&&href?{label,href}:{})}:null;
 }

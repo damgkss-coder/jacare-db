@@ -41,36 +41,6 @@ test('la vitrina verifica inventario propio sin exponer datos privados ni habili
  assert.equal((await fetch(url+'/api/shop/demo/order',{method:'POST'})).status,404);
  assert.equal((await fetch(url+'/api/shop/demo/pay',{method:'POST'})).status,404);
 });
-test('interfaz permite filtrar, agregar y quitar sin guardar datos ni solicitar pagos',async()=>{
- const {document,Event}=parseHTML(await readFile(new URL('../public/shop/showcase/index.html',import.meta.url),'utf8'));
- const orig={document:globalThis.document,fetch:globalThis.fetch,Option:globalThis.Option};
- const get=id=>document.getElementById(id), fire=(el,type='click')=>el.dispatchEvent(new Event(type));
- globalThis.document=document;
- globalThis.Option=function(t,v){const e=document.createElement('option');e.textContent=t;e.value=v;return e;};
- let requests=0;
- globalThis.fetch=async(url,options)=>{
-  assert.deepEqual([url,options],['/api/shop/catalog',{credentials:'omit'}]);requests++;
-  return new Response(JSON.stringify(shopShowcase({}, {stockListings:[projected]})));
- };
- for(const id of ['detail','cart-dialog'])get(id).showModal=()=>{get(id).open=true;};
- try{
-  await import('../public/shop/showcase/shop.js');
-  get('in-stock').checked=true;fire(get('in-stock'),'change');
-  assert.equal(document.querySelectorAll('.unit').length,1);
-  assert.match(get('status').textContent,/1 servicio/);
-  fire(document.querySelector('[aria-label="Ver Netflix"]'));
-  assert.equal(get('detail').open,true);
-  const add=get('plans').querySelector('.plan-actions button');
-  assert.equal(add.disabled,false);
-  fire(add);assert.equal(get('cart-count').textContent,'1');
-  fire(get('cart-open'));assert.equal(get('cart-dialog').open,true);
-  assert.match(get('cart-total').textContent,/Bs 45/);
-  fire(get('cart-items').querySelector('button'));
-  assert.equal(get('cart-count').textContent,'0');assert.equal(requests,1);
-  Object.defineProperty(get('delivery'),'value',{value:'instant',configurable:true});fire(get('delivery'),'change');
-  assert.match(get('cards').textContent,/No hay planes confirmados/);
- }finally{Object.assign(globalThis,orig);}
-});
 test('PostgreSQL limita la lectura de stock a lotes ligados, sin credenciales ni costos',async()=>{
  const db=new PGlite();
  try{

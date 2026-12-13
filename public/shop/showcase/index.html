@@ -5,55 +5,45 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="robots" content="noindex,nofollow">
-<meta name="description" content="Explora el catálogo digital de JACARE SHOP.">
-<title>JACARE SHOP / Catálogo digital</title>
-<link rel="stylesheet" href="/shop/shop.css?v=retail-2">
-<script type="module" src="/shop/shop.js?v=retail-2"></script>
+<meta name="description" content="Catálogo digital de JACARE SHOP: streaming, música, IA, juegos y más, con precios en bolivianos.">
+<title>JACARE SHOP · Catálogo digital</title>
+<link rel="stylesheet" href="/shop/shop.css?v=storefront-1">
+<script type="module" src="/shop/shop.js?v=storefront-1"></script>
 </head>
 <body>
-<a class="skip" href="#catalogo">Ir al catálogo</a>
+<a class="skip" href="#main">Ir al contenido</a>
+<div class="promo" id="promo" hidden></div>
 <header class="bar">
- <a class="wordmark" href="/shop"><img src="/logo.png" alt="" width="35" height="35"> JACARE <b>SHOP</b></a>
- <nav class="top-nav" aria-label="Principal"><a class="top-link" href="#catalogo">Catálogo</a><button class="cta" id="cart-open" type="button">Carrito <span id="cart-count">0</span></button></nav>
+ <a class="brand" href="/shop" id="home-link"><img src="/logo.png" alt="" width="34" height="34"><span>JACARE <b>SHOP</b></span></a>
+ <form class="search" id="search-form" role="search"><label class="sr-only" for="search">Buscar por marca, plan o variante</label>
+  <input id="search" type="search" placeholder="Buscar marca, plan o variante" autocomplete="off" enterkeyhint="search"></form>
+ <button class="cart-btn" id="cart-open" type="button" aria-haspopup="dialog">Carrito <span class="count" id="cart-count">0</span></button>
 </header>
-<main class="shell">
- <section class="hero" aria-labelledby="hero-title">
-  <div class="hero-content">
-   <p class="signal"><span></span> PORTAL DIGITAL / JACARE</p>
-   <h1 id="hero-title">ACTIVÁ TU<br><em>MODO DIGITAL.</em></h1>
-   <p>Streaming, música, IA, juegos y más. Elegí un servicio y mirá sus modalidades en un solo lugar.</p>
-   <a class="cta" href="#catalogo">Explorar el catálogo <span aria-hidden="true">↘</span></a>
+<main class="shell" id="main">
+ <section id="catalog-view" aria-labelledby="catalog-title">
+  <h1 id="catalog-title">Servicios digitales <span>precios en bolivianos</span></h1>
+  <div class="chips" id="chips" role="group" aria-label="Categorías"></div>
+  <div class="filters">
+   <label class="switch"><input type="checkbox" id="in-stock"><span>Solo disponibles ahora</span></label>
+   <label class="pick">Entrega <select id="delivery"><option value="">Todas</option><option value="instant">Inmediata</option><option value="manual">Manual</option></select></label>
+   <button class="link" id="clear" type="button" hidden>Limpiar filtros</button>
   </div>
-  <div class="core" aria-hidden="true"><div class="core-ring"></div><div class="core-orbit"></div><img src="/logo.png" alt=""><span>JCR–01 / DIGITAL HUB</span></div>
- </section>
- <section class="catalog" id="catalogo" aria-labelledby="catalog-title">
-  <div class="section-cap"><div><p class="eyebrow">01 / DIRECTORIO</p><h2 id="catalog-title">Explorá los servicios</h2></div>
-  <label class="finder"><span>Buscar servicio</span><input id="search" type="search" placeholder="Netflix, Spotify, Canva…" autocomplete="off"></label></div>
-  <div class="zones" id="zones" role="group" aria-label="Filtrar por categoría"></div>
-  <div class="catalog-tools"><label><input type="checkbox" id="in-stock"> Solo disponibles ahora</label><label>Entrega <select id="delivery"><option value="">Todas</option><option value="instant">Inmediata</option><option value="manual">Manual</option></select></label></div>
-  <div class="results"><span id="status" role="status">Cargando catálogo…</span><span>SIN COBROS EN LÍNEA</span></div>
+  <p class="status" id="status" role="status" aria-live="polite">Cargando catálogo…</p>
   <div class="cards" id="cards"></div>
-  <nav id="pages" class="pages" aria-label="Páginas del catálogo"></nav>
+  <button class="ghost" id="more" type="button" hidden>Mostrar más</button>
  </section>
+ <section id="product-view" hidden aria-labelledby="product-title"></section>
 </main>
-<dialog id="detail" aria-labelledby="product-title">
- <div class="detail-top"><p class="eyebrow">02 / FICHA DEL SERVICIO</p><form method="dialog"><button class="close" value="close" aria-label="Cerrar ficha">Cerrar <span aria-hidden="true">×</span></button></form></div>
- <div id="product-art"></div><h2 id="product-title" tabindex="-1"></h2>
- <p class="detail-intro" id="product-note">Precios en bolivianos. Consultá disponibilidad antes de hacer un pedido.</p>
- <div class="plan-filters" id="plan-filters"></div>
- <p id="plan-status" class="subtle" role="status"></p><div id="plans" class="plans"></div>
-</dialog>
 <dialog id="cart-dialog" aria-labelledby="cart-title">
- <div class="detail-top"><p class="eyebrow">03 / TU ELECCIÓN</p><form method="dialog"><button class="close" type="submit">Cerrar ×</button></form></div>
- <h2 id="cart-title" tabindex="-1">Tu carrito</h2>
- <p class="detail-intro">El carrito no reserva stock ni crea pedidos.</p>
- <ul id="cart-items" class="cart-items"></ul>
- <p id="cart-total" class="plan-price" aria-live="polite"></p>
- <p class="detail-intro">El pago en línea aún no está habilitado. No te pediremos datos personales.</p>
+ <div class="dlg-top"><h2 id="cart-title" tabindex="-1">Tu carrito</h2><form method="dialog"><button class="ghost" type="submit">Cerrar</button></form></div>
+ <ul class="lines" id="cart-lines"></ul>
+ <p class="total" id="cart-total" aria-live="polite"></p>
+ <div id="quote-result" class="quote" role="status" aria-live="polite"></div>
+ <div class="dlg-actions"><button class="primary" id="quote-btn" type="button">Confirmar precio y disponibilidad</button></div>
+ <p class="fine" id="cart-note">El carrito no reserva stock ni crea pedidos. Antes de comprar se vuelve a revisar el precio y el stock.</p>
 </dialog>
-<p id="cart-feedback" class="sr-only" role="status"></p>
-<div class="support-links" aria-label="Soporte de Jacare Store"><a class="top-link" href="https://t.me/Jacare_store" target="_blank" rel="noopener noreferrer">Telegram</a><a class="top-link" href="https://wa.me/59178335782" target="_blank" rel="noopener noreferrer">WhatsApp</a></div>
-<noscript><p class="shell">Activá JavaScript para ver el catálogo.</p></noscript>
-<footer class="shell"><b>JACARE SHOP</b><span>Precios en bolivianos. El carrito no toma pedidos ni recibe pagos.</span></footer>
+<p class="sr-only" id="live" role="status"></p>
+<footer class="shell foot"><span><b>JACARE SHOP</b> · Precios en bolivianos.</span><span class="help">¿Dudas? <a href="https://t.me/Jacare_store" target="_blank" rel="noopener noreferrer">Telegram</a> · <a href="https://wa.me/59178335782" target="_blank" rel="noopener noreferrer">WhatsApp</a></span></footer>
+<noscript><p class="shell">Activa JavaScript para ver el catálogo.</p></noscript>
 </body>
 </html>
