@@ -17,6 +17,18 @@ export function unseal(a,secret){
  }catch{throw Error('No se pudieron leer las credenciales. Comprueba que SESSION_SECRET sea el mismo con el que se guardaron.');}
 }
 export function publicAccount(a){const {sealed,...safe}=a;return safe;}
+// The supplier is operational metadata, independent of the original sale and wallet.
+function accountSupplier(state,previous,input){
+ if(!Object.hasOwn(input,'providerId')&&!Object.hasOwn(input,'providerName'))return {};
+ const id=text(input.providerId??'',150),name=text(input.providerName??'',150);
+ if(!id)return {providerId:'',providerName:name};
+ const match=(state.providers||[]).find(p=>p.id===id);
+ if(name&&name!==match?.name&&!(previous.providerId===id&&name===previous.providerName))throw Error('Elige un proveedor registrado o escribe uno manual, no ambos.');
+ if((!match||match.archived)&&previous.providerId!==id)throw Error('El proveedor seleccionado no está disponible.');
+ // Keep a name even if the supplier is later removed. Existing legacy links
+ // remain editable when the supplier is already archived or missing.
+ return {providerId:id,providerName:match?text(match.name,150):previous.providerName||''};
+}
 export function saveAccount(state,b,secret,actor=null){
  state.accounts??=[];
  let a=b.id?state.accounts.find(a=>a.id===b.id):null;
@@ -30,13 +42,14 @@ export function saveAccount(state,b,secret,actor=null){
  const cost=units(b.cost),rate=units(b.rate);if(rate===0n)throw Error('La tasa debe ser positiva.');
  if(!['BOB','USDT','CREDIT'].includes(b.currency))throw Error('Moneda inválida.');
  if(b.currency==='CREDIT'&&a.currency!=='CREDIT')throw Error('Las cuentas nuevas usan BOB o USDT.');
+ const supplier=accountSupplier(state,a,b);
  const old=unseal(a,secret);
  for(const k of ['password','pin'])if(b[k]!=null&&(typeof b[k]!=='string'||b[k].length>(k==='password'?500:40)))throw Error('Credencial demasiado larga.');
  const password=b.clearPassword===true?'':b.password||old.password;
  const pin=b.clearPin===true?'':b.pin||old.pin;
  const keepValuation=a.saleId&&a.costBOB!=null&&units(a.cost)===cost&&units(a.rate)===rate&&a.currency===b.currency;
  const costBOB=keepValuation?a.costBOB:b.currency==='BOB'?decimal(cost):b.currency==='USDT'?decimal((cost*rate+500000n)/1000000n):a.costBOB;
- Object.assign(a,{product,username,client:{name,phone},purchasedAt:b.purchasedAt,expiresAt:b.expiresAt||'',cost:decimal(cost),currency:b.currency,rate:decimal(rate),costBOB,accountType:text(b.accountType||'Individual',150),updatedAt:new Date().toISOString(),hasPassword:!!password,hasPin:!!pin});
+ Object.assign(a,{product,username,client:{name,phone},purchasedAt:b.purchasedAt,expiresAt:b.expiresAt||'',cost:decimal(cost),currency:b.currency,rate:decimal(rate),costBOB,accountType:text(b.accountType||'Individual',150),updatedAt:new Date().toISOString(),hasPassword:!!password,hasPin:!!pin,...supplier});
  a.sealed=seal({password,pin},secret,a.id);
  if(!state.accounts.some(x=>x.id===a.id))state.accounts.push(a);
  return {ok:true,id:a.id};
@@ -47,8 +60,12 @@ export function validateAccounts(state){
  const ids=new Set(),sales=new Set();
  for(const a of state.accounts){
   if(typeof a.id!=='string'||ids.has(a.id)||!date(a.purchasedAt)||(a.expiresAt&&(!date(a.expiresAt)||a.expiresAt<a.purchasedAt))||!['BOB','USDT','CREDIT'].includes(a.currency))throw Error('Ficha de cuenta inválida.');
-  ids.add(a.id);if(a.saleId){if(sales.has(a.saleId))throw Error('Venta vinculada duplicada.');sales.add(a.saleId);}
+  ids.add(a.id);if(a.saleId){
+   if(a.comboItem!==undefined&&(!Number.isInteger(a.comboItem)||a.comboItem<1||a.comboItem>10||!text(a.comboName,300)||!date(a.comboDate)))throw Error('Ficha de combo inválida.');
+   const link=JSON.stringify([a.saleId,a.comboItem??null]);if(sales.has(link))throw Error('Venta vinculada duplicada.');sales.add(link);
+  }
   for(const k of ['product','username','code','accountType'])text(a[k],500);
+  for(const k of ['providerId','providerName'])if(a[k]!=null)text(a[k],150);
   if(!a.client||typeof a.client.name!=='string'||typeof a.client.phone!=='string')throw Error('Cliente de cuenta inválido.');
   units(a.cost);if(units(a.rate)===0n)throw Error('Tasa de cuenta inválida.');units(a.costBOB);
   if(a.password!==undefined||a.pin!==undefined)throw Error('El respaldo no debe tener contraseñas de cuentas en texto plano.');

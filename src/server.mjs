@@ -267,7 +267,7 @@ export function makeServer(store,config){
       }
       if(p==='/api/operation'&&mutation){
         const b=await body();
-        if(!admin&&(b.command?.type!=='sale'||b.command.loanId))return send(403,{error:'Los vendedores solo pueden registrar ventas.'});
+        if(!admin&&(b.command?.type!=='sale'||b.command.loanId||b.command.items!==undefined))return send(403,{error:'Los vendedores solo pueden registrar ventas.'});
         return send(200,await store.operation(b.command,label(b.key,100),me));
       }
       if(p==='/api/offers/link-check'&&mutation){
