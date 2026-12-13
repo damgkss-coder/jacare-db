@@ -80,8 +80,13 @@ export function publicConnections(providers,integrations,config,admin){
     const validMetadata=currentStatus===status;
     const scheduler=catalogSchedule?.integrationId===id&&catalogSchedule?.version===version&&current.version===version&&current.secret
       ?{status:catalogSchedule.status,lastAttemptAt:catalogSchedule.lastAttemptAt,checkedAt:catalogSchedule.checkedAt||null,
-        lastSyncedAt:catalogSchedule.lastSyncedAt||null}:null;
-    return {...provider,publicScan:visibleScan,apiConnection:{id,kind,name:current.name,status:currentStatus,checkedAt,lastSyncedAt,productCount,
+        lastSyncedAt:catalogSchedule.lastSyncedAt||null,productCount:catalogSchedule.productCount??null,withQuantity:catalogSchedule.withQuantity??null}:null;
+    const newest=scheduler?.lastSyncedAt&&Array.isArray(catalogSchedule?.candidates)&&
+      Date.parse(scheduler.lastSyncedAt)>Date.parse(provider.scan?.checkedAt||'1970-01-01');
+    const catalog=newest?{scan:{source:'api',status:'import',checkedAt:scheduler.lastSyncedAt,
+      message:'Lectura automática de catálogo y costos mayoristas. No cambia inventario ni precios públicos.',
+      candidates:catalogSchedule.candidates}}:{};
+    return {...provider,...catalog,publicScan:visibleScan,apiConnection:{id,kind,name:current.name,status:currentStatus,checkedAt,lastSyncedAt,productCount,
       scheduler,authStatus:currentStatus==='missing'?'missing':!validMetadata?'pending':authStatus||(['connected','partial'].includes(status)?'verified':'pending'),
       lastError:validMetadata&&ERROR_KINDS.includes(lastError)?lastError:null,
       availableProductCount:Number.isSafeInteger(availableProductCount)?availableProductCount:null,

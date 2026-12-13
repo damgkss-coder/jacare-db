@@ -153,3 +153,46 @@ test('Changed settings or absent verified pilot links cannot apply refreshed row
   assert.equal(p.catalogSchedule.observations,undefined);
   assert.equal(connection(s,p).scheduler,null);
 });
+
+test('Modo ampliado: todos los conectores autorizados, sin inferir stock ni tocar ofertas, inventario o precios',async()=>{
+  const store=await fixture(), checked=new Date();
+  await store.change('fixture-expanded',null,s=>{
+    const stream=addProvider(s,'StreamZone','streamzone');
+    const cfg=s.settings.integrations.providers[stream.apiConnection.id];
+    cfg.name='Nombre de la integración'; // El vínculo guardado es por ID y versión.
+    s.offers=s.offers.filter(o=>o.providerId!=='streamzone'); // Cubre también un catálogo todavía sin importar.
+    const version='2026-12-01T00:00:00.000Z';
+    s.settings.integrations.canboso={updatedAt:version,secret:sealIntegrationSecret(apiKey,secret)};
+    const p={id:'canboso-linked',name:'Canboso confirmado'};
+    recordCatalog(p,{kind:'canboso',id:'canboso'},version,{candidates:[{sourceId:'cb1',stock:3,product:'Video',price:'3',currency:'USD'}]},new Date(+checked-1000));
+    s.providers.push(p,{id:'without-feed-demo',name:'Solo manual'},{id:'archived-api-demo',name:'Archivado',archived:true});
+    s.offers.push({id:'canboso-offer',providerId:p.id,sourceId:'cb1',product:'Video',price:'7'});
+  });
+  const before=await store.read(),seen=[];
+  const options={...cfg,catalogSyncAllProviders:true,catalogSyncNow:()=>checked,catalogSyncFetch:(u,req)=>{
+    seen.push(u.hostname);assert.equal(req.method,'GET');
+    assert.doesNotMatch(u.pathname,/balance|purchase|order/);
+    if(u.hostname==='optimus.example')return new Response('{}',{status:401});
+    if(u.hostname==='canboso.com')return Response.json({products:[{_id:'cb1',name:'Video',usdPricing:'3',stats:{available:0}}]});
+    return goodFetch(u,req);
+  }};
+  const result=await runCatalogScheduler(store,options);
+  assert.ok(result.ok);
+  assert.deepEqual(seen.sort(),['canboso.com','optimus.example','other.example','streamzone.example','zoom.example']);
+  const states=Object.fromEntries(result.providers.map(x=>[x.provider,x.status]));
+  assert.equal(states.StreamZone,'success');assert.equal(states['Otro servidor'],'success');
+  assert.equal(states['Solo manual'],'manual_or_feed_required');assert.equal(states.Archivado,undefined);
+  assert.equal(states['Optimus Prime Shop'],'authentication');
+  const after=await store.read(),p=after.providers.find(x=>x.id==='streamzone');
+  assert.equal(p.catalogSchedule.productCount,3);
+  const admin=publicConnections([p],after.settings.integrations,{},true)[0];
+  const seller=publicConnections([p],after.settings.integrations,{},false)[0];
+  assert.equal(admin.scan.candidates.some(x=>x.sourceId==='different-id'),true);
+  assert.equal(seller.scan.candidates.some(x=>x.sourceId==='different-id'),false);
+  assert.equal(seller.catalogSchedule,undefined);
+  const canboso=after.providers.find(x=>x.id==='canboso-linked');
+  assert.equal(offerAvailability(after.offers.find(x=>x.id==='canboso-offer'),canboso,connection(after,canboso),checked).stock,0);
+  for(const key of ['wallets','inventory','offers','shop','operationCount'])assert.deepEqual(after[key],before[key]);
+  assert.ok((await runCatalogScheduler(store,options)).ok);
+  assert.equal(seen.length,5);
+});
