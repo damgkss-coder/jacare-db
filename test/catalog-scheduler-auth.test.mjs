@@ -39,6 +39,7 @@ function setup(options={}) {
 test('scheduler OIDC accepts only signed GitHub tokens for the exact workflow and caches the key',async()=>{
   const t=setup();
   assert.equal(await t.auth(jwt()),true);
+  assert.equal(await t.auth(jwt({sub:'repo:damgkss-coder@345002704/jacare-db@1426178930:ref:refs/heads/main'})),true);
   assert.equal(await t.auth(jwt({event_name:'workflow_dispatch'})),true);
   assert.equal(await t.auth(jwt({},other.privateKey)),false);
   assert.equal(t.calls,1);
@@ -48,7 +49,7 @@ test('scheduler rejects untrusted identifiers, event, subject, audience, branch 
   for(const c of [
     {aud:'wrong'}, {iss:'https://example.com'}, {repository_id:'99'},
     {repository_owner_id:'99'},{repository:'other/example'}, {ref:'refs/pull/2/merge'},
-    {workflow_ref:base.workflow_ref.replace('catalog-sync','evil')},{sub:'fake'},
+    {workflow_ref:base.workflow_ref.replace('catalog-sync','evil')},{sub:'fake'},{sub:'repo:damgkss-coder@345002704/jacare-db@1426178931:ref:refs/heads/main'},
     {event_name:'pull_request'},{exp:now},{iat:now+90},{nbf:now+90},{exp:now+900},
   ]) assert.equal(await t.auth(jwt(c)),false);
   assert.equal(await t.auth(jwt({},pair.privateKey,{alg:'none'})),false);

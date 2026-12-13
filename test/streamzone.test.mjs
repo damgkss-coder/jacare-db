@@ -14,7 +14,7 @@ test('StreamZone: clave cifrada, solo catálogo, webhook con token y nueva lectu
   const origin='http://127.0.0.1';
   const cfg={origin,password:'synthetic-streamzone-test-password',secret:'synthetic-streamzone-secret-for-tests',
     integrationResolver:async host=>{assert.equal(host,'streamzone.app');return [{address:'1.1.1.1',family:4}];},
-    streamZoneDebounceMs:0,streamZoneCooldownMs:0,
+    streamZoneDebounceMs:0,streamZoneCooldownMs:0,catalogSyncStreamzoneProbe:true,catalogSyncToken:'scheduler-test-authorization-32-characters',
     streamZoneFetch:async (url,req)=>{
       requests.push([url.toString(),req.method,req.headers.Authorization]);
       return denied?new Response('{}',{status:401}):Response.json({ok:true,products:[
@@ -51,5 +51,15 @@ test('StreamZone: clave cifrada, solo catálogo, webhook con token y nueva lectu
   assert.equal(p().scan.candidates[0].stock,'0');
   assert.equal(requests.length,3);
   assert.ok(requests.every(([url,method,h])=>url==='https://streamzone.app/api/v1/catalog'&&method==='GET'&&h==='Bearer '+key));
+  const previous=await store.read();
+  const probeCall=(authorized=true)=>call('/api/internal/catalog-sync',{method:'POST',headers:authorized?{authorization:'Bearer '+cfg.catalogSyncToken}:{}});
+  assert.equal((await probeCall(false)).status,401);
+  const probe=await (await probeCall()).json();
+  assert.deepEqual(probe,{ok:true,providers:[{provider:'StreamZone',status:'success',products:1,withQuantity:1}]});
+  assert.equal(requests.length,4);
+  assert.deepEqual(await store.read(),previous);
+  denied=true;
+  assert.deepEqual(await (await probeCall()).json(),{ok:false,providers:[{provider:'StreamZone',status:'authentication'}]});
+  assert.deepEqual(await store.read(),previous);
   assert.deepEqual(store.state.wallets,wallets);
 });

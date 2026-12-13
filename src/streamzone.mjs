@@ -2,7 +2,7 @@ import {createHmac,timingSafeEqual} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {createGenericApiClient,validateGenericConfig} from './generic-api.mjs';
 import {sealIntegrationSecret,openIntegrationSecret} from './integration-secrets.mjs';
-import {recordCatalog} from './provider-connection.mjs';
+import {catalogError,recordCatalog} from './provider-connection.mjs';
 
 export const STREAMZONE_ID='streamzone-read';
 export const STREAMZONE_ROUTE='/api/webhooks/streamzone/';
@@ -37,6 +37,25 @@ async function catalog(config,apiKey){
   const candidates=(await createGenericApiClient(immutableOptions(config,apiKey)).products()).filter(r=>r.sourceId);
   if(!candidates.length)throw Error('StreamZone no devolvió productos con un ID válido.');
   return candidates;
+}
+
+// Read-only pilot: reuse the encrypted credential and fixed GET endpoint.
+// Return only counts, without changing the last catalog, orders or stock.
+export async function probeStreamzoneCatalog(store,config){
+  const state=await store.read();
+  if(!matched(state))return {ok:false,providers:[{provider:'StreamZone',status:'not_ready'}]};
+  let result;
+  try{
+    const candidates=await catalog(config,openIntegrationSecret(row(state).secret,config.secret));
+    const counts=new Map();
+    for(const item of candidates)counts.set(item.sourceId,(counts.get(item.sourceId)||0)+1);
+    const distinct=candidates.filter(item=>counts.get(item.sourceId)===1);
+    result={provider:'StreamZone',status:distinct.length?'success':'invalid_response',products:distinct.length,
+      withQuantity:distinct.filter(c=>typeof c.stock==='string'&&/^\d+$/.test(c.stock)).length};
+  }catch(error){
+    result={provider:'StreamZone',status:catalogError(error)};
+  }
+  return {ok:result.status==='success',providers:[result]};
 }
 export async function connectStreamzone(store,config,apiKey,actor){
   const key=String(apiKey??'').trim();
