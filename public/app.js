@@ -112,7 +112,7 @@ function connectionMeta(p){
   const syncLabel=({success:'Consulta completada',running:'En curso',authentication:'Autenticación pendiente',
     rate_limited:'Límite temporal',network:'Error de conexión',invalid_response:'Sin datos utilizables'})[syn?.status]||'Pendiente de revisar';
   const scheduled=syn?'<br>Stock automático: '+esc(syncLabel)+' · último intento '+esc(connectionTime(syn.lastAttemptAt))+
-    '<br>Último dato automático conservado: '+esc(connectionTime(syn.lastSyncedAt)):'';
+    '<br>Último dato automático conservado: '+esc(connectionTime(syn.lastSyncedAt))+(syn.productCount===null?'':' · '+esc(syn.productCount)+' productos · '+esc(syn.withQuantity)+' con cantidad'):'';
   return `<p class="help provider-health">API: ${esc(a.name)} · ${esc(auth)}<br>Última comprobación: ${esc(connectionTime(a.checkedAt))}${reason?' · '+esc(reason):''}<br>Última sincronización correcta: ${esc(connectionTime(a.lastSyncedAt))}<br>${esc(String(a.productCount??'—'))} productos detectados · ${esc(String(a.availableProductCount??'—'))} con disponibilidad explícita<br>Saldo consultado: ${esc(balance)}. El stock externo no es inventario propio.${scheduled}</p>`;
 }
 const availabilityLabels={available:'Disponible y verificado',stale:'Dato antiguo',out_of_stock:'Sin stock',unavailable:'No disponible',disconnected:'Sin conexión',pending:'Pendiente de verificar'};

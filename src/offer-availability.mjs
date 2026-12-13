@@ -62,7 +62,7 @@ function apiObservation(offer,provider,conn,indexes){
   const legacy=provider.scan?.source==='api'&&provider.scan.checkedAt===conn.lastSyncedAt?provider.scan:null;
   const manual=stored||legacy;
   const scheduled=provider.catalogSchedule?.integrationId===conn.id&&provider.catalogSchedule?.version===provider.apiConnection?.version&&
-    conn.kind==='generic'&&!['missing','authentication'].includes(conn.status)?provider.catalogSchedule:null;
+    ['generic','canboso'].includes(conn.kind)&&!['missing','authentication'].includes(conn.status)?provider.catalogSchedule:null;
   const manualAt=stamp(manual?.checkedAt);
   const scheduledAt=stamp(scheduled?.lastSyncedAt);
   const preferScheduled=scheduledAt&&(!manualAt||Date.parse(scheduledAt)>Date.parse(manualAt));
