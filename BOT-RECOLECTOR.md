@@ -72,7 +72,7 @@ npx.cmd playwright install chromium
 node tecno-daily.mjs --hourly --central
 ```
 
-1. Pega el código de Central de forma privada en la terminal. El programa lo conserva en memoria y solo lo envía a la ruta fija de recepción de Tecno.
+1. En Windows pega el código de Central en la ventana privada de vinculación (botón Pegar o Ctrl + V). El programa lo conserva en memoria y solo lo envía a la ruta fija de recepción de Tecno.
 2. Inicia sesión tú mismo en la ventana dedicada y pulsa Enter al ver el catálogo. No exportes cookies ni pongas tu contraseña en el script.
 3. El lector vuelve a consultar cada hora y envía únicamente precio, stock y modalidad de entrega cuando la ficha la informa. Verifica el acuse en Central. Deja el equipo despierto y la ventana abierta; si Tecno vuelve a pedir acceso o rechaza la consulta, el lector se detiene sin borrar el último informe.
 4. El código vence en 30 días y se puede revocar o rotar en Central. Cierra la ventana para detener el lector. El cron de GitHub no controla este lector local y el botón general no abre el navegador de tu PC.

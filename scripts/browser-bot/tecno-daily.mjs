@@ -5,6 +5,7 @@ import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
+import {askWindowsLinkCode} from './tecno-code-windows.mjs';
 import {browserSources,validateBrowserBatch} from '../../src/browser-collector.mjs';
 import {configureTecnoReader,readTecnoPage,TECNO_CARD_SELECTOR} from './collect.mjs';
 
@@ -62,10 +63,16 @@ async function main(){
   try{
     if(!isYes(await rl.question('¿Usás una cuenta dedicada y Tecno permite la lectura automatizada '+(hourly?'cada hora':'diaria')+'? Escribí SI: ')))return;
     if(central){
-      stdout.write('Pegá el código de vinculación de Central (no se muestra) y pulsá Enter: ');
-      hidden=true;
-      try{code=(await rl.question('')).trim();}finally{hidden=false;stdout.write('\n');}
-      if(!/^jct_[a-zA-Z0-9_-]{43}$/.test(code))throw Error('El código de Central no tiene el formato esperado.');
+      if(process.platform==='win32'){
+        stdout.write('Abriendo la ventana privada para el codigo de Central…\n');
+        code=askWindowsLinkCode();
+        if(!code){stdout.write('Vinculacion cancelada. No se envio ningun dato.\n');return;}
+      }else{
+        stdout.write('Pegá el código de vinculación de Central (no se muestra) y pulsá Enter: ');
+        hidden=true;
+        try{code=(await rl.question('')).trim();}finally{hidden=false;stdout.write('\n');}
+        if(!/^jct_[a-zA-Z0-9_-]{43}$/.test(code))throw Error('El código de Central no tiene el formato esperado.');
+      }
     }
     browser=await chromium.launch({headless:false});
     const context=await browser.newContext({serviceWorkers:'block',acceptDownloads:false});
@@ -109,7 +116,7 @@ async function main(){
 }
 main().catch(error=>{
   const msg=String(error?.message??'');
-  const known=['Abrí PowerShell','No se encontró el catálogo','No aparecieron fichas','No se confirmaron fichas','Tecno rechazó','Tecno volvió','No se pudo verificar','El código de Central'];
+  const known=['Abrí PowerShell','No se encontró el catálogo','No aparecieron fichas','No se confirmaron fichas','Tecno rechazó','Tecno volvió','No se pudo verificar','El código de Central','No se pudo abrir la ventana'];
   console.error(known.some(s=>msg.startsWith(s))?msg:'El bot de Tecno se detuvo antes de confirmar la lectura. Revisá que Chromium y Tecno estén disponibles.');
   process.exitCode=1;
 });
