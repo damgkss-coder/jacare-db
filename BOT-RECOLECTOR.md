@@ -61,3 +61,20 @@ La PC debe quedar encendida y sin suspensión, con PowerShell y la pestaña abie
 - Para pedir una revisión sin configurar credenciales adicionales, abre **Actualizar ahora en GitHub → Run workflow**, elige `main` y confirma. Usa la misma automatización que el cron.
 - Para activar **Actualizar ahora** dentro de Central, añade `CATALOG_GITHUB_DISPATCH_TOKEN` como secreto **solo en Render**. Usa un token de acceso granular limitado a `damgkss-coder/jacare-db` con **Actions: Read and write**, sin permisos de escritura sobre Contents. No pegues el token en conversaciones, scripts ni Git. El botón solo solicita el flujo fijo; encolar no equivale a completar. Espera al menos 5 minutos entre solicitudes.
 - Proveedores sin API aprobada ni lector web habilitado requieren un catálogo autorizado por el proveedor. No se eluden inicios de sesión, CAPTCHA ni bloqueos del sitio.
+
+### Tecno en un PC dedicado, sin exportar cookies ni claves de Google
+
+Solo con una cuenta autorizada por Tecno para lecturas automatizadas. En Central, abre **Catálogo de precios → Vincular lector local de Tecno**. En un checkout actualizado, instala Chromium y ejecuta desde `scripts/browser-bot`:
+
+```powershell
+npm.cmd ci --ignore-scripts --no-audit --no-fund
+npx.cmd playwright install chromium
+node tecno-daily.mjs --hourly --central
+```
+
+1. Pega el código de Central de forma privada en la terminal. El programa lo conserva en memoria y solo lo envía a la ruta fija de recepción de Tecno.
+2. Inicia sesión tú mismo en la ventana dedicada y pulsa Enter al ver el catálogo. No exportes cookies ni pongas tu contraseña en el script.
+3. El lector vuelve a consultar cada hora y envía únicamente precio, stock y modalidad de entrega cuando la ficha la informa. Verifica el acuse en Central. Deja el equipo despierto y la ventana abierta; si Tecno vuelve a pedir acceso o rechaza la consulta, el lector se detiene sin borrar el último informe.
+4. El código vence en 30 días y se puede revocar o rotar en Central. Cierra la ventana para detener el lector. El cron de GitHub no controla este lector local y el botón general no abre el navegador de tu PC.
+
+SkyStreaming no se automatiza con credenciales personales. Usa una cuenta o un catálogo de solo lectura que Sky autorice para automatización, con la frecuencia que indique el proveedor.

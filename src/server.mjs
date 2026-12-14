@@ -25,6 +25,7 @@ import { createGenericApiClient,validateGenericConfig } from './generic-api.mjs'
 import { validateBackup } from './validation.mjs';
 import { catalogError, integrationFor, providerBalance, publicConnections, recordCatalog, recordPublicCatalog } from './provider-connection.mjs';
 import { createCatalogSchedulerAuth } from './catalog-scheduler-auth.mjs';
+import {issueTecnoReader,revokeTecnoReader,receiveTecnoReader,tecnoReaderStatus,tecnoReaderAuth} from './tecno-local.mjs';
 import { catalogReview,requestCatalogReview } from './catalog-review.mjs';
 import { runCatalogScheduler } from './catalog-scheduler.mjs';
 import { BROWSER_COLLECTOR_AUDIENCE, validateBrowserBatch, recordBrowserBatch } from './browser-collector.mjs';
@@ -139,6 +140,18 @@ export function makeServer(store,config){
         if(queued)streamzone.queue();
         return send(200,{ok:true,queued});
       }
+      if(p==='/api/internal/tecno-local'){
+        if(req.method!=='POST')return send(405,{error:'Método no permitido.'});
+        if(req.headers.origin||req.headers['sec-fetch-site']==='cross-site'||url.search)return send(403,{error:'Solicitud no permitida.'});
+        if(!/^Bearer jct_[a-zA-Z0-9_-]{43}$/.test(req.headers.authorization||'')||
+            !tecnoReaderAuth(await store.readTecnoLocalReader(),req.headers.authorization))return send(401,{error:'Código inválido o vencido.'});
+        if(!String(req.headers['content-type']||'').startsWith('application/json'))return send(415,{error:'Formato no admitido.'});
+        let size=0;const chunks=[];
+        for await(const c of req){size+=c.length;if(size>150000)return send(413,{error:'Lote demasiado grande.'});chunks.push(c);}
+        let batch;try{batch=validateBrowserBatch(JSON.parse(Buffer.concat(chunks).toString('utf8')));}catch{return send(400,{error:'Lote inválido.'});}
+        try{return send(200,await store.change('catalog:tecno-local',null,s=>receiveTecnoReader(s,req.headers.authorization,batch)));}
+        catch(error){return send(error.readerStatus||409,{error:error.readerStatus?error.message:'No se encontró un único proveedor Tecno activo.'});}
+      }
       if(p==='/api/internal/browser-catalog'){
         if(!Object.values(webBotEnabled).some(Boolean))return send(404,{error:'Recolector desactivado.'});
         if(req.method!=='POST')return send(405,{error:'Método no permitido.'});
@@ -220,7 +233,12 @@ export function makeServer(store,config){
       if(!admin&&!['/api/state','/api/report','/api/binance','/api/operation','/api/config','/api/accounts/save','/api/accounts/secret','/api/password'].includes(p))return forbid();
       if(p==='/api/catalog-review'&&req.method==='GET'){
         const s=await store.read();
-        return send(200,catalogReview(publicConnections(s.providers,s.settings?.integrations||{},config,true),s.catalogDispatch,config));
+        return send(200,{...catalogReview(publicConnections(s.providers,s.settings?.integrations||{},config,true),s.catalogDispatch,config),tecnoReader:tecnoReaderStatus(s.tecnoLocalReader)});
+      }
+      if(p==='/api/catalog-review/tecno-pair'&&mutation){
+        const b=await body(),mode=b?.mode;
+        if(!['issue','revoke'].includes(mode)||Object.keys(b).length!==1||url.search)return send(400,{error:'Acción no admitida.'});
+        return send(200,await store.change('catalog:tecno-pair',null,s=>mode==='issue'?issueTecnoReader(s):revokeTecnoReader(s),me));
       }
       if(p==='/api/catalog-review/run'&&mutation){
         const b=await body();
@@ -241,7 +259,7 @@ export function makeServer(store,config){
           s.offers=projectOfferAvailability(s.offers||[],s.providers,providerView)
             .map(offer=>({...offer,links:linkView(offer,providersById.get(offer.providerId)?.url)}));
         }
-        delete s.shop;delete s.catalogDispatch;
+        delete s.shop;delete s.catalogDispatch;delete s.tecnoLocalReader;
         const users=admin?(await store.listUsers()).map(u=>({id:u.id,name:u.name,username:u.username,active:u.active!==false})):[];
         return send(200,{...s,providers:providerView,accounts:(s.accounts||[]).map(publicAccount),me:{id:me.id,username:me.username,name:me.name,role:me.role},users,version:'4.9.0',demo:!!config.demo,aiEnabled:admin&&!!(config.aiEnabled&&config.apiKey),integrations:admin?{telegramBot:!!(config.telegramToken&&config.telegramSecret&&config.telegramOwnerId),extension:!!config.importToken,canboso:canbosoConfigured,canbosoUpdatedAt,genericProviders}:{}});
       }

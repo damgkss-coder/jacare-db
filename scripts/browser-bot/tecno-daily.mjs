@@ -1,4 +1,5 @@
 import {createInterface} from 'node:readline/promises';
+import {Writable} from 'node:stream';
 import {stdin,stdout} from 'node:process';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
@@ -12,6 +13,8 @@ const hourly=process.argv.includes('--hourly');
 const interval=hourly?HOUR:24*HOUR;
 const quietFolder=()=>join(process.env.LOCALAPPDATA||homedir(),'JacareBot','Tecno');
 const single=process.argv.includes('--once');
+const central=process.argv.includes('--central');
+const receiver='https://jacare-db.onrender.com/api/internal/tecno-local';
 const isYes=input=>/^(si|sí)$/i.test(input.trim().normalize('NFC'));
 
 function waitForNextRead(page,ms){
@@ -39,12 +42,31 @@ async function saveLocal(report){
   return {file,batch};
 }
 
+async function publishLocal(report,code){
+  const batch=validateBrowserBatch(report);
+  const result=await fetch(receiver,{method:'POST',redirect:'error',signal:AbortSignal.timeout(45000),
+    headers:{authorization:'Bearer '+code,'content-type':'application/json'},body:JSON.stringify(batch)});
+  if(result.status===401)throw Error('El código de Central venció o fue revocado. Vincula el lector otra vez.');
+  if(!result.ok)throw Error('Central no aceptó el informe.');
+  const receipt=await result.json();
+  if(receipt.ok!==true)throw Error('Central no confirmó la recepción.');
+  return receipt;
+}
+
 async function main(){
   if(!stdin.isTTY)throw Error('Abrí PowerShell para iniciar sesión en privado.');
-  const rl=createInterface({input:stdin,output:stdout});
+  let hidden=false,code=null;
+  const output=new Writable({write(chunk,_encoding,done){if(!hidden)stdout.write(chunk);done();}});
+  const rl=createInterface({input:stdin,output,terminal:!!stdout.isTTY});
   let browser;
   try{
     if(!isYes(await rl.question('¿Usás una cuenta dedicada y Tecno permite la lectura automatizada '+(hourly?'cada hora':'diaria')+'? Escribí SI: ')))return;
+    if(central){
+      stdout.write('Pegá el código de vinculación de Central (no se muestra) y pulsá Enter: ');
+      hidden=true;
+      try{code=(await rl.question('')).trim();}finally{hidden=false;stdout.write('\n');}
+      if(!/^jct_[a-zA-Z0-9_-]{43}$/.test(code))throw Error('El código de Central no tiene el formato esperado.');
+    }
     browser=await chromium.launch({headless:false});
     const context=await browser.newContext({serviceWorkers:'block',acceptDownloads:false});
     const page=await context.newPage();
@@ -59,12 +81,23 @@ async function main(){
       // Reuse this one page. Later runs fetch a fresh catalog instead of re-dating the old DOM.
       const report=await readTecnoPage(page,{navigate:!initial});
       if(!report.rows.length){
+        if(code)try{await publishLocal(report,code);}catch{}
         if(report.probe==='access_denied')throw Error('Tecno rechazó la consulta. El bot se detuvo sin reintentar.');
         if(report.status==='needs_access')throw Error('Tecno volvió a pedir inicio de sesión. El bot se detuvo.');
         throw Error('No se pudo verificar el catálogo. El bot se detuvo sin tocar el último informe.');
       }
       const {file,batch}=await saveLocal(report);
       console.log('Lectura '+(batch.status==='partial'?'parcial':'completada')+': '+batch.rows.length+' ofertas. Informe local: '+file);
+      if(code){
+        try{
+          const receipt=await publishLocal(report,code);
+          console.log(receipt.duplicate?'Central ya tenía esta lectura.':'Central recibió '+receipt.count+' opciones de Tecno.');
+        }catch(error){
+          if(String(error?.message).startsWith('El código de Central'))throw error;
+          console.log('No se confirmó la entrega a Central. Se conservó el informe local.');
+          if(single){process.exitCode=1;return;}
+        }
+      }
       if(single)return;
       console.log('Próxima lectura: '+new Date(Date.parse(batch.checkedAt)+interval).toLocaleString()+'. Dejá abiertos Tecno y PowerShell; no suspendas el PC.');
       if(!await waitForNextRead(page,Math.max(0,Date.parse(batch.checkedAt)+interval-Date.now())))return;
@@ -76,7 +109,7 @@ async function main(){
 }
 main().catch(error=>{
   const msg=String(error?.message??'');
-  const known=['Abrí PowerShell','No se encontró el catálogo','No aparecieron fichas','No se confirmaron fichas','Tecno rechazó','Tecno volvió','No se pudo verificar'];
+  const known=['Abrí PowerShell','No se encontró el catálogo','No aparecieron fichas','No se confirmaron fichas','Tecno rechazó','Tecno volvió','No se pudo verificar','El código de Central'];
   console.error(known.some(s=>msg.startsWith(s))?msg:'El bot de Tecno se detuvo antes de confirmar la lectura. Revisá que Chromium y Tecno estén disponibles.');
   process.exitCode=1;
 });
