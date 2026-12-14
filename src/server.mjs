@@ -293,8 +293,12 @@ export function makeServer(store,config){
       }
       if(p==='/api/operation'&&mutation){
         const b=await body();
-        if(!admin&&(b.command?.type!=='sale'||b.command.loanId||b.command.items!==undefined))return send(403,{error:'Los vendedores solo pueden registrar ventas.'});
+        if(!admin&&(b.command?.type!=='sale'||b.command.loanId||b.command.items!==undefined||(b.command.historical===true&&(b.command.received==null||b.command.received===''))))return send(403,{error:'Los vendedores solo pueden registrar ventas.'});
         return send(200,await store.operation(b.command,label(b.key,100),me));
+      }
+      if(p==='/api/sales/complete-price'&&mutation){
+        const b=await body();
+        return send(200,await store.completeSalePrice(label(b.id,100),{unitPrice:b.unitPrice,currency:b.currency},me));
       }
       if(p==='/api/offers/link-check'&&mutation){
         const b=await body(), snapshot=await store.read();

@@ -8,7 +8,7 @@ export function financialReport(state,operations){
  const baseline=state.financeBaseline?.date?Date.parse(state.financeBaseline.date):null;
  // Las ventas anteriores se fechan en el día de la venta; para el punto de partida cuenta cuándo se registraron.
  const afterBaseline=o=>baseline===null||Date.parse(o.recordedAt||o.date)>=baseline;
- const sales=operations.filter(o=>o.type==='sale'&&!reversed.has(o.id)&&afterBaseline(o));
+ const sales=operations.filter(o=>o.type==='sale'&&!o.pricePending&&!reversed.has(o.id)&&afterBaseline(o));
  let income=0n,historicalIncome=0n,currentIncome=0n,cost=0n,eligible=0n,pending=0n,withdrawn=0n,settlement=0n,expenses=0n;
  for(const o of sales){
   const c=o.costBOB!=null?units(o.costBOB):units(o.costUSDT)*units(o.rate)/1000000n;
