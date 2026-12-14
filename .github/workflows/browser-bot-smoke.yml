@@ -1,0 +1,58 @@
+name: Prueba del bot web
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "scripts/browser-bot/**"
+      - "src/browser-collector.mjs"
+      - ".github/workflows/browser-bot-smoke.yml"
+permissions:
+  contents: read
+jobs:
+  tecno-read-only:
+    if: github.repository == 'damgkss-coder/jacare-db' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'dot/bot-recolector-dedicado'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: scripts/browser-bot
+      - name: Leer Tecno sin credenciales ni escrituras
+        env:
+          JACARE_WEB_TECNO: 'true'
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          timeout 85s node scripts/browser-bot/collect.mjs --expect-login
+      - name: Leer muestra pública de Aflixa sin compras
+        if: always()
+        env:
+          JACARE_BROWSER_SOURCE: aflixa
+          JACARE_WEB_AFLIXA: 'true'
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          timeout 75s node scripts/browser-bot/collect.mjs
+      - name: Leer muestra pública de Premium Latam sin compras
+        if: always()
+        env:
+          JACARE_BROWSER_SOURCE: premiumlatam
+          JACARE_WEB_PREMIUMLATAM: 'true'
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          timeout 100s node scripts/browser-bot/collect.mjs
+      - name: Leer variantes públicas de CuentasBo
+        if: always()
+        env:
+          JACARE_WEB_CUENTASBO: 'true'
+          JACARE_BROWSER_SOURCE: cuentasbo
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          timeout 100s node scripts/browser-bot/collect.mjs

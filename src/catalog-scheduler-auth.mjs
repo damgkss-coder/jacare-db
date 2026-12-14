@@ -10,6 +10,12 @@ const subjects = new Set([
   `repo:${repo}:ref:${ref}`,
   `repo:damgkss-coder@${ownerId}/jacare-db@${repoId}:ref:${ref}`,
 ]);
+const browserAudience = 'https://jacare-db.onrender.com/api/internal/browser-catalog';
+const browserEnv = 'jacare-browser-readonly';
+const browserSubjects = new Set([
+  `repo:${repo}:environment:${browserEnv}`,
+  `repo:damgkss-coder@${ownerId}/jacare-db@${repoId}:environment:${browserEnv}`,
+]);
 const workflow = repo + '/.github/workflows/catalog-sync.yml@' + ref;
 const b64 = /^[A-Za-z0-9_-]+$/;
 
@@ -20,12 +26,14 @@ function decode(part) {
   return bytes;
 }
 
-function trustedClaims(claims, now) {
-  return claims.iss === issuer && claims.aud === audience &&
+function trustedClaims(claims, now, expectedAudience) {
+  return claims.iss === issuer && claims.aud === expectedAudience &&
     claims.repository === repo && claims.repository_id === repoId &&
     claims.repository_owner_id === ownerId && claims.ref === ref &&
     claims.workflow_ref === workflow &&
-    subjects.has(claims.sub) &&
+    (expectedAudience === browserAudience
+      ? claims.environment === browserEnv && browserSubjects.has(claims.sub)
+      : subjects.has(claims.sub)) &&
     ['schedule', 'workflow_dispatch'].includes(claims.event_name) &&
     [claims.iat, claims.nbf, claims.exp].every(Number.isSafeInteger) &&
     claims.iat >= now - 660 && claims.iat <= now + 30 &&
@@ -34,7 +42,7 @@ function trustedClaims(claims, now) {
 }
 
 /** Only the exact main-branch scheduler job can request read-only catalog refresh. */
-export function createCatalogSchedulerAuth({ token, githubEnabled = false, fetcher = fetch, clock = Date.now } = {}) {
+export function createCatalogSchedulerAuth({ token, githubEnabled = false, fetcher = fetch, clock = Date.now, expectedAudience = audience } = {}) {
   const secret = typeof token === 'string' && token.length >= 32 && token.length <= 512 ? Buffer.from(token) : null;
   let keys = new Map(), loadedAt = -Infinity, lastAttempt = -Infinity, keyRequest;
   const refreshKeys = async () => {
@@ -75,7 +83,7 @@ export function createCatalogSchedulerAuth({ token, githubEnabled = false, fetch
       const [a,b,c] = parts, sig = decode(c);
       const header = JSON.parse(decode(a)), claims = JSON.parse(decode(b));
       if (header.alg !== 'RS256' || typeof header.kid !== 'string' || header.kid.length > 140 ||
-          !b64.test(header.kid) || header.crit || !trustedClaims(claims, Math.floor(clock()/1000))) return false;
+          !b64.test(header.kid) || header.crit || !trustedClaims(claims, Math.floor(clock()/1000), expectedAudience)) return false;
       if (clock() - loadedAt >= 900_000 || !keys.has(header.kid)) await refreshKeys();
       const key = keys.get(header.kid);
       return !!key && clock() - loadedAt < 900_000 && verify('RSA-SHA256', Buffer.from(a+'.'+b), key, sig);

@@ -1,7 +1,8 @@
 name: Stock de proveedores
 on:
   schedule:
-    - cron: '7,37 * * * *'
+    - cron: '11 * * * *'
+    - cron: '41 * * * *'
   workflow_dispatch:
 permissions: {}
 concurrency:
@@ -36,3 +37,65 @@ jobs:
           printf 'JACARE stock sync: HTTP %s\n' "$status"
           [[ "$status" = 200 ]]
           jq -e '.ok == true' "$result" >/dev/null
+  browser-bot:
+    if: github.repository == 'damgkss-coder/jacare-db' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '11 * * * *')
+    runs-on: ubuntu-latest
+    timeout-minutes: 11
+    environment: jacare-browser-readonly
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Instalar dependencias del recolector
+        working-directory: scripts/browser-bot
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Leer Tecno y enviar observaciones privadas
+        if: vars.JACARE_WEB_TECNO == 'true'
+        env:
+          JACARE_WEB_TECNO: 'true'
+          TECNO_BROWSER_STATE: ${{ secrets.TECNO_BROWSER_STATE }}
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          if [[ -n "${TECNO_BROWSER_STATE:-}" ]]; then
+            umask 077
+            export TECNO_BROWSER_STATE_FILE="$(mktemp)"
+            trap 'rm -f "$TECNO_BROWSER_STATE_FILE"' EXIT
+            printf '%s' "$TECNO_BROWSER_STATE" > "$TECNO_BROWSER_STATE_FILE"
+          fi
+          unset TECNO_BROWSER_STATE
+          node scripts/browser-bot/collect.mjs --submit
+      - name: Leer Aflixa y enviar observaciones privadas
+        if: ${{ !cancelled() && vars.JACARE_WEB_AFLIXA != 'false' }}
+        env:
+          JACARE_WEB_AFLIXA: 'true'
+          JACARE_BROWSER_SOURCE: aflixa
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          node scripts/browser-bot/collect.mjs --submit
+      - name: Leer Premium Latam y enviar observaciones privadas
+        if: ${{ !cancelled() && vars.JACARE_WEB_PREMIUMLATAM != 'false' }}
+        env:
+          JACARE_WEB_PREMIUMLATAM: 'true'
+          JACARE_BROWSER_SOURCE: premiumlatam
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          node scripts/browser-bot/collect.mjs --submit
+      - name: Leer variantes públicas de CuentasBo
+        if: ${{ !cancelled() && vars.JACARE_WEB_CUENTASBO != 'false' }}
+        env:
+          JACARE_WEB_CUENTASBO: 'true'
+          JACARE_BROWSER_SOURCE: cuentasbo
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          node scripts/browser-bot/collect.mjs --submit
