@@ -285,3 +285,10 @@ nav [data-id="settings"] {
 .provider-info[open] { flex:1 0 100%; }
 .provider-info summary:focus-visible { outline:2px solid #a1f7bf; outline-offset:2px; }
 .provider-info p { display:inline-block; margin:.25rem 0 .15rem .4rem; color:#d4e9df; }
+
+.account-section-picker{margin:0 0 16px;max-width:22rem}
+.account-groups>.account-group{border:1px solid var(--line);border-radius:12px;margin-top:10px}
+.account-group>summary{cursor:pointer;padding:12px 14px;font-weight:700;overflow-wrap:anywhere}
+.account-group>summary small{display:inline-block;margin-inline-start:.6em;font-weight:400}
+.account-group[open]>summary{border-bottom:1px solid var(--line)}
+.account-group>.table-wrap{margin:0}
