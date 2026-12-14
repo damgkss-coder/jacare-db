@@ -100,3 +100,37 @@ test('Editar credenciales de una cuenta conserva el costo BOB explícito de la v
  saveAccount(state,{...a,clientName:a.client.name,phone:'',username:'demo@example.test',password:'solo-prueba'},'clave-de-prueba-de-mas-de-32-caracteres');
  assert.equal(state.accounts[0].costBOB,'84.350000');assert.equal(state.accounts[0].rate,'13.000000');
 });
+
+test('Venta anterior sin precio permanece fuera de resultados y se completa sin mover saldos',async()=>{
+ const db=new PGlite();await db.waitReady;const query=async(sql,args)=>!args&&sql.includes('CREATE TABLE')?{rows:await db.exec(sql)}:db.query(sql,args);
+ const s=new Store({query,connect:async()=>({query,release(){}})});
+ try{
+  await s.init();await fund(s);
+  const wallets=(await s.read()).wallets,command={...sale,historical:true,saleDate:'2026-10-19',received:'',destinationId:undefined};
+  await assert.rejects(s.operation({...command,historical:false,destinationId:'bank'},'missing-current'),/Monto inválido/);
+  await assert.rejects(s.operation({...command,received:'0',destinationId:'bank'},'zero'),/positivo/);
+  const {id}=await s.operation(command,'past-pending');
+  assert.equal((await s.operation(command,'past-pending')).duplicate,true);
+  let {b,r}=await result(s);
+  let saved=b.operations.find(o=>o.id===id);
+  assert.equal(saved.received,null);assert.equal(saved.pricePending,true);assert.equal(saved.profitBOB,null);
+  assert.equal(saved.costBOB,'84.350000');assert.equal(saved.saleDate,'2026-10-19');
+  assert.equal(b.state.accounts.find(a=>a.saleId===id).costBOB,'84.350000');
+  assert.equal(r.saleCount,0);assert.equal(r.finance.costBOB,'0.000000');assert.equal(r.profitBOB,'0.000000');
+  assert.deepEqual(b.state.wallets,wallets);
+  await assert.rejects(s.completeSalePrice(id,{unitPrice:'0',currency:'BOB'}),/positivo/);
+  await assert.rejects(s.completeSalePrice(id,{unitPrice:'100',currency:'CREDIT'}),/Moneda/);
+  await s.completeSalePrice(id,{unitPrice:'100',currency:'BOB'});
+  assert.equal((await s.completeSalePrice(id,{unitPrice:'100',currency:'BOB'})).duplicate,true);
+  await assert.rejects(s.completeSalePrice(id,{unitPrice:'99',currency:'BOB'}),/ya tiene/);
+  ({b,r}=await result(s));saved=b.operations.find(o=>o.id===id);
+  assert.equal(saved.received,'100.000000');assert.equal(saved.pricePending,false);assert.equal(saved.saleDate,'2026-10-19');
+  assert.equal(b.state.accounts.filter(a=>a.saleId===id).length,1);
+  assert.deepEqual(b.state.wallets,wallets);assert.deepEqual(saved.entries,[]);
+  assert.equal(r.saleCount,1);assert.equal(r.finance.historicalIncomeBOB,'100.000000');assert.equal(r.profitBOB,'15.650000');
+  const cancel=await s.operation(command,'old-to-cancel');
+  await s.operation({type:'reversal',targetId:cancel.id,note:'Registro de prueba anulado',rate:'13'},'cancel-old');
+  await assert.rejects(s.completeSalePrice(cancel.id,{unitPrice:'100',currency:'BOB'}),/anulada/);
+  ({b,r}=await result(s));assert.equal(r.saleCount,1);assert.deepEqual(b.state.wallets,wallets);
+ }finally{await db.close();}
+});

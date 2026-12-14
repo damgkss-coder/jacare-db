@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { applyOperation } from './ledger.mjs';
+import { applyOperation,completeHistoricalSalePrice } from './ledger.mjs';
 export const seed = JSON.parse(await readFile(new URL('./seed.json',import.meta.url),'utf8'));
 export const today = () => new Intl.DateTimeFormat('en-CA',{timeZone:'America/La_Paz',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 // Estado tras restablecer: saldos en cero y sin movimientos; clientes, cuentas y catálogo intactos.
@@ -98,6 +98,15 @@ export class Store {
       return {ok:true,id:result.operation.id};
     },actor);
   }
+  async completeSalePrice(id,price,actor){
+    return this.change('sale:complete-price',null,async(s,c)=>{
+      const {rows}=await c.query("SELECT data FROM operations WHERE id=$1 OR data->>'reverses'=$1",[id]);
+      if(rows.some(r=>r.data.reverses===id))throw Error('Esta venta está anulada.');
+      const result=completeHistoricalSalePrice(rows.find(r=>r.data.id===id)?.data,price,new Date().toISOString());
+      if(!result.duplicate)await c.query('UPDATE operations SET data=$2 WHERE id=$1',[id,result.operation]);
+      return {ok:true,duplicate:result.duplicate,id};
+    },actor);
+  }
   async allOperations(){return (await this.pool.query('SELECT data FROM operations ORDER BY created_at,id')).rows.map(r=>r.data);}
   async listUsers(){return (await this.pool.query('SELECT data FROM users ORDER BY created_at,id')).rows.map(r=>r.data);}
   async getUser(id){return (await this.pool.query('SELECT data FROM users WHERE id=$1',[id])).rows[0]?.data||null;}
@@ -154,6 +163,11 @@ export class MemoryStore {
   async readShopShowcase(){return structuredClone({listings:this.state.shop?.listings,offers:this.state.offers,providers:this.state.providers});}
   async change(action,revision,fn,actor=null){const run=this.tail.then(async()=>{const next=structuredClone(this.state);if(revision!=null&&revision!==next.revision)throw Error('Los datos cambiaron.');const result=await fn(next);if(result?.duplicate)return result;next.revision++;this.state=next;return result||{ok:true};});this.tail=run.catch(()=>{});return run;}
   async operation(command,key,actor=null){return this.change('operation',null,s=>{const r=applyOperation(s,command,{id:randomUUID(),idempotencyKey:key,date:new Date().toISOString(),businessDate:today(),userId:actor?.id,userName:actor?.name});s.inventory=r.state.inventory||s.inventory||[];s.loans=r.state.loans||s.loans||[];s.financeBaseline=r.state.financeBaseline||s.financeBaseline||null;s.accounts=r.state.accounts||s.accounts||[];s.wallets=r.state.wallets;s.providers=r.state.providers;s.clients=r.state.clients||s.clients||[];s.operations=r.state.operations;return {ok:true,duplicate:r.duplicate,id:r.operation.id};},actor);}
+  async completeSalePrice(id,price,actor){return this.change('sale:complete-price',null,s=>{
+    if(s.operations.some(o=>o.reverses===id))throw Error('Esta venta está anulada.');
+    const i=s.operations.findIndex(o=>o.id===id),result=completeHistoricalSalePrice(s.operations[i],price,new Date().toISOString());
+    s.operations[i]=result.operation;return {ok:true,duplicate:result.duplicate,id};
+  },actor);}
   async allOperations(){return structuredClone(this.state.operations);}
   async reserveAI(limit){return ++this.usage<=limit;}
   async listUsers(){return [...this.users.values()].map(u=>structuredClone(u));}

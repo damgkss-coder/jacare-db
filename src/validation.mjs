@@ -27,7 +27,7 @@ export function validateBackup(b){
     if(typeof o.id!=='string'||typeof o.idempotencyKey!=='string'||opIds.has(o.id)||keys.has(o.idempotencyKey)||!Number.isFinite(Date.parse(o.date))||!['sale','transfer','deposit','withdrawal','reversal','set_balance','loan_receive','loan_repay','loan_draw','loan_refill','inventory_purchase','salary','finance_baseline'].includes(o.type)||typeof o.fingerprint!=='string'||!Array.isArray(o.entries))throw Error('Operación inválida.');
     if(o.historical&&(o.entries.length||!['sale','reversal','inventory_purchase'].includes(o.type)))throw Error('Venta histórica con movimientos inválidos.');
     opIds.add(o.id);keys.add(o.idempotencyKey);signed(o.profitUSDT);units(o.rate);
-    if(o.type==='sale'){for(const k of ['incomeUSDT','costUSDT','feeUSDT'])units(o[k]);if(typeof o.client?.name!=='string')throw Error('Cliente inválido.');}
+    if(o.type==='sale'){for(const k of ['costUSDT','feeUSDT'])units(o[k]);if(o.pricePending){if(!o.historical||o.entries.length||o.loanId||o.comboItems||o.received!=null||o.unitPrice!=null||o.incomeUSDT!=null||o.incomeBOB!=null||o.profitBOB!=null||units(o.feeUSDT)!==0n||units(o.profitUSDT)!==0n)throw Error('Precio pendiente inválido.');}else units(o.incomeUSDT);if(typeof o.client?.name!=='string')throw Error('Cliente inválido.');}
     if(o.type==='reversal'){for(const k of ['incomeUSDT','costUSDT','feeUSDT'])if(o[k]!=null)signed(o[k]);if(typeof o.reverses!=='string')throw Error('Anulación inválida.');}
     for(const e of o.entries){const w=s.wallets.find(w=>w.id===e.walletId);if(!w||w.currency!==e.currency)throw Error('Movimiento sin billetera correspondiente.');balances.set(w.id,balances.get(w.id)+signed(e.delta));bases.set(w.id,bases.get(w.id)+signed(e.valueUSDT));}
   }

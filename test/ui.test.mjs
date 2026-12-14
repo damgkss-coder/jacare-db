@@ -93,6 +93,12 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   state.wallets[0].name='<img src=x onerror=alert(1)>';
   vm.runInContext('page="capital";render();',context);assert.equal(document.querySelectorAll('main img').length,0);assert.ok(document.querySelector('.brand .central-mark svg'));assert.ok(document.querySelector('main').textContent.includes('<img src=x'));
   vm.runInContext('reviewProvider("gudfy")',context);assert.ok(document.querySelector('#gudfy-catalog'));assert.equal(document.querySelector('#provider-frame'),null);
+  vm.runInContext("saleForm();document.querySelector('#sale-form').elements.historyMode.value='history';salePreview()",context);
+  assert.equal(document.querySelector('#sale-form [name="received"]').required,false);
+  assert.equal(document.querySelector('#sale-form [name="destinationId"]').disabled,true);
+  assert.match(document.querySelector('#sale-preview').textContent,/completar el precio después/);
+  vm.runInContext("document.querySelector('#sale-form').elements.historyMode.value='new';salePreview()",context);
+  assert.equal(document.querySelector('#sale-form [name="received"]').required,true);
   vm.runInContext('saleForm()',context);assert.equal(document.querySelector('#sale-form [name="fee"]'),null);assert.ok(document.querySelector('#sale-form [name="historyMode"]'));
   vm.runInContext('page="finance";render();',context);assert.ok(document.querySelector('main').textContent.includes('Capital prestado'));assert.ok(document.querySelector('[data-action="loan_receive"]'));
   vm.runInContext('saleForm()',context);assert.ok(document.querySelector('[name="costEvidence"]'));assert.ok(document.querySelector('[name="costBOB"]'));assert.ok(document.querySelector('[name="quantity"]'));assert.ok(document.querySelector('[name="paymentAt"]'));
