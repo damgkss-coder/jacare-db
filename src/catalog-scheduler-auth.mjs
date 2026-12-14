@@ -10,6 +10,12 @@ const subjects = new Set([
   `repo:${repo}:ref:${ref}`,
   `repo:damgkss-coder@${ownerId}/jacare-db@${repoId}:ref:${ref}`,
 ]);
+const browserAudience = 'https://jacare-db.onrender.com/api/internal/browser-catalog';
+const browserEnv = 'jacare-browser-readonly';
+const browserSubjects = new Set([
+  `repo:${repo}:environment:${browserEnv}`,
+  `repo:damgkss-coder@${ownerId}/jacare-db@${repoId}:environment:${browserEnv}`,
+]);
 const workflow = repo + '/.github/workflows/catalog-sync.yml@' + ref;
 const b64 = /^[A-Za-z0-9_-]+$/;
 
@@ -25,7 +31,9 @@ function trustedClaims(claims, now, expectedAudience) {
     claims.repository === repo && claims.repository_id === repoId &&
     claims.repository_owner_id === ownerId && claims.ref === ref &&
     claims.workflow_ref === workflow &&
-    subjects.has(claims.sub) &&
+    (expectedAudience === browserAudience
+      ? claims.environment === browserEnv && browserSubjects.has(claims.sub)
+      : subjects.has(claims.sub)) &&
     ['schedule', 'workflow_dispatch'].includes(claims.event_name) &&
     [claims.iat, claims.nbf, claims.exp].every(Number.isSafeInteger) &&
     claims.iat >= now - 660 && claims.iat <= now + 30 &&

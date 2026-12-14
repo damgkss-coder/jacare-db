@@ -5,7 +5,7 @@ El trabajo `browser-bot` corre en los mismos horarios de GitHub Actions que los 
 ## Alta de una fuente
 
 - Tecno es el primer adaptador implementado para navegador. Desactivado por defecto. Verificar que la fuente permite consultas del bot y que la sesión dedicada está disponible. No extraer, trasladar o reutilizar sesiones de un usuario fuera de un mecanismo aprobado. El bot se detiene ante una barrera de acceso o un formato que no reconoce; no intenta saltarlos.
-- Activación luego de verificar el acceso: `WEB_BOT_TECNO_ENABLED=true` en Render y `JACARE_WEB_TECNO=true` en variables de GitHub. Si la modalidad autorizada requiere sesión, configurar su estado exclusivamente como secreto `TECNO_BROWSER_STATE`. No usar chat ni guardar claves o estados en el repositorio. En una prueba sin permiso para publicar observaciones, ejecutar el bot sin `--submit`.
+- Activación luego de verificar el acceso: `WEB_BOT_TECNO_ENABLED=true` en Render y `JACARE_WEB_TECNO=true` en variables de GitHub. Si la modalidad autorizada requiere sesión, vincularla con el asistente local descrito más abajo. No usar chat ni guardar claves o estados en el repositorio. En una prueba sin permiso para publicar observaciones, ejecutar el bot sin `--submit`.
 - Al comprobar una ejecución, verificar el conteo y después Distribuidores → Tecno → Bot recolector. El sistema no supone que un símbolo «$» identifica USDT, ni usa «Ilimitado» como unidades confirmadas. Si una oferta deja de aparecer, se conserva como histórica.
 - Los demás proveedores requieren un adaptador para su página y su acceso autorizado; no heredan rutas, contraseñas ni permisos de Tecno. Los conectores API actuales no cambian; el sistema no considera una fuente activa solo por haberla registrado. No automatizar el panel de Sky sin autorización de Sky.
 
@@ -13,3 +13,18 @@ El trabajo `browser-bot` corre en los mismos horarios de GitHub Actions que los 
 
 Se agregaron cuatro fichas públicas concretas de Netflix, Spotify y Canva.
 Nunca se presenta esa muestra como catálogo completo. Requiere habilitar `WEB_BOT_AFLIXA_ENABLED=true` en Render y `JACARE_WEB_AFLIXA=true` en GitHub después de validar el acceso. Las observaciones conservan Bs y prefieren el precio web de descuento sobre el tachado; no mezclan el precio de WhatsApp.
+
+## Vincular la cuenta dedicada de Tecno
+
+Solo para una cuenta dedicada cuyo proveedor permite la lectura automatizada. No uses la cuenta principal ni desactives la verificación en dos pasos. Desde [Environments](https://github.com/damgkss-coder/jacare-db/settings/environments), creá el entorno `jacare-browser-readonly`. En Deployment branches and tags, seleccioná Selected branches and tags y agregá una sola regla Branch: `main`. No configures el secreto a nivel de todo el repositorio.
+
+Con Node.js y GitHub CLI instalados y autenticados como administrador del repositorio, abrí una terminal en una copia revisada de esta rama:
+
+```sh
+cd scripts/browser-bot
+npm ci --ignore-scripts --no-audit --no-fund
+npx playwright install chromium
+node link-tecno.mjs
+```
+
+La herramienta abre un navegador nuevo. Iniciá sesión ahí y volvé a la terminal al ver el catálogo. La herramienta comprueba la sesión en el recolector antes de guardarla. Envía la sesión directamente al secreto del entorno mediante GitHub CLI, sin escribirla a un archivo ni mostrarla. No activa producción, no compra ni envía observaciones. Si venciera, repetí el inicio de sesión; también podés revocar la sesión en Tecno y eliminar el secreto.

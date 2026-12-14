@@ -40,6 +40,7 @@ jobs:
     if: github.repository == 'damgkss-coder/jacare-db' && github.ref == 'refs/heads/main' && (vars.JACARE_WEB_TECNO == 'true' || vars.JACARE_WEB_AFLIXA == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    environment: jacare-browser-readonly
     permissions:
       contents: read
       id-token: write

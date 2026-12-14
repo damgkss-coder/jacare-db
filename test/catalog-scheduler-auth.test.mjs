@@ -75,10 +75,14 @@ test('unknown signing keys cannot force repeated lookups and key network errors 
   assert.equal(await setup({fetcher:async()=>{throw Error('network');}}).auth(jwt()),false);
 });
 
+const browserClaims={environment:'jacare-browser-readonly',sub:'repo:damgkss-coder/jacare-db:environment:jacare-browser-readonly'};
 test('el bot de navegador requiere una audiencia diferente del conector original',async()=>{
   const expectedAudience='https://jacare-db.onrender.com/api/internal/browser-catalog';
   assert.equal(await setup({expectedAudience}).auth(jwt()),false);
-  assert.equal(await setup({expectedAudience}).auth(jwt({aud:expectedAudience})),true);
+  assert.equal(await setup({expectedAudience}).auth(jwt({aud:expectedAudience})),false);
+  assert.equal(await setup({expectedAudience}).auth(jwt({aud:expectedAudience,...browserClaims})),true);
+  assert.equal(await setup({expectedAudience}).auth(jwt({aud:expectedAudience,...browserClaims,ref:'refs/heads/other'})),false);
+  assert.equal(await setup().auth(jwt(browserClaims)),false);
   assert.equal(await setup().auth(jwt({aud:expectedAudience})),false);
 });
 
@@ -93,7 +97,7 @@ test('HTTP: recolector autenticado crea solo observaciones privadas',async t=>{
   t.after(()=>new Promise(resolve=>server.close(resolve)));
   const at=Math.floor(Date.now()/1000), endpoint='http://127.0.0.1:'+server.address().port+'/api/internal/browser-catalog';
   const claims={iat:at-5,nbf:at-5,exp:at+290};
-  const ok=jwt({...claims,aud:'https://jacare-db.onrender.com/api/internal/browser-catalog'});
+  const ok=jwt({...claims,...browserClaims,aud:'https://jacare-db.onrender.com/api/internal/browser-catalog'});
   const body={source:'tecno',checkedAt:new Date().toISOString(),status:'success',rows:[{variant:'Ejemplo',seller:'Vendedor',price:'1.65',priceSymbol:'$',stock:14,availability:'available',delivery:'Autoentrega'}]};
   const post=(authorization,payload=body)=>fetch(endpoint,{method:'POST',headers:{authorization,'content-type':'application/json'},body:JSON.stringify(payload)});
   assert.equal((await post(jwt(claims))).status,401);
