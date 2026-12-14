@@ -109,7 +109,7 @@ jobs:
           export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
           node scripts/browser-bot/collect.mjs --submit
       - name: Leer catálogo público de 1Bolivias
-        if: ${{ !cancelled() && vars.JACARE_WEB_BOLIVIAS1 == 'approved' }}
+        if: ${{ !cancelled() && vars.JACARE_WEB_BOLIVIAS1 == 'true' }}
         env:
           JACARE_WEB_BOLIVIAS1: 'true'
           JACARE_BROWSER_SOURCE: bolivias1
