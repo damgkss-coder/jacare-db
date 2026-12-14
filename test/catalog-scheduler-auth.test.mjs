@@ -108,3 +108,11 @@ test('HTTP: recolector autenticado crea solo observaciones privadas',async t=>{
   assert.equal(after.providers.find(x=>x.id==='test-web').browserCatalog.rows[0].price,'1.65');
   for(const k of ['offers','shop','wallets','operations'])assert.deepEqual(after[k],before[k]);
 });
+
+test('solo las ejecuciones manuales autenticadas pueden declarar el modo a demanda',async()=>{
+  const t=setup({returnEvent:true,token:'Y'.repeat(32)});
+  assert.equal(await t.auth(jwt()),'schedule');
+  assert.equal(await t.auth(jwt({event_name:'workflow_dispatch'})),'workflow_dispatch');
+  assert.equal(await t.auth(jwt({event_name:'workflow_dispatch'},other.privateKey)),false);
+  assert.equal(await t.auth('Bearer '+'Y'.repeat(32)),'token');
+});

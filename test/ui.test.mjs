@@ -13,9 +13,24 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   vm.runInContext(fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/,'')+';globalThis.ready=reload();',context);
   await context.ready;
   for(const p of ['overview','sales','accounts','capital','finance','providers','users','settings']){
-    vm.runInContext(`page='${p}';render();`,context);assert.equal(document.querySelectorAll('nav button').length,8);assert.ok(document.querySelector('h1'));
+    vm.runInContext(`page='${p}';render();`,context);assert.equal(document.querySelectorAll('nav button').length,9);assert.ok(document.querySelector('h1'));
     if(p==='providers')assert.equal(document.querySelectorAll('tbody tr').length,177);
   }
+  vm.runInContext(`
+    priceReview={nextReviewAt:'2026-12-14T22:11:00.000Z',latest:'2026-12-14T21:11:00.000Z',dispatchEnabled:false,providers:[
+      {id:'demo',name:'Proveedor uno',status:'recent',rows:[{product:'<img src=x>',variant:'Plan',source:'API',price:'2.20',currency:'USDT',stock:0,availability:'out_of_stock',fresh:true,checkedAt:'2026-12-14T21:11:00Z',description:'<b>Condiciones</b>'}]},
+      {id:'pending',name:'Proveedor dos',status:'no_source',rows:[]}
+    ]};page='prices';render();syncReviewClock(Date.parse('2026-12-14T21:26:00Z'));renderPriceRows(Date.parse('2026-12-14T21:26:00Z'));
+  `,context);
+  assert.equal(document.querySelector('#catalog-countdown').textContent,'45:00');
+  assert.match(document.querySelector('#catalog-actions').textContent,/Actualizar ahora en GitHub/);
+  assert.match(document.querySelector('#catalog-results').textContent,/Agotado · 0 uds/);
+  assert.equal(document.querySelector('#catalog-results img'),null);
+  assert.ok(document.querySelector('#catalog-results details p').textContent.includes('<b>Condiciones</b>'));
+  vm.runInContext(`priceProvider='pending';renderPriceRows();`,context);
+  assert.match(document.querySelector('#catalog-results').textContent,/Sin fuente automática confirmada/);
+  vm.runInContext(`priceProvider='';priceReview.dispatchEnabled=true;render();`,context);
+  assert.ok(document.querySelector('[data-action="catalog-run"]'));
   vm.runInContext(`
     const originalOffers=state.offers;
     state.offers=[

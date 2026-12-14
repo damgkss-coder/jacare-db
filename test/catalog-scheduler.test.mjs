@@ -196,3 +196,18 @@ test('Modo ampliado: todos los conectores autorizados, sin inferir stock ni toca
   assert.ok((await runCatalogScheduler(store,options)).ok);
   assert.equal(seen.length,5);
 });
+
+test('una revisión a demanda puede consultar a los 15 minutos sin duplicar peticiones seguidas',async()=>{
+  const store=await fixture();
+  let now=Date.parse('2026-12-14T21:11:00.000Z'),calls=0;
+  const config={...cfg,catalogSyncNow:()=>new Date(now),catalogSyncFetch:(...args)=>{calls++;return goodFetch(...args);}};
+  await runCatalogScheduler(store,config);
+  assert.equal(calls,2);
+  now+=15*60*1000;
+  await runCatalogScheduler(store,config);
+  assert.equal(calls,2);
+  await runCatalogScheduler(store,config,{manual:true});
+  assert.equal(calls,4);
+  await runCatalogScheduler(store,config,{manual:true});
+  assert.equal(calls,4);
+});

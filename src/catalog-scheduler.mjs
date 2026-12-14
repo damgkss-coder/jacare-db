@@ -78,10 +78,10 @@ function privateCandidate(row,obs){
   return {sourceId:obs.sourceId, product:trim(row.product,150),variant:trim(row.variant,150),
     stock:obs.stock===null?'':String(obs.stock),explicitAvailability:obs.explicitAvailability,
     price:obs.price??'',currency:obs.currency??'',duration:Number.isSafeInteger(row.duration)?row.duration:null,
-    unit:['dias','meses','unico','pendiente'].includes(row.unit)?row.unit:'pendiente'};
+    unit:['dias','meses','unico','pendiente'].includes(row.unit)?row.unit:'pendiente',guarantee:trim(row.guarantee,150),description:trim(row.description,500)};
 }
 
-export async function runCatalogScheduler(store,config){
+export async function runCatalogScheduler(store,config,{manual=false}={}){
   const clock=config.catalogSyncNow||(()=>new Date());
   const started=clock(),runId=randomUUID(),ms=started.getTime(),at=started.toISOString();
   const slot=Math.floor(ms/CATALOG_INTERVAL_MS),all=config.catalogSyncAllProviders===true;
@@ -94,7 +94,8 @@ export async function runCatalogScheduler(store,config){
       const {provider,settings}=plan,previous=provider.catalogSchedule;
       // Durable claim committed before network I/O. The workspace row lock serializes competing claims.
       const priorTime=parseStamp(previous?.lastAttemptAt);
-      if(previous?.slot===slot||(Number.isFinite(priorTime)&&ms-priorTime<MIN_REFRESH_GAP_MS)){
+      if((!manual&&previous?.slot===slot)||(Number.isFinite(priorTime)&&
+         ms-priorTime<(manual&&previous?.status!=='running'?5*60*1000:MIN_REFRESH_GAP_MS))){
         statuses.push(safeStatus(name,'duplicate'));continue;
       }
       provider.catalogSchedule={...(sameLink(previous,settings)?previous:{}),integrationId:settings.id,
