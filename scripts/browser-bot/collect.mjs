@@ -1,5 +1,5 @@
 import {readFile} from 'node:fs/promises';
-import {browserSources,parseTecnoCard,parseAflixaCard,parsePremiumLatamCard,parseCuentasBoVariant,BROWSER_COLLECTOR_AUDIENCE} from '../../src/browser-collector.mjs';
+import {browserSources,parseTecnoCard,parseAflixaCard,parsePremiumLatamCard,parseCuentasBoVariant,parseKousCard,BROWSER_COLLECTOR_AUDIENCE} from '../../src/browser-collector.mjs';
 
 export const TECNO_CARD_SELECTOR='div.sc-jDfxep';
 export async function inspectTecnoCards(page){
@@ -135,6 +135,33 @@ export const collectCuentasBo=browser=>collectPublicCards(browser,'cuentasbo',as
   });
   return rows.map(row=>parseCuentasBoVariant({title,...row})).filter(Boolean);
 });
+export async function collectKous(browser){
+  const source=browserSources.kous,context=await browser.newContext({serviceWorkers:'block',acceptDownloads:false});
+  const rows=[];let probe='navigation',visible=0;
+  try{
+    await context.route('**/*',route=>{
+      const req=route.request(),u=new URL(req.url());
+      const axios=req.resourceType()==='script'&&u.href==='https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js';
+      if(req.method()!=='GET'||(u.origin!==source.origin&&!axios)||['image','media','font'].includes(req.resourceType()))return route.abort();
+      return route.continue();
+    });
+    const page=await context.newPage();
+    const response=await page.goto(source.catalog,{waitUntil:'domcontentloaded',timeout:18000});
+    if(response?.ok()&&page.url()===source.catalog){
+      const cards=page.locator('.product-card:visible');
+      probe='no_cards';
+      await cards.first().waitFor({state:'visible',timeout:14000});
+      visible=await cards.count();probe='unreadable_cards';
+      const parsed=(await cards.evaluateAll(els=>els.slice(0,80).map(card=>({
+        title:card.querySelector('h3')?.innerText,text:card.innerText,
+        prices:[...card.querySelectorAll('span.grad-text')].filter(e=>e.getClientRects().length).map(e=>e.innerText)
+      })))).map(parseKousCard).filter(Boolean);
+      rows.push(...parsed);if(rows.length)probe='read';
+    }else if([403,429].includes(response?.status()))probe='access_denied';
+  }catch{/* No retry or estimate from carts, login pages, or blocking responses. */}
+  finally{await context.close();}
+  return {source:'kous',checkedAt:new Date().toISOString(),status:rows.length?'partial':'read_error',rows,probe,visible};
+}
 async function ship(payload){
   const oidc=new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
   oidc.searchParams.set('audience',BROWSER_COLLECTOR_AUDIENCE);
@@ -152,9 +179,9 @@ async function main(){
   const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE}:{})});
   try{
     const storageState=process.env.TECNO_BROWSER_STATE_FILE?JSON.parse(await readFile(process.env.TECNO_BROWSER_STATE_FILE,'utf8')):undefined;
-    const report=source==='aflixa'?await collectAflixa(browser):source==='premiumlatam'?await collectPremiumLatam(browser):source==='cuentasbo'?await collectCuentasBo(browser):await collectTecno(browser,{storageState});
+    const report=source==='aflixa'?await collectAflixa(browser):source==='premiumlatam'?await collectPremiumLatam(browser):source==='cuentasbo'?await collectCuentasBo(browser):source==='kous'?await collectKous(browser):await collectTecno(browser,{storageState});
     if(process.argv.includes('--submit'))await ship(report);
-    console.log(JSON.stringify({source:report.source,status:report.status,rows:report.rows.length,...(source==='tecno'?{probe:report.probe,visible:report.visible}:{})}));
+    console.log(JSON.stringify({source:report.source,status:report.status,rows:report.rows.length,...(['tecno','kous'].includes(source)?{probe:report.probe,visible:report.visible}:{})}));
     if(!report.rows.length&&!(report.status==='needs_access'&&process.argv.includes('--expect-login')&&!process.argv.includes('--submit')))process.exitCode=1;
   }finally{await browser.close();}
 }

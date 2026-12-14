@@ -99,3 +99,12 @@ jobs:
           set -euo pipefail
           export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
           node scripts/browser-bot/collect.mjs --submit
+      - name: Leer precios en reales y stock de Kous
+        if: ${{ !cancelled() && vars.JACARE_WEB_KOUS == 'true' }}
+        env:
+          JACARE_WEB_KOUS: 'true'
+          JACARE_BROWSER_SOURCE: kous
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          node scripts/browser-bot/collect.mjs --submit

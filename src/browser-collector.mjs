@@ -15,6 +15,7 @@ export const browserSources=Object.freeze({
     '/product/prime-video-perfil-1-mes-entrega-automatica',
     '/product/gx-tv-1-mes-cuenta-completa-entrega-automatica'
   ]},
+  kous:{origin:'https://kous.lat',catalog:'https://kous.lat/store/kous',priceSymbol:'R$',providerAliases:['kousstore']},
   cuentasbo:{origin:'https://cuentasbo.com',priceSymbol:'Bs',providerAliases:['cuentasbo'],pages:[
     '/spotify-premium-bolivia/','/netflix-bolivia/','/youtube-premium-en-bolivia/','/disney-premium-bolivia/'
   ]}
@@ -74,6 +75,19 @@ export function parseCuentasBoVariant({title,labels,price,inStock}={}){
   return {variant,seller:'Cuentas Bo',price:price.toFixed(2),priceSymbol:'Bs',stock:inStock?null:0,
     availability:inStock?'available':'out_of_stock',delivery:null};
 }
+export function parseKousCard({title,text,prices}={}){
+  const variant=bounded(title,150);
+  if(!variant||typeof text!=='string'||text.length>6000||!Array.isArray(prices)||prices.length!==1)return null;
+  const price=normalize(prices[0]).match(/^R\$\s*(\d{1,7}),(\d{2})$/);
+  if(!price||Number(price[1]+'.'+price[2])<=0)return null;
+  const lines=text.split('\n').map(normalize);
+  const quantities=lines.flatMap(l=>{const m=l.match(/^(\d{1,8})\s+em estoque$/iu);return m?[Number(m[1])]:[];});
+  const soldOut=lines.some(l=>/^esgotado$/iu.test(l));
+  if(quantities.length>1||soldOut&&quantities.some(q=>q!==0)||!soldOut&&!quantities.length)return null;
+  const stock=soldOut?0:quantities[0];
+  return {variant,seller:'Kous Store',price:Number(price[1])+'.'+price[2],priceSymbol:'R$',stock,availability:stock===0?'out_of_stock':'available',delivery:null};
+}
+
 export function validateBrowserBatch(payload,now=Date.now()){
   const source=Object.hasOwn(browserSources,payload?.source)?browserSources[payload.source]:null;
   const at=typeof payload?.checkedAt==='string'?Date.parse(payload.checkedAt):NaN;

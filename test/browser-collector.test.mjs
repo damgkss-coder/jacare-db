@@ -78,3 +78,16 @@ test('CuentasBo registra precio exacto de la combinación y no inventa unidades'
   assert.equal(validateBrowserBatch(record,now).rows[0].stock,null);
   assert.throws(()=>validateBrowserBatch({...record,source:'premiumlatam'},now),/no válida/);
 });
+
+test('Kous conserva el precio en reales y distingue cantidades de carrito y agotados',async()=>{
+  const {parseKousCard,validateBrowserBatch}=await import('../src/browser-collector.mjs');
+  const row={title:'Servicio de prueba (perfil)',text:'Perfil\n15 em estoque\nPor apenas\nR$ 10,00\n1\nComprar',prices:['R$ 10,00']};
+  const result=parseKousCard(row);
+  assert.deepEqual(result,{variant:row.title,seller:'Kous Store',price:'10.00',priceSymbol:'R$',stock:15,availability:'available',delivery:null});
+  assert.equal(parseKousCard({...row,text:'ESGOTADO\nEsgotado'}).stock,0);
+  assert.equal(parseKousCard({...row,text:'ESGOTADO\n15 em estoque'}),null);
+  assert.equal(parseKousCard({...row,text:'Por apenas\nR$ 10,00\n1\nComprar'}),null);
+  assert.equal(parseKousCard({...row,prices:['R$ 10,00','R$ 5,00']}),null);
+  const batch=validateBrowserBatch({source:'kous',checkedAt:new Date().toISOString(),status:'partial',rows:[result]});
+  assert.equal(batch.rows[0].priceSymbol,'R$');
+});
