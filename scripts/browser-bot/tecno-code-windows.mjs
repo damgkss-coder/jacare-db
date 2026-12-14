@@ -71,3 +71,21 @@ export function askWindowsLinkCode({run=execFileSync,root=process.env.SystemRoot
     return /^jct_[a-zA-Z0-9_-]{43}$/.test(value)?value:null;
   }catch{throw Error('No se pudo abrir la ventana de vinculacion de Windows.');}
 }
+
+// Opt-in and single-purpose: ignore all clipboard contents except a Central pairing code.
+const clipboardScript=String.raw`
+$ErrorActionPreference = 'Stop'
+$copied = [string](Microsoft.PowerShell.Management\Get-Clipboard -Raw)
+$copied = $copied.Trim()
+if ($copied -cmatch '^jct_[a-zA-Z0-9_-]{43}$') { [Console]::Out.Write($copied) }
+`;
+
+export function readWindowsPairingClipboard({run=execFileSync,root=process.env.SystemRoot||'C:\\Windows'}={}){
+  const binary=win32.join(root,'System32','WindowsPowerShell','v1.0','powershell.exe');
+  const script=Buffer.from(clipboardScript,'utf16le').toString('base64');
+  try{
+    const value=run(binary,['-NoProfile','-NonInteractive','-STA','-EncodedCommand',script],
+      {encoding:'utf8',stdio:['ignore','pipe','ignore'],windowsHide:true,timeout:10000,maxBuffer:4096}).trim();
+    return /^jct_[a-zA-Z0-9_-]{43}$/.test(value)?value:null;
+  }catch{throw Error('No se pudo leer el código del portapapeles de Windows.');}
+}

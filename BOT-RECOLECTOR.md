@@ -78,3 +78,5 @@ node tecno-daily.mjs --hourly --central
 4. El código vence en 30 días y se puede revocar o rotar en Central. Cierra la ventana para detener el lector. El cron de GitHub no controla este lector local y el botón general no abre el navegador de tu PC.
 
 SkyStreaming no se automatiza con credenciales personales. Usa una cuenta o un catálogo de solo lectura que Sky autorice para automatización, con la frecuencia que indique el proveedor.
+
+Si la ventana privada no aparece en Windows, ejecuta `node tecno-daily.mjs --hourly --central-portapapeles`. Cuando espere la confirmación, copia **solo** el código desde Central y escribe `SI` en PowerShell, sin pegar el código. El programa revisa una vez el portapapeles, acepta únicamente el formato del código y no lo imprime ni lo guarda.
