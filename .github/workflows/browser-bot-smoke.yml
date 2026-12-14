@@ -56,3 +56,35 @@ jobs:
           set -euo pipefail
           export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
           timeout 100s node scripts/browser-bot/collect.mjs
+
+  public-wave2:
+    if: github.repository == 'damgkss-coder/jacare-db' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'dot/bolivias-lion-catalog'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: scripts/browser-bot
+      - name: Verificar lectura pública de 1Bolivias
+        if: always()
+        env:
+          JACARE_WEB_BOLIVIAS1: 'true'
+          JACARE_BROWSER_SOURCE: bolivias1
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          timeout 60s node scripts/browser-bot/collect.mjs
+      - name: Verificar lectura pública de Lion Tech
+        if: always()
+        env:
+          JACARE_WEB_LION: 'true'
+          JACARE_BROWSER_SOURCE: lion
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          timeout 60s node scripts/browser-bot/collect.mjs

@@ -1,5 +1,5 @@
 import {readFile} from 'node:fs/promises';
-import {browserSources,parseTecnoCard,parseAflixaCard,parsePremiumLatamCard,parseCuentasBoVariant,BROWSER_COLLECTOR_AUDIENCE} from '../../src/browser-collector.mjs';
+import {browserSources,parseTecnoCard,parseAflixaCard,parsePremiumLatamCard,parseCuentasBoVariant,parse1BoliviasPlan,parseLionVariant,BROWSER_COLLECTOR_AUDIENCE} from '../../src/browser-collector.mjs';
 
 export const TECNO_CARD_SELECTOR='div.sc-jDfxep';
 export async function inspectTecnoCards(page){
@@ -135,6 +135,51 @@ export const collectCuentasBo=browser=>collectPublicCards(browser,'cuentasbo',as
   });
   return rows.map(row=>parseCuentasBoVariant({title,...row})).filter(Boolean);
 });
+async function collectListing(browser,id,selector,max,read){
+  const source=browserSources[id],context=await browser.newContext({javaScriptEnabled:false,serviceWorkers:'block',acceptDownloads:false});
+  let rows=[];
+  try{
+    await context.route('**/*',route=>{
+      const req=route.request(),u=new URL(req.url());
+      if(req.method()!=='GET'||u.origin!==source.origin||!req.isNavigationRequest())return route.abort();
+      return route.continue();
+    });
+    const page=await context.newPage();
+    const response=await page.goto(source.catalog,{waitUntil:'domcontentloaded',timeout:19000});
+    if(response?.ok()&&page.url()===source.catalog){
+      const list=page.locator(selector);
+      if(await list.count()<=max)rows=await read(list);
+    }
+  }catch{/* Fail closed when the published listing is unavailable. */}
+  finally{await context.close();}
+  return {source:id,checkedAt:new Date().toISOString(),status:rows.length?'partial':'read_error',rows:rows.slice(0,250)};
+}
+
+export const collect1Bolivias=browser=>collectListing(browser,'bolivias1','#planes .platform-column .compact-plan',30,async list=>{
+  const raw=await list.evaluateAll(cards=>cards.map(card=>({
+    platform:card.closest('.platform-column')?.querySelector('h3')?.textContent,
+    level:card.querySelector('h4')?.textContent,displayPrice:card.querySelector('.compact-price-row strong')?.textContent,
+    billing:card.querySelector('.compact-price-col > span')?.textContent,
+    screens:card.querySelector('.device-toggle-btn.active span')?.textContent,
+    capacity:card.querySelector('.capacity-note')?.textContent,
+    soldOut:card.classList.contains('is-sold-out')
+  })));
+  return raw.map(parse1BoliviasPlan).filter(Boolean);
+});
+
+export const collectLion=browser=>collectListing(browser,'lion','.js-item-product[data-product-type="list"]',30,async list=>{
+  const raw=await list.evaluateAll(cards=>cards.flatMap(card=>{
+    const title=card.querySelector('.js-item-name')?.textContent.trim();
+    const data=card.getAttribute('data-variants');
+    if(!title||!data||data.length>100000)return [];
+    try{const variants=JSON.parse(data);return Array.isArray(variants)&&variants.length<=40?variants.map(v=>({title,row:{
+      id:v.id,is_visible:v.is_visible,available:v.available,contact:v.contact,stock:v.stock,
+      price_short:v.price_short,price_number:v.price_number,option0:v.option0,option1:v.option1,option2:v.option2
+    }})):[];}catch{return [];}
+  }));
+  return raw.map(parseLionVariant).filter(Boolean);
+});
+
 async function ship(payload){
   const oidc=new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
   oidc.searchParams.set('audience',BROWSER_COLLECTOR_AUDIENCE);
@@ -152,7 +197,7 @@ async function main(){
   const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE}:{})});
   try{
     const storageState=process.env.TECNO_BROWSER_STATE_FILE?JSON.parse(await readFile(process.env.TECNO_BROWSER_STATE_FILE,'utf8')):undefined;
-    const report=source==='aflixa'?await collectAflixa(browser):source==='premiumlatam'?await collectPremiumLatam(browser):source==='cuentasbo'?await collectCuentasBo(browser):await collectTecno(browser,{storageState});
+    const report=source==='aflixa'?await collectAflixa(browser):source==='premiumlatam'?await collectPremiumLatam(browser):source==='cuentasbo'?await collectCuentasBo(browser):source==='bolivias1'?await collect1Bolivias(browser):source==='lion'?await collectLion(browser):await collectTecno(browser,{storageState});
     if(process.argv.includes('--submit'))await ship(report);
     console.log(JSON.stringify({source:report.source,status:report.status,rows:report.rows.length,...(source==='tecno'?{probe:report.probe,visible:report.visible}:{})}));
     if(!report.rows.length&&!(report.status==='needs_access'&&process.argv.includes('--expect-login')&&!process.argv.includes('--submit')))process.exitCode=1;

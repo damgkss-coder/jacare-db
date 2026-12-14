@@ -78,3 +78,22 @@ test('CuentasBo registra precio exacto de la combinación y no inventa unidades'
   assert.equal(validateBrowserBatch(record,now).rows[0].stock,null);
   assert.throws(()=>validateBrowserBatch({...record,source:'premiumlatam'},now),/no válida/);
 });
+
+test('1Bolivias conserva disponibilidad anunciada sin simular cantidades',async()=>{
+ const {parse1BoliviasPlan}=await import('../src/browser-collector.mjs');
+ const row={platform:'ChatGPT en Bolivia',level:'Plus',displayPrice:'30 Bs',billing:'por mes',screens:'1 Pantalla',capacity:'Cupos disponibles',soldOut:false};
+ assert.deepEqual(parse1BoliviasPlan(row),{variant:'ChatGPT Plus · 1 mes · 1 Pantalla',seller:'1Bolivias',price:'30.00',priceSymbol:'Bs',stock:null,availability:'available',delivery:null});
+ assert.equal(parse1BoliviasPlan({...row,soldOut:true,capacity:'Cupos agotados'}).stock,0);
+ assert.equal(parse1BoliviasPlan({...row,screens:'2 Pantallas'}),null);
+ assert.equal(parse1BoliviasPlan({...row,billing:'por trimestre'}),null);
+ assert.equal(parse1BoliviasPlan({...row,platform:'Gemini en Bolivia',level:'Pro',screens:'',capacity:'Enviamos el acceso a tu correo personal'}).availability,'unknown');
+});
+test('Lion compara variantes visibles solo con precios USD explícitos',async()=>{
+ const {parseLionVariant,validateBrowserBatch}=await import('../src/browser-collector.mjs');
+ const x={title:'Servicio',row:{id:1,available:true,is_visible:true,contact:false,stock:null,price_short:'$1.50 USD',price_number:1.5,option0:'1 pantalla',option1:'1 mes',option2:'STANDARD'}};
+ const row=parseLionVariant(x); assert.equal(row.variant,'Servicio · 1 pantalla · 1 mes · STANDARD');
+ assert.equal(row.stock,null);assert.equal(row.price,'1.50');assert.equal(row.availability,'available');
+ for(const field of [{contact:true},{price_short:'$1.50 COP'},{price_number:0},{stock:0},{is_visible:false},{available:false,stock:3}])
+  assert.equal(parseLionVariant({...x,row:{...x.row,...field}}),null);
+ const r=validateBrowserBatch({source:'lion',status:'partial',checkedAt:new Date().toISOString(),rows:[row]});assert.equal(r.rows.length,1);
+});
