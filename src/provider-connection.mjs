@@ -70,8 +70,9 @@ export function recordPublicCatalog(provider,result){
 }
 
 export function publicConnections(providers,integrations,config,admin){
-  return providers.map(({apiConnection,publicScan,apiObservation,catalogSchedule,...provider})=>{
+  return providers.map(({apiConnection,publicScan,apiObservation,catalogSchedule,browserCatalog,...provider})=>{
     if(!admin)return provider;
+    if(browserCatalog)provider.browserCatalog=browserCatalog;
     const visibleScan=publicScan?{status:publicScan.status,checkedAt:publicScan.checkedAt,lastSyncedAt:publicScan.lastSyncedAt||null,lastError:publicScan.lastError||null}:undefined;
     if(!apiConnection)return {...provider,publicScan:visibleScan};
     const {id,kind,version,status,checkedAt,lastSyncedAt,productCount,availableProductCount,lastError,authStatus,balance,balanceCheckedAt}=apiConnection;

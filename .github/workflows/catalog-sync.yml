@@ -36,3 +36,36 @@ jobs:
           printf 'JACARE stock sync: HTTP %s\n' "$status"
           [[ "$status" = 200 ]]
           jq -e '.ok == true' "$result" >/dev/null
+  browser-bot:
+    if: github.repository == 'damgkss-coder/jacare-db' && github.ref == 'refs/heads/main' && vars.JACARE_WEB_TECNO == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Instalar navegador del recolector
+        working-directory: scripts/browser-bot
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx --no-install playwright install --with-deps chromium
+      - name: Leer catálogo y enviar observaciones privadas
+        env:
+          JACARE_WEB_TECNO: 'true'
+          TECNO_BROWSER_STATE: ${{ secrets.TECNO_BROWSER_STATE }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${TECNO_BROWSER_STATE:-}" ]]; then
+            umask 077
+            export TECNO_BROWSER_STATE_FILE="$(mktemp)"
+            trap 'rm -f "$TECNO_BROWSER_STATE_FILE"' EXIT
+            printf '%s' "$TECNO_BROWSER_STATE" > "$TECNO_BROWSER_STATE_FILE"
+          fi
+          unset TECNO_BROWSER_STATE
+          node scripts/browser-bot/collect.mjs --submit
