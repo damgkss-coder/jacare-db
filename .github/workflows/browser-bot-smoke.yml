@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   tecno-read-only:
-    if: github.repository == 'damgkss-coder/jacare-db' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'dot/bot-recolector-dedicado'
+    if: github.repository == 'damgkss-coder/jacare-db' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'dot/bot-recolector-dedicado' || github.head_ref == 'dot/kous-catalog')
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -56,3 +56,12 @@ jobs:
           set -euo pipefail
           export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
           timeout 100s node scripts/browser-bot/collect.mjs
+      - name: Leer muestra pública Kous sin compras
+        if: always() && github.head_ref == 'dot/kous-catalog'
+        env:
+          JACARE_BROWSER_SOURCE: kous
+          JACARE_WEB_KOUS: 'true'
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          timeout 65s node scripts/browser-bot/collect.mjs
