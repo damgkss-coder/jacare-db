@@ -5,6 +5,7 @@ import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
+import {askWindowsLinkCode,readWindowsPairingClipboard} from './tecno-code-windows.mjs';
 import {browserSources,validateBrowserBatch} from '../../src/browser-collector.mjs';
 import {configureTecnoReader,readTecnoPage,TECNO_CARD_SELECTOR} from './collect.mjs';
 
@@ -13,7 +14,8 @@ const hourly=process.argv.includes('--hourly');
 const interval=hourly?HOUR:24*HOUR;
 const quietFolder=()=>join(process.env.LOCALAPPDATA||homedir(),'JacareBot','Tecno');
 const single=process.argv.includes('--once');
-const central=process.argv.includes('--central');
+const fromClipboard=process.argv.includes('--central-portapapeles');
+const central=fromClipboard||process.argv.includes('--central');
 const receiver='https://jacare-db.onrender.com/api/internal/tecno-local';
 const isYes=input=>/^(si|sí)$/i.test(input.trim().normalize('NFC'));
 
@@ -60,12 +62,24 @@ async function main(){
   const rl=createInterface({input:stdin,output,terminal:!!stdout.isTTY});
   let browser;
   try{
+    if(fromClipboard&&process.platform==='win32')stdout.write('Antes de escribir SI, copiá desde Central solo el código de vinculación. No lo pegues en la terminal.\n');
     if(!isYes(await rl.question('¿Usás una cuenta dedicada y Tecno permite la lectura automatizada '+(hourly?'cada hora':'diaria')+'? Escribí SI: ')))return;
     if(central){
-      stdout.write('Pegá el código de vinculación de Central (no se muestra) y pulsá Enter: ');
-      hidden=true;
-      try{code=(await rl.question('')).trim();}finally{hidden=false;stdout.write('\n');}
-      if(!/^jct_[a-zA-Z0-9_-]{43}$/.test(code))throw Error('El código de Central no tiene el formato esperado.');
+      if(fromClipboard){
+        if(process.platform!=='win32')throw Error('La opción portapapeles solo está disponible en Windows.');
+        code=readWindowsPairingClipboard();
+        if(!code)throw Error('El portapapeles no contiene un código válido de Central. Copiá solo el código y volvé a iniciar.');
+        stdout.write('Código copiado recibido. Abriendo Tecno…\n');
+      }else if(process.platform==='win32'){
+        stdout.write('Abriendo la ventana privada para el codigo de Central…\n');
+        code=askWindowsLinkCode();
+        if(!code){stdout.write('Vinculacion cancelada. No se envio ningun dato.\n');return;}
+      }else{
+        stdout.write('Pegá el código de vinculación de Central (no se muestra) y pulsá Enter: ');
+        hidden=true;
+        try{code=(await rl.question('')).trim();}finally{hidden=false;stdout.write('\n');}
+        if(!/^jct_[a-zA-Z0-9_-]{43}$/.test(code))throw Error('El código de Central no tiene el formato esperado.');
+      }
     }
     browser=await chromium.launch({headless:false});
     const context=await browser.newContext({serviceWorkers:'block',acceptDownloads:false});
@@ -109,7 +123,7 @@ async function main(){
 }
 main().catch(error=>{
   const msg=String(error?.message??'');
-  const known=['Abrí PowerShell','No se encontró el catálogo','No aparecieron fichas','No se confirmaron fichas','Tecno rechazó','Tecno volvió','No se pudo verificar','El código de Central'];
+  const known=['Abrí PowerShell','No se encontró el catálogo','No aparecieron fichas','No se confirmaron fichas','Tecno rechazó','Tecno volvió','No se pudo verificar','El código de Central','No se pudo abrir la ventana','No se pudo leer el código','El portapapeles no contiene','La opción portapapeles'];
   console.error(known.some(s=>msg.startsWith(s))?msg:'El bot de Tecno se detuvo antes de confirmar la lectura. Revisá que Chromium y Tecno estén disponibles.');
   process.exitCode=1;
 });
