@@ -341,7 +341,9 @@ function syncReviewClock(now=Date.now()){
       <a href="${runUrl}" target="_blank" rel="noopener noreferrer">${priceReview.dispatchEnabled?'Ver ejecuciones en GitHub ↗':'Actualizar ahora en GitHub ↗'}</a></div>
       <p id="catalog-review-help" class="help">${priceReview.dispatchEnabled?'Solo lectura de proveedores conectados. No cambia precios de venta ni realiza compras.':'Desde GitHub, usa Run workflow para arrancar el mismo bot. El botón directo requiere vincular el acceso de Central.'}</p>
       <div class="actions gap">${button('catalog-tecno-pair',priceReview.tecnoReader?.active?'Renovar código del lector local de Tecno':'Vincular lector local de Tecno')}${priceReview.tecnoReader?.active?button('catalog-tecno-revoke','Desvincular lector'):''}</div>
-      <p class="help">${priceReview.tecnoReader?.lastReceivedAt?'Último informe del lector local: '+esc(connectionTime(priceReview.tecnoReader.lastReceivedAt)):priceReview.tecnoReader?.active?'Código activo. Todavía no llegó ningún informe desde tu PC.':'Tecno puede enviar lecturas desde un navegador autorizado en tu PC.'}</p>`;
+      <p class="help">${priceReview.tecnoReader?.lastReceivedAt?'Último informe del lector local: '+esc(connectionTime(priceReview.tecnoReader.lastReceivedAt)):priceReview.tecnoReader?.active?'Código activo. Todavía no llegó ningún informe desde tu PC.':'Tecno puede enviar lecturas desde un navegador autorizado en tu PC.'}</p>
+      <div class="actions gap">${button('catalog-tienda-pair',priceReview.tiendaReader?.active?'Renovar código de Tienda Stream':'Vincular lector local de Tienda Stream')}${priceReview.tiendaReader?.active?button('catalog-tienda-revoke','Desvincular Tienda Stream'):''}</div>
+      <p class="help">${priceReview.tiendaReader?.lastReceivedAt?'Último informe de Tienda Stream: '+esc(connectionTime(priceReview.tiendaReader.lastReceivedAt)):priceReview.tiendaReader?.active?'Tienda Stream: código activo; todavía sin lecturas.':'Tienda Stream usa un lector de solo catálogo en tu PC.'}</p>`;
   }
   const runButton=actions.querySelector('[data-action="catalog-run"]');
   if(runButton){
@@ -539,6 +541,17 @@ document.addEventListener('click',async e=>{
         toast('Revisión solicitada. Los datos se mostrarán cuando el recolector entregue el resultado.');
         if(result.runId)priceRunId=result.runId;
       }finally{priceRequestBusy=false;await refreshPriceCatalog(true);}
+    }
+    else if(action==='catalog-tienda-pair'){
+      if(priceReview?.tiendaReader?.active&&!confirm('Generar otro código desconecta el lector de Tienda Stream. ¿Continuar?'))return;
+      b.disabled=true;
+      const result=await api('catalog-review/tiendastream-pair',{mode:'issue'});
+      openModal('Vincular lector local de Tienda Stream',`<p>Copiá solo este código para el lector local. No lo compartas por chat. Vence el ${esc(connectionTime(result.expiresAt))}.</p><label>Código para el lector<input readonly value="${esc(result.token)}" autocomplete="off" spellcheck="false"></label>`);
+      await refreshPriceCatalog(true);
+    }
+    else if(action==='catalog-tienda-revoke'){
+      if(!confirm('Tienda Stream dejará de actualizarse. Se conservan las lecturas anteriores. ¿Desvincular?'))return;
+      await api('catalog-review/tiendastream-pair',{mode:'revoke'});await refreshPriceCatalog(true);toast('Lector de Tienda Stream desvinculado.');
     }
     else if(action==='catalog-tecno-pair'){
       const active=priceReview?.tecnoReader?.active;

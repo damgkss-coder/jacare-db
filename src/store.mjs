@@ -67,8 +67,8 @@ export class Store {
       FROM workspace WHERE id=1`);
     return r||{};
   }
-  async readTecnoLocalReader() {
-    const {rows:[r]}=await this.pool.query("SELECT data->'tecnoLocalReader' AS reader FROM workspace WHERE id=1");
+  async readTecnoLocalReader(source='tecno') {
+    const {rows:[r]}=await this.pool.query("SELECT data -> $1::text AS reader FROM workspace WHERE id=1",[source==='tiendastream'?'tiendaLocalReader':'tecnoLocalReader']);
     return r?.reader||null;
   }
   async change(action, revision, fn, actor=null) {
@@ -165,7 +165,7 @@ export class MemoryStore {
     };
   }
   async readShopShowcase(){return structuredClone({listings:this.state.shop?.listings,offers:this.state.offers,providers:this.state.providers});}
-  async readTecnoLocalReader(){return structuredClone(this.state.tecnoLocalReader||null);}
+  async readTecnoLocalReader(source='tecno'){return structuredClone(this.state[source==='tiendastream'?'tiendaLocalReader':'tecnoLocalReader']||null);}
   async change(action,revision,fn,actor=null){const run=this.tail.then(async()=>{const next=structuredClone(this.state);if(revision!=null&&revision!==next.revision)throw Error('Los datos cambiaron.');const result=await fn(next);if(result?.duplicate)return result;next.revision++;this.state=next;return result||{ok:true};});this.tail=run.catch(()=>{});return run;}
   async operation(command,key,actor=null){return this.change('operation',null,s=>{const r=applyOperation(s,command,{id:randomUUID(),idempotencyKey:key,date:new Date().toISOString(),businessDate:today(),userId:actor?.id,userName:actor?.name});s.inventory=r.state.inventory||s.inventory||[];s.loans=r.state.loans||s.loans||[];s.financeBaseline=r.state.financeBaseline||s.financeBaseline||null;s.accounts=r.state.accounts||s.accounts||[];s.wallets=r.state.wallets;s.providers=r.state.providers;s.clients=r.state.clients||s.clients||[];s.operations=r.state.operations;return {ok:true,duplicate:r.duplicate,id:r.operation.id};},actor);}
   async completeSalePrice(id,price,actor){return this.change('sale:complete-price',null,s=>{
