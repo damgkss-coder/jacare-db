@@ -50,3 +50,18 @@ test('Aflixa usa el precio web descontado, limita al bloque de la ficha y separa
   assert.equal(cleaned.rows[0].priceSymbol,'Bs');
   assert.throws(()=>batch([row]),/no válida/);
 });
+
+test('Premium Latam registra stock exacto, separa a pedido y no adopta listados ajenos',async()=>{
+  const {parsePremiumLatamCard}=await import('../src/browser-collector.mjs');
+  const sample={title:'Streaming Ejemplo PEDIDO - ENTREGA AUTOMATICA',text:'Vendido por:\nPremium Latam\nPrecio:\n24,00Bs /1\nCantidad:\n(4 disponible)\nCompra ahora\nProductos más vendidos\n27,50Bs'};
+  const row=parsePremiumLatamCard(sample);
+  assert.deepEqual(row,{variant:sample.title,seller:'Premium Latam',price:'24.00',priceSymbol:'Bs',stock:4,availability:'on_request',delivery:'A pedido'});
+  assert.equal(parsePremiumLatamCard({...sample,text:sample.text.replace('(4 disponible)','(0 disponible)')}).availability,'out_of_stock');
+  assert.equal(parsePremiumLatamCard({...sample,text:sample.text.replace('Vendido por:\nPremium Latam','Vendido por:\nOtra tienda')}),null);
+  const cleaned=validateBrowserBatch({source:'premiumlatam',checkedAt:new Date(now).toISOString(),status:'partial',rows:[row]},now);
+  const state={providers:[{name:'Premium Latam'},{name:'Aflixa Marketplace'}],shop:{price:21}};
+  recordBrowserBatch(state,cleaned);
+  assert.equal(state.providers[0].browserCatalog.rows[0].price,'24.00');
+  assert.equal(state.providers[1].browserCatalog,undefined);
+  assert.equal(state.shop.price,21);
+});

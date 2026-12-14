@@ -37,9 +37,9 @@ jobs:
           [[ "$status" = 200 ]]
           jq -e '.ok == true' "$result" >/dev/null
   browser-bot:
-    if: github.repository == 'damgkss-coder/jacare-db' && github.ref == 'refs/heads/main' && (vars.JACARE_WEB_TECNO == 'true' || vars.JACARE_WEB_AFLIXA == 'true')
+    if: github.repository == 'damgkss-coder/jacare-db' && github.ref == 'refs/heads/main' && (vars.JACARE_WEB_TECNO == 'true' || vars.JACARE_WEB_AFLIXA == 'true' || vars.JACARE_WEB_PREMIUMLATAM == 'true')
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 9
     environment: jacare-browser-readonly
     permissions:
       contents: read
@@ -76,6 +76,15 @@ jobs:
         env:
           JACARE_WEB_AFLIXA: 'true'
           JACARE_BROWSER_SOURCE: aflixa
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          node scripts/browser-bot/collect.mjs --submit
+      - name: Leer Premium Latam y enviar observaciones privadas
+        if: always() && vars.JACARE_WEB_PREMIUMLATAM == 'true'
+        env:
+          JACARE_WEB_PREMIUMLATAM: 'true'
+          JACARE_BROWSER_SOURCE: premiumlatam
         run: |
           set -euo pipefail
           export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
