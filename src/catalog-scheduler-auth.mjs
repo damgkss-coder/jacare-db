@@ -42,7 +42,7 @@ function trustedClaims(claims, now, expectedAudience) {
 }
 
 /** Only the exact main-branch scheduler job can request read-only catalog refresh. */
-export function createCatalogSchedulerAuth({ token, githubEnabled = false, fetcher = fetch, clock = Date.now, expectedAudience = audience } = {}) {
+export function createCatalogSchedulerAuth({ token, githubEnabled = false, fetcher = fetch, clock = Date.now, expectedAudience = audience, returnEvent = false } = {}) {
   const secret = typeof token === 'string' && token.length >= 32 && token.length <= 512 ? Buffer.from(token) : null;
   let keys = new Map(), loadedAt = -Infinity, lastAttempt = -Infinity, keyRequest;
   const refreshKeys = async () => {
@@ -75,7 +75,7 @@ export function createCatalogSchedulerAuth({ token, githubEnabled = false, fetch
     const candidate = authorization.slice(7);
     if (!candidate || /\s/.test(candidate)) return false;
     const bytes = Buffer.from(candidate);
-    if (secret && bytes.length === secret.length && timingSafeEqual(bytes, secret)) return true;
+    if (secret && bytes.length === secret.length && timingSafeEqual(bytes, secret)) return returnEvent?'token':true;
     if (!githubEnabled) return false;
     try {
       const parts = candidate.split('.');
@@ -86,7 +86,8 @@ export function createCatalogSchedulerAuth({ token, githubEnabled = false, fetch
           !b64.test(header.kid) || header.crit || !trustedClaims(claims, Math.floor(clock()/1000), expectedAudience)) return false;
       if (clock() - loadedAt >= 900_000 || !keys.has(header.kid)) await refreshKeys();
       const key = keys.get(header.kid);
-      return !!key && clock() - loadedAt < 900_000 && verify('RSA-SHA256', Buffer.from(a+'.'+b), key, sig);
+      const valid=!!key && clock() - loadedAt < 900_000 && verify('RSA-SHA256', Buffer.from(a+'.'+b), key, sig);
+      return valid&&returnEvent?claims.event_name:valid;
     } catch { return false; }
   };
 }

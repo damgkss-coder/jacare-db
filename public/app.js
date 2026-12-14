@@ -3,7 +3,7 @@ import {accountMessage,whatsappLink} from './account-messages.js';
 const $=s=>document.querySelector(s),app=$('#app'),modal=$('#modal');
 let binanceQuote=null;
 let state=null,summary=null,usersData=null,page='overview',search='',providerFilter='',providerConnectionFilter='',offerAvailabilityFilter='',linkReviewOnly=false,saleSearch='',saleUser='',reportMonth='';
-const names={overview:'Resumen',sales:'Ventas',accounts:'Cuentas',capital:'Capital',finance:'Asesoría financiera',providers:'Distribuidores',users:'Usuarios',settings:'Ajustes'};
+const names={overview:'Resumen',sales:'Ventas',accounts:'Cuentas',capital:'Capital',finance:'Asesoría financiera',providers:'Distribuidores',prices:'Catálogo de precios',users:'Usuarios',settings:'Ajustes'};
 // Los vendedores solo ven sus ventas, cuentas y el catálogo; el usuario madre ve todo.
 const isSeller=()=>state?.me?.role==='seller';
 const navNames=()=>isSeller()?{overview:'Mi resumen',sales:'Mis ventas',accounts:'Mis cuentas',providers:'Distribuidores'}:names;
@@ -38,13 +38,14 @@ async function api(path,data){
   let response;try{response=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:data===undefined?{}:{'Content-Type':'application/json','X-Jacare-Request':'1'},body:data===undefined?undefined:JSON.stringify(data),signal:AbortSignal.timeout(45000)});}catch{throw Error('No se pudo conectar. Si estabas guardando una venta, reintenta el mismo formulario para evitar duplicados.');}
   const result=await response.json();if(!response.ok){if(response.status===401&&path!=='login'){state=null;login();}throw Error(result.error||'No se pudo completar la solicitud.');}return result;
 }
-function login(){hideAccountSecrets();if(modal.open)modal.close();app.innerHTML=`<section class="panel login">${centralMark()}<h1>Jacare Central</h1><p class="help">Panel privado de cuentas, ventas y distribuidores.</p><form id="login-form"><label>Usuario<input name="username" autocomplete="username" required maxlength="60"></label><label>Contraseña<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label><button class="primary">Entrar al panel</button><p id="login-error" class="error login-status" role="alert"></p></form></section>`;$('#ai-toggle').hidden=true;$('#ai-panel').hidden=true;window.jacareChat?.setSession(null);}
+function login(){priceReview=null;priceRunId=null;priceReviewEpoch++;hideAccountSecrets();if(modal.open)modal.close();app.innerHTML=`<section class="panel login">${centralMark()}<h1>Jacare Central</h1><p class="help">Panel privado de cuentas, ventas y distribuidores.</p><form id="login-form"><label>Usuario<input name="username" autocomplete="username" required maxlength="60"></label><label>Contraseña<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label><button class="primary">Entrar al panel</button><p id="login-error" class="error login-status" role="alert"></p></form></section>`;$('#ai-toggle').hidden=true;$('#ai-panel').hidden=true;window.jacareChat?.setSession(null);}
 async function loadUsers(){usersData=await api('users'+(reportMonth?'?month='+reportMonth:''));}
 async function reload(){[state,summary]=await Promise.all([api('state'),api('report'+(reportMonth?'?month='+reportMonth:''))]);if(!Object.keys(navNames()).includes(page))page='overview';if(page==='users'&&!isSeller())await loadUsers();render();if(!binanceQuote)refreshBinance();}
 function render(){
   hideAccountSecrets();
   if(!state)return login();
-  app.innerHTML=`<header><div class="topbar"><div class="brand">${centralMark()}<div>JACARE CENTRAL<small>PANEL ADMINISTRATIVO</small></div></div><div class="top-actions">${state.me?`<span class="pill">${esc(state.me.name)}${isSeller()?'':' · administrador'}</span>`:''}<span class="pill">Tasa comercial: 1 USDT = ${money(state.settings.rate)} Bs</span>${button('refresh','↻ Actualizar')}${isSeller()?button('my-password','Mi contraseña'):''}${button('logout','Salir')}</div></div><nav aria-label="Navegación principal">${Object.entries(navNames()).map(([id,name])=>button('nav',name,id,`class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}`)).join('')}</nav></header><main>${state.demo?'<div class="notice warning">DEMO TEMPORAL · Los datos se borran al reiniciar. No registres información real. Gemini está desactivado.</div>':''}${({overview,sales,accountsView,capitalView,finance,providersView,usersView,settings})[({accounts:'accountsView',capital:'capitalView',providers:'providersView',users:'usersView'}[page]||page)]()}</main>`;
+  app.innerHTML=`<header><div class="topbar"><div class="brand">${centralMark()}<div>JACARE CENTRAL<small>PANEL ADMINISTRATIVO</small></div></div><div class="top-actions">${state.me?`<span class="pill">${esc(state.me.name)}${isSeller()?'':' · administrador'}</span>`:''}<span class="pill">Tasa comercial: 1 USDT = ${money(state.settings.rate)} Bs</span>${button('refresh','↻ Actualizar')}${isSeller()?button('my-password','Mi contraseña'):''}${button('logout','Salir')}</div></div><nav aria-label="Navegación principal">${Object.entries(navNames()).map(([id,name])=>button('nav',name,id,`class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}`)).join('')}</nav></header><main>${state.demo?'<div class="notice warning">DEMO TEMPORAL · Los datos se borran al reiniciar. No registres información real. Gemini está desactivado.</div>':''}${({overview,sales,accountsView,capitalView,finance,providersView,prices:priceCatalogView,usersView,settings})[({accounts:'accountsView',capital:'capitalView',providers:'providersView',users:'usersView'}[page]||page)]()}</main>`;
+  if(page==='prices'&&!isSeller()){syncReviewClock();renderPriceRows();if(!priceReview&&!priceReviewBusy)refreshPriceCatalog();}
   $('#ai-toggle').hidden=isSeller();
   window.jacareChat?.setSession(isSeller()?null:state.me?.id, payload=>api('chat',payload));
 }
@@ -297,6 +298,102 @@ function dedicatedBotCatalog(p){
   const freshness=Date.now()-Date.parse(scan.checkedAt)>60*60*1000;
   return `<details class="panel"><summary>Bot recolector · ${esc(status)} · ${esc(connectionTime(scan.checkedAt))}</summary><p class="help">Precios tal como aparecen en el panel. «A pedido» no indica unidades confirmadas. No modifica precios públicos.</p>${(scan.rows||[]).map(row=>`<div class="row"><div><b>${esc(row.variant)}</b><small>${esc(row.seller)} · ${esc(({available:'Disponible',on_request:'A pedido',out_of_stock:'Agotado',unknown:'Por verificar'})[row.availability]||'Por verificar')}${row.stock==null?'':' · '+esc(row.stock)+' uds'}${row.stale||freshness?' · Último dato, no vigente':''}</small></div><b>${esc(row.priceSymbol)} ${esc(row.price)}</b></div>`).join('')}</details>`;
 }
+const catalogWorkflow='https://github.com/damgkss-coder/jacare-db/actions/workflows/catalog-sync.yml';
+const reviewLabels={recent:'Lectura reciente',historical:'Dato anterior',api_pending:'Sin lectura automática confirmada',needs_access:'Falta acceso autorizado',read_error:'No se pudo leer',no_source:'Sin fuente automática confirmada'};
+const reviewStock={available:'Disponible sin cantidad',out_of_stock:'Agotado sin cantidad',unavailable:'No disponible',on_request:'A pedido',pending:'Sin confirmar'};
+let priceReview=null,priceReviewBusy=false,priceRequestBusy=false,priceReviewEpoch=0,priceRunId=null,pricePage=0,priceProvider='',priceQuery='';
+function priceCatalogView(){
+  return head('Catálogo de precios','Costos de proveedores, stock observado y condiciones informadas.')+
+    `<section class="panel"><div id="catalog-clock"></div><div id="catalog-actions"></div></section>
+    <section class="panel gap"><div class="filters">
+      <label>Buscar producto<input id="catalog-query" type="search" maxlength="150" value="${esc(priceQuery)}" placeholder="Netflix, CapCut, Disney…"></label>
+      <label>Distribuidor<select id="catalog-provider"></select></label>
+    </div><div id="catalog-results">${empty('Cargando lecturas del recolector…')}</div></section>`;
+}
+function syncReviewClock(now=Date.now()){
+  const clockEl=$('#catalog-clock'),actions=$('#catalog-actions'),dropdown=$('#catalog-provider');
+  if(!clockEl||!actions||!dropdown)return;
+  if(!priceReview){
+    clockEl.innerHTML='<p class="help">Consultando el horario y las lecturas guardadas…</p>';
+    return;
+  }
+  const old=Date.parse(priceReview.nextReviewAt);
+  const target=Number.isFinite(old)?old+Math.max(0,Math.floor((now-old)/3600000)+1)*3600000:NaN;
+  const secs=Math.max(0,Math.ceil((target-now)/1000));
+  const countdown=Number.isFinite(secs)?[Math.floor(secs/60),secs%60].map(x=>String(x).padStart(2,'0')).join(':'):'—';
+  const last=priceReview.latest;
+  const behind=last&&now-Date.parse(last)>3600000;
+  if(!$('#catalog-countdown')){
+    clockEl.innerHTML='<div class="catalog-clock-grid"><div><small>Próxima revisión prevista</small><strong id="catalog-countdown"></strong><small id="catalog-next"></small></div><div><small>Último dato recibido de un proveedor</small><strong id="catalog-last"></strong><small id="catalog-clock-note"></small></div></div>';
+  }
+  $('#catalog-countdown').textContent=countdown;
+  $('#catalog-next').textContent=Number.isFinite(target)?connectionTime(new Date(target).toISOString())+' · hora Bolivia':'Horario no disponible';
+  $('#catalog-last').textContent=connectionTime(last);
+  $('#catalog-clock-note').textContent=behind?'Pasó más de una hora desde la última lectura. El horario de GitHub puede retrasarse.':'Una corrida puede tardar; el contador no confirma que el bot haya terminado.';
+  if(!dropdown.options?.length){
+    dropdown.innerHTML=opt('','Todos los distribuidores',priceProvider)+priceReview.providers.map(p=>opt(p.id,p.name+' · '+(reviewLabels[p.status]||'Por verificar'),priceProvider)).join('');
+  }
+  if(actions.dataset.ready!=='yes'){
+    actions.dataset.ready='yes';
+    const runId=priceRunId||priceReview.lastRequest?.runId;
+    const runUrl=Number.isSafeInteger(runId)&&runId>0?'https://github.com/damgkss-coder/jacare-db/actions/runs/'+runId:catalogWorkflow;
+    actions.innerHTML=`<div class="actions gap">${priceReview.dispatchEnabled?button('catalog-run','Actualizar ahora','','class="primary" aria-describedby="catalog-review-help"'):''}
+      <a href="${runUrl}" target="_blank" rel="noopener noreferrer">${priceReview.dispatchEnabled?'Ver ejecuciones en GitHub ↗':'Actualizar ahora en GitHub ↗'}</a></div>
+      <p id="catalog-review-help" class="help">${priceReview.dispatchEnabled?'Solo lectura de proveedores conectados. No cambia precios de venta ni realiza compras.':'Desde GitHub, usa Run workflow para arrancar el mismo bot. El botón directo requiere vincular el acceso de Central.'}</p>`;
+  }
+  const runButton=actions.querySelector('[data-action="catalog-run"]');
+  if(runButton){
+    const retryAt=Date.parse(priceReview.lastRequest?.at)+300000;
+    runButton.disabled=priceRequestBusy||(Number.isFinite(retryAt)&&retryAt>now);
+    runButton.textContent=priceRequestBusy?'Solicitando revisión…':runButton.disabled?'Espera antes de pedir otra revisión':'Actualizar ahora';
+  }
+}
+function renderPriceRows(now=Date.now()){
+  const el=$('#catalog-results');if(!el||!priceReview)return;
+  const providers=priceReview.providers.filter(p=>!priceProvider||p.id===priceProvider),key=offerSearchKey(priceQuery);
+  const all=providers.flatMap(p=>p.rows.filter(r=>offerSearchKey(r.product+' '+r.variant+' '+p.name).includes(key)).map(r=>({...r,provider:p.name,partial:p.partial&&r.source==='Web'})));
+  const pageSize=45,lastPage=Math.max(0,Math.ceil(all.length/pageSize)-1);
+  pricePage=Math.min(pricePage,lastPage);
+  const selected=providers[0];
+  const status=priceProvider&&selected?`<p class="help">${esc(reviewLabels[selected.status])}${selected.partial?' · la web no se pudo leer por completo':''}.</p>`:
+    `<p class="help">${providers.filter(p=>p.status==='recent').length} con lectura reciente · ${providers.filter(p=>p.status==='historical').length} con datos antiguos · ${providers.filter(p=>!p.rows.length).length} sin lectura utilizable.</p>`;
+  el.innerHTML=status+(!all.length?empty(key?'No hay resultados para esa búsqueda.':'No hay datos del recolector para esta selección.'):
+    `<div class="table-wrap"><table><thead><tr><th>Producto</th><th>Proveedor</th><th>Costo</th><th>Stock</th><th>Condiciones</th><th>Lectura</th></tr></thead><tbody>
+    ${all.slice(pricePage*pageSize,(pricePage+1)*pageSize).map(r=>{
+      const fresh=r.fresh&&now-Date.parse(r.checkedAt)<=3600000;
+      const stock=r.stock===0?'Agotado · 0 uds.':r.stock>0?r.stock+' uds.':reviewStock[r.availability]||'Sin confirmar';
+      const term=r.duration?r.duration+' '+(r.unit==='meses'?(r.duration===1?'mes':'meses'):(r.duration===1?'día':'días')):'';
+      return `<tr><td class="wide"><b>${esc(r.product)}</b><small>${esc(r.variant)}</small></td>
+        <td>${esc(r.provider)}<small>${esc(r.source)}${r.partial?' · lectura parcial':''}</small></td>
+        <td>${r.price&&r.currency?esc(r.price)+' '+esc(currency(r.currency)):'Sin confirmar'}</td>
+        <td>${esc(stock)}${fresh?'':'<small>No confirma stock actual</small>'}</td>
+        <td>${r.terms?esc(r.terms):r.description?'':'No informadas'}${term?'<small>'+esc(term)+'</small>':''}${r.description?`<details><summary>Información del proveedor</summary><p>${esc(r.description)}</p></details>`:''}</td>
+        <td>${esc(connectionTime(r.checkedAt))}<small>${fresh?'Reciente':'Dato anterior'}</small></td></tr>`;
+    }).join('')}</tbody></table></div>
+    <div class="actions gap">${button('catalog-page','Anterior','-1',pricePage?'':'disabled')}<span>Página ${pricePage+1} de ${lastPage+1} · ${all.length} opciones</span>${button('catalog-page','Siguiente','1',pricePage<lastPage?'':'disabled')}</div>`);
+}
+async function refreshPriceCatalog(force=false){
+  if(priceReviewBusy||page!=='prices'||!state||isSeller()||(!force&&document.hidden))return;
+  priceReviewBusy=true;
+  const epoch=priceReviewEpoch;
+  try{
+    const data=await api('catalog-review');
+    if(epoch!==priceReviewEpoch)return;
+    priceReview=data;
+    const actions=$('#catalog-actions'),dropdown=$('#catalog-provider');
+    if(actions)delete actions.dataset.ready;
+    if(dropdown)dropdown.innerHTML='';
+    syncReviewClock();renderPriceRows();
+  }catch{
+    const el=$('#catalog-results');
+    if(el&&!priceReview)el.innerHTML=empty('No se pudieron cargar las lecturas. El panel volverá a consultar automáticamente.');
+  }finally{priceReviewBusy=false;}
+}
+document.addEventListener('input',e=>{if(e.target.id==='catalog-query'){priceQuery=e.target.value;pricePage=0;renderPriceRows();}});
+document.addEventListener('change',e=>{if(e.target.id==='catalog-provider'){priceProvider=e.target.value;pricePage=0;renderPriceRows();}});
+setInterval(()=>{if(state&&page==='prices'&&!document.hidden)syncReviewClock();},1000);
+setInterval(()=>{if(state&&page==='prices'&&!document.hidden)refreshPriceCatalog();},30000);
+
 function automaticApiCatalog(p,now=Date.now()){
   const sync=p.apiConnection?.scheduler,scan=p.scan;
   if(scan?.source!=='api'||!sync?.lastSyncedAt||scan.checkedAt!==sync.lastSyncedAt||!scan.candidates?.length)return '';
@@ -431,7 +528,18 @@ document.addEventListener('change',async e=>{try{
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-action]');if(!b)return;const {action,id}=b.dataset;
   try{
-    if(action==='nav'){page=id;if(id==='users')await loadUsers();render();window.scrollTo(0,0);}else if(action==='close')modal.close();
+    if(action==='nav'){page=id;if(id==='users')await loadUsers();render();window.scrollTo(0,0);}
+    else if(action==='catalog-run'){
+      if(priceRequestBusy)return;
+      priceRequestBusy=true;b.disabled=true;
+      try{
+        const result=await api('catalog-review/run',{});
+        toast('Revisión solicitada. Los datos se mostrarán cuando el recolector entregue el resultado.');
+        if(result.runId)priceRunId=result.runId;
+      }finally{priceRequestBusy=false;await refreshPriceCatalog(true);}
+    }
+    else if(action==='catalog-page'){pricePage=Math.max(0,pricePage+Number(id||0));renderPriceRows();}
+    else if(action==='close')modal.close();
     else if(action==='user-new'||action==='user-edit')userForm(id);
     else if(action==='import-open')importForm();
     else if(action==='streamzone-copy'){const r=await api('integrations/streamzone/status');if(!r.connected||!r.webhookUrl)throw Error('Primero conecta StreamZone.');await navigator.clipboard.writeText(r.webhookUrl);toast('URL privada del webhook copiada.');}

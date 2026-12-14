@@ -53,3 +53,11 @@ node tecno-daily.mjs
 La primera lectura comienza al iniciar sesión y confirmar. Luego vuelve al catálogo **en la misma pestaña, una vez cada 24 horas**. Con `--hourly` pasa a **una vez por hora**, solo si el proveedor permite esa frecuencia. Si se pierde la sesión o el sitio rechaza el acceso, se detiene e indica el motivo en la terminal. No repite intentos ni reemplaza el último informe. Los informes quedan en `%LOCALAPPDATA%\JacareBot\Tecno`, fuera del repositorio. Con `--once` se lee una sola vez y se cierra, para comprobar que lee sin dejar un proceso activo.
 
 La PC debe quedar encendida y sin suspensión, con PowerShell y la pestaña abiertos. Cerrar el equipo o Chromium detiene el bot; este piloto no simula lecturas ni se reactiva solo al volver a encender. Los precios `$` se guardan como se muestran, sin asumir USD o USDT.
+
+### Catálogo de precios en Central
+
+- El flujo `catalog-sync.yml` consulta APIs verificadas y lectores web habilitados a los **11 minutos de cada hora**. GitHub Actions puede iniciar más tarde; la cuenta regresiva muestra el horario previsto, no una confirmación de ejecución. Las lecturas y sus fechas se conservan por proveedor.
+- En Central, **Catálogo de precios** muestra costos en moneda de origen, unidades cuando existen, los datos de entrega, duración o condiciones comunicados por el proveedor y la fecha del dato. Una lectura anterior no confirma stock actual. No cambia la tienda pública, el inventario propio ni el precio de venta.
+- Para pedir una revisión sin configurar credenciales adicionales, abre **Actualizar ahora en GitHub → Run workflow**, elige `main` y confirma. Usa la misma automatización que el cron.
+- Para activar **Actualizar ahora** dentro de Central, añade `CATALOG_GITHUB_DISPATCH_TOKEN` como secreto **solo en Render**. Usa un token de acceso granular limitado a `damgkss-coder/jacare-db` con **Actions: Read and write**, sin permisos de escritura sobre Contents. No pegues el token en conversaciones, scripts ni Git. El botón solo solicita el flujo fijo; encolar no equivale a completar. Espera al menos 5 minutos entre solicitudes.
+- Proveedores sin API aprobada ni lector web habilitado requieren un catálogo autorizado por el proveedor. No se eluden inicios de sesión, CAPTCHA ni bloqueos del sitio.

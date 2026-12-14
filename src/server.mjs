@@ -25,6 +25,7 @@ import { createGenericApiClient,validateGenericConfig } from './generic-api.mjs'
 import { validateBackup } from './validation.mjs';
 import { catalogError, integrationFor, providerBalance, publicConnections, recordCatalog, recordPublicCatalog } from './provider-connection.mjs';
 import { createCatalogSchedulerAuth } from './catalog-scheduler-auth.mjs';
+import { catalogReview,requestCatalogReview } from './catalog-review.mjs';
 import { runCatalogScheduler } from './catalog-scheduler.mjs';
 import { BROWSER_COLLECTOR_AUDIENCE, validateBrowserBatch, recordBrowserBatch } from './browser-collector.mjs';
 import { catalogObservations } from './offer-availability.mjs';
@@ -40,7 +41,7 @@ files.set('/gemini-chat.js',['gemini-chat.js','text/javascript; charset=utf-8'])
 files.set('/gemini-chat.css',['gemini-chat.css','text/css; charset=utf-8']);
 export function makeServer(store,config){
   const auth=createAuth({password:config.password,secret:config.secret,secure:config.origin.startsWith('https:'),adminUser:config.adminUser||'admin',adminDisplay:config.adminName||'Administrador',trustProxy:!!config.trustProxy,findUser:name=>store.getUserByUsername(name)});
-  const authorizeCatalogScheduler=createCatalogSchedulerAuth({token:config.catalogSyncToken,githubEnabled:config.catalogSyncGithubEnabled===true});
+  const authorizeCatalogScheduler=createCatalogSchedulerAuth({token:config.catalogSyncToken,githubEnabled:config.catalogSyncGithubEnabled===true,returnEvent:true});
   const webBotEnabled={tecno:config.webBotTecno===true,aflixa:config.webBotAflixa===true,premiumlatam:config.webBotPremiumLatam===true,cuentasbo:config.webBotCuentasBo===true,kous:config.webBotKous===true,bolivias1:config.webBot1Bolivias===true,lion:config.webBotLion===true};
   const authorizeWebBot=createCatalogSchedulerAuth({githubEnabled:Object.values(webBotEnabled).some(Boolean),expectedAudience:BROWSER_COLLECTOR_AUDIENCE,fetcher:config.webBotJwksFetch||fetch});
   const streamzone=createStreamzoneRefresh(store,config);
@@ -155,9 +156,10 @@ export function makeServer(store,config){
         if(url.search||req.headers['transfer-encoding']||Number(req.headers['content-length']||0)!==0)
           return send(400,{error:'La sincronización no admite parámetros ni cuerpo.'});
         try{
-          if(!await authorizeCatalogScheduler(req.headers.authorization))return send(401,{error:'No autorizado.'});
+          const event=await authorizeCatalogScheduler(req.headers.authorization);
+          if(!event)return send(401,{error:'No autorizado.'});
           const result=config.catalogSyncStreamzoneProbe===true
-            ?await probeStreamzoneCatalog(store,config):await runCatalogScheduler(store,config);
+            ?await probeStreamzoneCatalog(store,config):await runCatalogScheduler(store,config,{manual:event==='workflow_dispatch'});
           if(config.catalogSyncStreamzoneProbe===true){
             const [r]=result.providers;
             console.info('Catalog probe: StreamZone '+JSON.stringify({status:r.status,products:r.products,withQuantity:r.withQuantity}));
@@ -216,6 +218,16 @@ export function makeServer(store,config){
       if(p==='/api/logout'&&mutation){res.setHeader('Set-Cookie',auth.logout());return send(200,{ok:true});}
       // Los vendedores solo pueden usar estas rutas; el resto es del usuario madre.
       if(!admin&&!['/api/state','/api/report','/api/binance','/api/operation','/api/config','/api/accounts/save','/api/accounts/secret','/api/password'].includes(p))return forbid();
+      if(p==='/api/catalog-review'&&req.method==='GET'){
+        const s=await store.read();
+        return send(200,catalogReview(publicConnections(s.providers,s.settings?.integrations||{},config,true),s.catalogDispatch,config));
+      }
+      if(p==='/api/catalog-review/run'&&mutation){
+        const b=await body();
+        if(!b||typeof b!=='object'||Array.isArray(b)||Object.keys(b).length||url.search)return send(400,{error:'Esta acción no acepta parámetros.'});
+        const result=await requestCatalogReview(store,config,me);
+        return send(result.status,result.body);
+      }
       if(p==='/api/binance'&&req.method==='GET')return send(200,await quote());
       if(p==='/api/state'&&req.method==='GET'){
         const s=scopeState(me,await store.read(admin?null:me.id));
@@ -229,7 +241,7 @@ export function makeServer(store,config){
           s.offers=projectOfferAvailability(s.offers||[],s.providers,providerView)
             .map(offer=>({...offer,links:linkView(offer,providersById.get(offer.providerId)?.url)}));
         }
-        delete s.shop;
+        delete s.shop;delete s.catalogDispatch;
         const users=admin?(await store.listUsers()).map(u=>({id:u.id,name:u.name,username:u.username,active:u.active!==false})):[];
         return send(200,{...s,providers:providerView,accounts:(s.accounts||[]).map(publicAccount),me:{id:me.id,username:me.username,name:me.name,role:me.role},users,version:'4.9.0',demo:!!config.demo,aiEnabled:admin&&!!(config.aiEnabled&&config.apiKey),integrations:admin?{telegramBot:!!(config.telegramToken&&config.telegramSecret&&config.telegramOwnerId),extension:!!config.importToken,canboso:canbosoConfigured,canbosoUpdatedAt,genericProviders}:{}});
       }
@@ -570,7 +582,7 @@ export async function start(){
   const pool=new pg.Pool({connectionString:u.href,ssl:{rejectUnauthorized:true},max:3,idleTimeoutMillis:15000,connectionTimeoutMillis:15000});
   pool.on('error',()=>console.error('Conexión de base de datos interrumpida.'));
   const store=new Store(pool);await store.init();
-  const server=makeServer(store,{origin,webBot1Bolivias:process.env.WEB_BOT_BOLIVIAS1_ENABLED==='true',webBotLion:process.env.WEB_BOT_LION_ENABLED==='true',webBotKous:process.env.WEB_BOT_KOUS_ENABLED==='true',webBotTecno:process.env.WEB_BOT_TECNO_ENABLED==='true',webBotAflixa:process.env.WEB_BOT_AFLIXA_ENABLED==='true',webBotPremiumLatam:process.env.WEB_BOT_PREMIUMLATAM_ENABLED==='true',webBotCuentasBo:process.env.WEB_BOT_CUENTASBO_ENABLED==='true',catalogSyncToken:process.env.CATALOG_SYNC_TOKEN||'',catalogSyncGithubEnabled:process.env.CATALOG_SYNC_GITHUB_ENABLED==='true',catalogSyncStreamzoneProbe:process.env.CATALOG_SYNC_STREAMZONE_PROBE==='true',catalogSyncAllProviders:process.env.CATALOG_SYNC_ALL_PROVIDERS==='true',shopCacheMs:Number.isFinite(Number(process.env.SHOP_CACHE_MS))&&process.env.SHOP_CACHE_MS!==undefined?Number(process.env.SHOP_CACHE_MS):30000,shopEnabled:process.env.PUBLIC_SHOP_ENABLED==='true',shopPreview:process.env.PUBLIC_SHOP_PREVIEW==='true',shopShowcase:process.env.PUBLIC_SHOP_SHOWCASE==='true',password:process.env.ADMIN_PASSWORD,adminUser:(process.env.ADMIN_USER||'admin').trim().toLowerCase(),adminName:process.env.ADMIN_NAME||'Administrador',trustProxy:process.env.TRUST_PROXY==='true',importToken:(process.env.IMPORT_TOKEN||'').length>=32?process.env.IMPORT_TOKEN:'',telegramToken:process.env.TELEGRAM_BOT_TOKEN||'',telegramSecret:(process.env.TELEGRAM_WEBHOOK_SECRET||'').length>=24?process.env.TELEGRAM_WEBHOOK_SECRET:'',telegramOwnerId:process.env.TELEGRAM_OWNER_ID||'',secret:process.env.SESSION_SECRET,apiKey:process.env.GEMINI_API_KEY,canbosoApiKey:process.env.CANBOSO_API_KEY||'',canbosoBaseUrl:process.env.CANBOSO_API_BASE_URL||'https://canboso.com',model:process.env.GEMINI_MODEL||'gemini-3.1-flash-lite',aiEnabled:process.env.GEMINI_ENABLED==='true',aiLimit:Math.min(100,Math.max(1,Number(process.env.AI_DAILY_LIMIT)||20))});
+  const server=makeServer(store,{origin,webBot1Bolivias:process.env.WEB_BOT_BOLIVIAS1_ENABLED==='true',webBotLion:process.env.WEB_BOT_LION_ENABLED==='true',webBotKous:process.env.WEB_BOT_KOUS_ENABLED==='true',webBotTecno:process.env.WEB_BOT_TECNO_ENABLED==='true',webBotAflixa:process.env.WEB_BOT_AFLIXA_ENABLED==='true',webBotPremiumLatam:process.env.WEB_BOT_PREMIUMLATAM_ENABLED==='true',webBotCuentasBo:process.env.WEB_BOT_CUENTASBO_ENABLED==='true',catalogDispatchToken:process.env.CATALOG_GITHUB_DISPATCH_TOKEN||'',catalogSyncToken:process.env.CATALOG_SYNC_TOKEN||'',catalogSyncGithubEnabled:process.env.CATALOG_SYNC_GITHUB_ENABLED==='true',catalogSyncStreamzoneProbe:process.env.CATALOG_SYNC_STREAMZONE_PROBE==='true',catalogSyncAllProviders:process.env.CATALOG_SYNC_ALL_PROVIDERS==='true',shopCacheMs:Number.isFinite(Number(process.env.SHOP_CACHE_MS))&&process.env.SHOP_CACHE_MS!==undefined?Number(process.env.SHOP_CACHE_MS):30000,shopEnabled:process.env.PUBLIC_SHOP_ENABLED==='true',shopPreview:process.env.PUBLIC_SHOP_PREVIEW==='true',shopShowcase:process.env.PUBLIC_SHOP_SHOWCASE==='true',password:process.env.ADMIN_PASSWORD,adminUser:(process.env.ADMIN_USER||'admin').trim().toLowerCase(),adminName:process.env.ADMIN_NAME||'Administrador',trustProxy:process.env.TRUST_PROXY==='true',importToken:(process.env.IMPORT_TOKEN||'').length>=32?process.env.IMPORT_TOKEN:'',telegramToken:process.env.TELEGRAM_BOT_TOKEN||'',telegramSecret:(process.env.TELEGRAM_WEBHOOK_SECRET||'').length>=24?process.env.TELEGRAM_WEBHOOK_SECRET:'',telegramOwnerId:process.env.TELEGRAM_OWNER_ID||'',secret:process.env.SESSION_SECRET,apiKey:process.env.GEMINI_API_KEY,canbosoApiKey:process.env.CANBOSO_API_KEY||'',canbosoBaseUrl:process.env.CANBOSO_API_BASE_URL||'https://canboso.com',model:process.env.GEMINI_MODEL||'gemini-3.1-flash-lite',aiEnabled:process.env.GEMINI_ENABLED==='true',aiLimit:Math.min(100,Math.max(1,Number(process.env.AI_DAILY_LIMIT)||20))});
   server.listen(Number(process.env.PORT)||3000,'0.0.0.0',()=>console.log('JACARE STORE listo.'));
   const shutdown=()=>server.close(()=>pool.end().finally(()=>process.exit(0)));process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
   return server;

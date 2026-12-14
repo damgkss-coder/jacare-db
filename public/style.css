@@ -292,3 +292,9 @@ nav [data-id="settings"] {
 .account-group>summary small{display:inline-block;margin-inline-start:.6em;font-weight:400}
 .account-group[open]>summary{border-bottom:1px solid var(--line)}
 .account-group>.table-wrap{margin:0}
+
+.catalog-clock-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:1rem}
+.catalog-clock-grid>div{display:grid;align-content:start;gap:.3rem}
+.catalog-clock-grid strong{font-size:clamp(1.2rem,4vw,2.1rem);font-variant-numeric:tabular-nums}
+#catalog-countdown{color:var(--accent,#86ff57)}
+#catalog-results table{min-width:48rem}
