@@ -37,6 +37,19 @@ jobs:
           printf 'JACARE stock sync: HTTP %s\n' "$status"
           [[ "$status" = 200 ]]
           jq -e '.ok == true' "$result" >/dev/null
+          # Publish only fixed labels and bounded numeric counters, not the response body.
+          jq -r '
+            def count: if type == "number" and . >= 0 and . <= 10000 and . == floor
+                then tostring else "no informado" end;
+            if (.coverage | type) == "object" then
+              "### Catálogo API · resultado de esta ejecución",
+              "- Proveedores registrados: \(.coverage.total | count)",
+              "- Proveedores elegibles en este ciclo: \(.coverage.attempted | count)",
+              "- Consultas nuevas correctas: \((.outcomes.success // 0) | count)",
+              "- Omitidas por lectura reciente: \((.outcomes.duplicate // 0) | count)"
+            else
+              "### Catálogo API · el servidor no informó cobertura global"
+            end' "$result" >> "$GITHUB_STEP_SUMMARY"
   browser-bot:
     if: github.repository == 'damgkss-coder/jacare-db' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '11 * * * *')
     runs-on: ubuntu-latest

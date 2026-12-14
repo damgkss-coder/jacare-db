@@ -47,6 +47,26 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   assert.match(document.querySelector('.provider-card').textContent,/18 productos detectados/);
   vm.runInContext(`connectionModal(state.providers[0].id);`,context);
   assert.ok(document.querySelector('#modal [data-action="sync-provider-api"]'));
+  vm.runInContext(`
+    const recentApiDate=new Date().toISOString();
+    state.providers[0].apiConnection.scheduler={status:'success',lastSyncedAt:recentApiDate,productCount:3};
+    state.providers[0].scan={source:'api',checkedAt:recentApiDate,candidates:[
+      {product:'Plan agotado',price:'50000',currency:'VND',stock:'0'},
+      {product:'Plan con stock',price:'2.20',currency:'USDT',stock:'3'},
+      {product:'<img src=x onerror=alert(1)>',price:'',stock:''}
+    ]};
+    connectionModal(state.providers[0].id);
+  `,context);
+  const apiRows=document.querySelectorAll('.api-observations tbody tr');
+  assert.equal(apiRows.length,3);
+  assert.match(apiRows[0].textContent,/50000 VND.*Agotado · 0 uds\./s);
+  assert.match(apiRows[1].textContent,/2\.20 USDT.*3 uds\./s);
+  assert.match(apiRows[2].textContent,/Sin confirmar/);
+  assert.equal(document.querySelector('.api-observations img'),null);
+  vm.runInContext(`state.providers[0].apiConnection.scheduler.status='network';connectionModal(state.providers[0].id);`,context);
+  assert.match(document.querySelector('.api-observations').textContent,/no confirma disponibilidad actual/);
+  vm.runInContext(`delete state.providers[0].apiConnection.scheduler;delete state.providers[0].scan;`,context);
+
   vm.runInContext(`state.providers[0].apiConnection.status='error';state.providers[0].apiConnection.lastError='authentication';render();`,context);
   assert.match(document.querySelector('.provider-card').textContent,/Pendiente/);
   assert.match(document.querySelector('.provider-card').textContent,/18 productos detectados/);
