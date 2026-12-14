@@ -26,18 +26,31 @@ export async function collectTecno(browser,{storageState}={}){
       for(const [key,value] of entries)if(sessionStorage.getItem(key)===null)sessionStorage.setItem(key,value);
     },{origin:source.origin,entries});
   }
-  // This worker only reads. It does not submit logins, purchases, cart or balance actions.
+  await configureTecnoReader(context);
+  try{
+    return await readTecnoPage(await context.newPage(),{navigate:true});
+  }finally{
+    await context.close();
+  }
+}
+
+export async function configureTecnoReader(context){
+  const source=browserSources.tecno;
+  // With the manual login completed, all subsequent traffic is read-only.
   await context.route('**/*',route=>{
     const req=route.request(),u=new URL(req.url());
     if(req.method()!=='GET'||(req.isNavigationRequest()&&u.origin!==source.origin)||['image','media','font'].includes(req.resourceType()))return route.abort();
     return route.continue();
   });
-  const page=await context.newPage();
+}
+
+export async function readTecnoPage(page,{navigate=false}={}){
+  const source=browserSources.tecno;
   let status='read_error', rows=[], skipped=0, probe='navigation', visible=0;
   try{
-    const response=await page.goto(source.catalog,{waitUntil:'domcontentloaded',timeout:18000});
+    const response=navigate?await page.goto(source.catalog,{waitUntil:'domcontentloaded',timeout:18000}):null;
     if([403,429].includes(response?.status())){probe='access_denied';throw Error('Acceso rechazado');}
-    if(!response?.ok()||new URL(page.url()).origin!==source.origin)throw Error('No disponible');
+    if((navigate&&!response?.ok())||new URL(page.url()).origin!==source.origin)throw Error('No disponible');
     const cards=page.locator(TECNO_CARD_SELECTOR);
     probe='no_cards';
     try{await cards.first().waitFor({state:'visible',timeout:15000});}catch{
@@ -71,7 +84,6 @@ export async function collectTecno(browser,{storageState}={}){
     status=rows.length?(skipped?'partial':'success'):'read_error';
     if(rows.length)probe='read';
   }catch{if(rows.length)status='partial';}
-  finally{await context.close();}
   return {source:'tecno',checkedAt:new Date().toISOString(),status,rows:rows.slice(0,250),probe,visible};
 }
 

@@ -39,3 +39,17 @@ La herramienta abre un navegador nuevo. Iniciá sesión ahí y volvé a la termi
 - **Otras fuentes existentes**: Tío Streaming (comprobar relación con el panel Provstreaming), DiscountZAR, Gudfy (solo para comparar), Red Stone, liontechstore, 1Bolivias, Todo Gifs, Mega Stream, Loffy Store, dodi Store y Sunnycapcut Global permanecen sin una lectura autónoma validada. No unir nombres parecidos ni dar por confirmado un precio histórico. Las altas fuera de ese inventario, como Canboso, deben verificarse por separado.
 
 La cobertura se verifica fuente por fuente: lector listo, prueba real, habilitación y ejecución registrada son estados distintos. Una prueba o el nombre de un proveedor nunca equivalen a estar activo.
+
+## Tecno diario en Windows sin trasladar la sesión
+
+Este modo es independiente de GitHub Actions. Usa un navegador nuevo que abre el usuario para el bot, no su perfil de Chrome habitual. El bot no extrae ni sube la sesión, no compra y no escribe en Jacare Central.
+
+Con las dependencias ya instaladas, desde `scripts/browser-bot`:
+
+```powershell
+node tecno-daily.mjs
+```
+
+La primera lectura comienza al iniciar sesión y confirmar. Luego vuelve al catálogo **en la misma pestaña, una vez cada 24 horas**. Si se pierde la sesión o el sitio rechaza el acceso, se detiene e indica el motivo en la terminal. No repite intentos ni reemplaza el último informe. Los informes quedan en `%LOCALAPPDATA%\JacareBot\Tecno`, fuera del repositorio. Con `--once` se lee una sola vez y se cierra, para comprobar que lee sin dejar un proceso activo.
+
+La PC debe quedar encendida y sin suspensión, con PowerShell y la pestaña abiertos. Cerrar el equipo o Chromium detiene el bot; este piloto no simula lecturas ni se reactiva solo al volver a encender. Los precios `$` se guardan como se muestran, sin asumir USD o USDT.
