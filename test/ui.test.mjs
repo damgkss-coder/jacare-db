@@ -43,14 +43,36 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   assert.match(document.querySelector('.offer-groups summary').textContent,/1 proveedor · 1 opción/);
   vm.runInContext(`state.offers=originalOffers;openOfferGroups.clear();search='';providerFilter='';render();`,context);
   vm.runInContext(`Object.assign(state.providers[0],{apiConnection:{id:'api-1',kind:'generic',name:'API de prueba',status:'connected',checkedAt:'2026-12-05T00:00:00Z',lastSyncedAt:'2026-12-05T00:00:00Z',productCount:18}}); page='providers'; render();`,context);
-  assert.match(document.querySelector('.provider-card').textContent,/Catálogo comprobado/);
+  assert.match(document.querySelector('.provider-card').textContent,/Conexión con API establecida/);
   assert.match(document.querySelector('.provider-card').textContent,/18 productos detectados/);
   vm.runInContext(`connectionModal(state.providers[0].id);`,context);
   assert.ok(document.querySelector('#modal [data-action="sync-provider-api"]'));
-  vm.runInContext(`state.providers[0].apiConnection.status='error';render();`,context);
-  assert.match(document.querySelector('.provider-card').textContent,/Error de conexión/);
+  vm.runInContext(`state.providers[0].apiConnection.status='error';state.providers[0].apiConnection.lastError='authentication';render();`,context);
+  assert.match(document.querySelector('.provider-card').textContent,/Pendiente/);
   assert.match(document.querySelector('.provider-card').textContent,/18 productos detectados/);
-  vm.runInContext(`modal.close();delete state.providers[0].apiConnection;`,context);
+  const errorCard=document.querySelector('.provider-card');
+  assert.match(errorCard.querySelector('.provider-info p').textContent,/Revisá la clave API/);
+  assert.ok(errorCard.querySelector('.provider-info summary').getAttribute('aria-label'));
+  vm.runInContext(`
+    modal.close();delete state.providers[0].apiConnection;
+    state.providers[0].browserCatalog={status:'partial',checkedAt:new Date().toISOString(),rows:[{stale:false}]};
+    providerConnectionFilter='bot';render();
+  `,context);
+  assert.equal(document.querySelectorAll('.provider-card').length,1);
+  assert.match(document.querySelector('.provider-state--bot').textContent,/Revisión automatizada con bot/);
+  assert.match(document.querySelector('.provider-info p').textContent,/parte del catálogo/);
+  vm.runInContext(`
+    state.providers[0].browserCatalog.checkedAt=new Date(Date.now()-3*3600000).toISOString();
+    providerConnectionFilter='pending';render();
+  `,context);
+  assert.equal(document.querySelector('.provider-state--bot'),null);
+  assert.match(document.querySelector('.provider-card .provider-info p').textContent,/no registró una lectura reciente/);
+  vm.runInContext(`
+    state.providers[0].browserCatalog.status='needs_access';render();
+  `,context);
+  assert.match(document.querySelector('.provider-card .provider-info p').textContent,/Falta acceso/);
+  vm.runInContext(`delete state.providers[0].browserCatalog;providerConnectionFilter='';`,context);
+
   // Bandeja de importación: se ve para la madre (con el texto escapado) y nunca para un vendedor.
   vm.runInContext(`state.inbox=[{id:'i1',receivedAt:new Date().toISOString(),source:'telegram',title:'<img src=x onerror=alert(1)>',text:'<b>Netflix</b> 35',status:'nuevo',candidates:[]}];state.integrations={telegramBot:true,extension:false};page='providers';render();`,context);
   assert.ok(document.querySelector('[data-action="inbox-extract"]'));assert.ok(document.querySelector('[data-action="import-open"]'));assert.equal(document.querySelector('main img'),null);

@@ -271,3 +271,17 @@ nav [data-id="settings"] {
 .combo-line{min-inline-size:0;margin:0 0 12px}
 .combo-line legend{padding:0 8px;font-weight:700}
 .accounts-table .combo-group td{background:var(--panel,#202125);border-top:2px solid var(--line,#555)}
+
+/* Distinguish a working supplier reader from unverified catalog/stock. */
+.provider-controls { display:flex; flex-wrap:wrap; align-items:end; gap:.2rem 1rem; margin:0 0 1rem; }
+.provider-controls label { width:min(100%, 19rem); }
+.provider-controls .help { margin:.25rem 0; }
+.provider-status { display:flex; align-items:flex-start; flex-wrap:wrap; gap:.25rem .5rem; margin:.4rem 0; }
+.pill.provider-state--api,.pill.provider-state--bot { background:#133329; color:#a1f7bf; border:1px solid #358053; white-space:normal; }
+.pill.provider-state--pending { background:#2a241a; color:#f6d69a; border:1px solid #6b5838; }
+.provider-info { margin:0; padding:0; border:0; background:none; }
+.provider-info summary { display:inline-grid; place-items:center; min-width:30px; min-height:30px; padding:0; margin:0; list-style:none; border:1px solid #52675f; border-radius:50%; color:#d4e9df; line-height:1; cursor:pointer; }
+.provider-info summary::-webkit-details-marker { display:none; }
+.provider-info[open] { flex:1 0 100%; }
+.provider-info summary:focus-visible { outline:2px solid #a1f7bf; outline-offset:2px; }
+.provider-info p { display:inline-block; margin:.25rem 0 .15rem .4rem; color:#d4e9df; }
