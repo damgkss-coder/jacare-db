@@ -339,7 +339,9 @@ function syncReviewClock(now=Date.now()){
     const runUrl=Number.isSafeInteger(runId)&&runId>0?'https://github.com/damgkss-coder/jacare-db/actions/runs/'+runId:catalogWorkflow;
     actions.innerHTML=`<div class="actions gap">${priceReview.dispatchEnabled?button('catalog-run','Actualizar ahora','','class="primary" aria-describedby="catalog-review-help"'):''}
       <a href="${runUrl}" target="_blank" rel="noopener noreferrer">${priceReview.dispatchEnabled?'Ver ejecuciones en GitHub ↗':'Actualizar ahora en GitHub ↗'}</a></div>
-      <p id="catalog-review-help" class="help">${priceReview.dispatchEnabled?'Solo lectura de proveedores conectados. No cambia precios de venta ni realiza compras.':'Desde GitHub, usa Run workflow para arrancar el mismo bot. El botón directo requiere vincular el acceso de Central.'}</p>`;
+      <p id="catalog-review-help" class="help">${priceReview.dispatchEnabled?'Solo lectura de proveedores conectados. No cambia precios de venta ni realiza compras.':'Desde GitHub, usa Run workflow para arrancar el mismo bot. El botón directo requiere vincular el acceso de Central.'}</p>
+      <div class="actions gap">${button('catalog-tecno-pair',priceReview.tecnoReader?.active?'Renovar código del lector local de Tecno':'Vincular lector local de Tecno')}${priceReview.tecnoReader?.active?button('catalog-tecno-revoke','Desvincular lector'):''}</div>
+      <p class="help">${priceReview.tecnoReader?.lastReceivedAt?'Último informe del lector local: '+esc(connectionTime(priceReview.tecnoReader.lastReceivedAt)):priceReview.tecnoReader?.active?'Código activo. Todavía no llegó ningún informe desde tu PC.':'Tecno puede enviar lecturas desde un navegador autorizado en tu PC.'}</p>`;
   }
   const runButton=actions.querySelector('[data-action="catalog-run"]');
   if(runButton){
@@ -537,6 +539,18 @@ document.addEventListener('click',async e=>{
         toast('Revisión solicitada. Los datos se mostrarán cuando el recolector entregue el resultado.');
         if(result.runId)priceRunId=result.runId;
       }finally{priceRequestBusy=false;await refreshPriceCatalog(true);}
+    }
+    else if(action==='catalog-tecno-pair'){
+      const active=priceReview?.tecnoReader?.active;
+      if(active&&!confirm('Generar otro código desconecta el lector que ya estaba vinculado. ¿Continuar?'))return;
+      b.disabled=true;
+      const result=await api('catalog-review/tecno-pair',{mode:'issue'});
+      openModal('Vincular lector local de Tecno',`<p>Copiá este código solo en el programa local de Tecno. No es tu contraseña de Google. Se muestra una sola vez y vence el ${esc(connectionTime(result.expiresAt))}.</p><label>Código para el lector<input readonly value="${esc(result.token)}" autocomplete="off" spellcheck="false"></label><p class="help">En tu PC, el lector debe quedar abierto junto con su navegador dedicado. No compartas el código por chat.</p>`);
+      await refreshPriceCatalog(true);
+    }
+    else if(action==='catalog-tecno-revoke'){
+      if(!confirm('El lector dejará de enviar actualizaciones. Se conservarán las lecturas anteriores. ¿Desvincular?'))return;
+      await api('catalog-review/tecno-pair',{mode:'revoke'});await refreshPriceCatalog(true);toast('Lector local desvinculado.');
     }
     else if(action==='catalog-page'){pricePage=Math.max(0,pricePage+Number(id||0));renderPriceRows();}
     else if(action==='close')modal.close();
