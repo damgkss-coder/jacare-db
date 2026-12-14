@@ -105,6 +105,33 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   vm.runInContext('page="overview";render();',context);assert.ok(document.querySelector('main').textContent.includes('Capital total en BOB'));
   state.accounts=[{id:'fixture',code:'P-TEST',product:'Netflix',username:'test@example.test',client:{name:'Karla',phone:'+59170000000'},purchasedAt:'2026-10-01',expiresAt:'2026-11-01',cost:'1',currency:'USDT',costBOB:'13',rate:'13',accountType:'Perfil 5',hasPassword:true}];
   vm.runInContext('page="accounts";render();',context);assert.equal(document.querySelector('#secret-fixture').type,'password');assert.equal(document.querySelector('#secret-fixture').value,'');assert.ok(document.querySelector('.days-square'));assert.ok(document.querySelector('[data-action="account-whatsapp"]'));
+  const accountGroup=document.querySelector('.account-group');
+  assert.equal(accountGroup.hasAttribute('open'),false);
+  accountGroup.setAttribute('open','');
+  accountGroup.dispatchEvent(new window.Event('toggle',{bubbles:true}));
+  vm.runInContext('render()',context);
+  assert.equal(document.querySelector('.account-group').hasAttribute('open'),true);
+  vm.runInContext(`
+    const baseAccount=state.accounts[0];
+    state.accounts.push(
+      {...baseAccount,id:'prime',product:'Prime Video',accountType:'Perfil · 1 mes',saleId:'sale-test',comboItem:2,comboName:'Combo Cine en Casa'},
+      {...baseAccount,id:'disney',product:'Disney+',saleId:'sale-test',comboItem:1,comboName:'Combo Cine en Casa'},
+      {...baseAccount,id:'capcut',product:'CapCut Pro',accountType:'1 mes',client:{name:'Karla',phone:'+59175550100'}}
+    );
+    render();
+  `,context);
+  assert.equal(document.querySelectorAll('.account-group').length,2); // homonyms, different phones
+  assert.match(document.querySelector('.account-group summary').textContent,/Karla.*3 cuentas · 1 combo/s);
+  vm.runInContext(`accountSection='offers';render();`,context);
+  assert.equal(document.querySelectorAll('.account-group').length,1);
+  assert.match(document.querySelector('.combo-group').textContent,/Combo Cine en Casa/);
+  assert.equal(document.querySelector('#secret-fixture'),null);
+  assert.equal(document.querySelector('#secret-capcut'),null);
+  assert.ok(document.querySelector('#secret-prime'));
+  vm.runInContext(`accountSection='clients';accountSearch='capcut';render();`,context);
+  assert.equal(document.querySelectorAll('.account-group[open]').length,1);
+  assert.match(document.querySelector('.account-group').textContent,/CapCut Pro.*1 mes/s);
+  vm.runInContext(`accountSearch='';render();`,context);
   vm.runInContext('accountForm("fixture")',context);assert.equal(document.querySelector('#account-form [name="password"]').value,'');assert.equal(document.querySelector('#account-form [name="pin"]').type,'password');
   vm.runInContext('whatsappMenu("fixture")',context);assert.equal(document.querySelectorAll('[data-action="wa-template"]').length,3);
   
@@ -113,7 +140,10 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   const loaded=await store.read();state.inventory=loaded.inventory;state.loans=loaded.loans;state.wallets=loaded.wallets;
   vm.runInContext('inventoryForm()',context);assert.equal(document.querySelector('[name="totalSlots"]').value,'6');assert.equal(document.querySelector('[name="reservedSlots"]').value,'1');assert.equal(document.querySelector('[name="walletId"]').disabled,true);
   document.querySelector('[name="cost"]').value='52';vm.runInContext('inventoryPreview()',context);assert.match(document.querySelector('#inventory-preview').textContent,/10[.,]40/);
-  vm.runInContext('page="accounts";render()',context);assert.ok(document.querySelector('[data-action="inventory-sell"]'));
+  vm.runInContext('page="accounts";accountSection="inventory";render()',context);
+  assert.ok(document.querySelector('[data-action="inventory-sell"]'));
+  assert.match(document.querySelector('.inventory-panel h2').textContent,/Cuentas completas para redistribuir/);
+  assert.equal(document.querySelector('.account-groups'),null);
   vm.runInContext('saleForm(state.inventory[0].id,2)',context);assert.equal(document.querySelector('[name="saleKind"]').value,'profile');assert.equal(document.querySelector('[name="slotNumber"]').value,'2');assert.equal(document.querySelector('[name="cost"]').disabled,true);assert.equal(document.querySelector('[name="inventoryId"]').disabled,false);assert.equal(document.querySelector('[name="loanId"]'),null);
   document.querySelector('[name="received"]').value='35';document.querySelector('[name="historyMode"]').value='history';vm.runInContext('salePreview()',context);assert.match(document.querySelector('#sale-preview').textContent,/24[.,]60/);assert.equal(document.querySelector('[name="saleDate"]').disabled,false);assert.match(document.querySelector('#sale-preview').textContent,/Saldos actuales intactos/);
   vm.runInContext('saleForm()',context);document.querySelector('[name="providerId"]').value='gudfy';vm.runInContext('saleProviderChanged()',context);assert.equal(document.querySelector('[name="product"]').required,true);assert.equal(document.querySelector('[name="offerId"]').required,undefined);
