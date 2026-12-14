@@ -19,6 +19,7 @@ import { randomUUID,createHash,timingSafeEqual } from 'node:crypto';
 import { sealIntegrationSecret,openIntegrationSecret } from './integration-secrets.mjs';
 import { extractOffers,fetchChannel,extractChannelOffers,CHANNEL } from './importer.mjs';
 import { forwardedTelegramUrl,telegramLink } from './telegram-provenance.mjs';
+import { receiveTelegramRestock,telegramRestockSource } from './telegram-restock.mjs';
 import { scanProvider } from './providers.mjs';
 import { createCanbosoClient,canbosoProblem } from './canboso.mjs';
 import { createGenericApiClient,validateGenericConfig } from './generic-api.mjs';
@@ -38,6 +39,7 @@ const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',
 files.set('/gemini-chat.js',['gemini-chat.js','text/javascript; charset=utf-8']);
 files.set('/gemini-chat.css',['gemini-chat.css','text/css; charset=utf-8']);
 export function makeServer(store,config){
+  const restockSource=telegramRestockSource(config.telegramRestockChatId,config.telegramRestockProviderId);
   const auth=createAuth({password:config.password,secret:config.secret,secure:config.origin.startsWith('https:'),adminUser:config.adminUser||'admin',adminDisplay:config.adminName||'Administrador',trustProxy:!!config.trustProxy,findUser:name=>store.getUserByUsername(name)});
   const authorizeCatalogScheduler=createCatalogSchedulerAuth({token:config.catalogSyncToken,githubEnabled:config.catalogSyncGithubEnabled===true});
   const streamzone=createStreamzoneRefresh(store,config);
@@ -171,7 +173,9 @@ export function makeServer(store,config){
           const b=await raw();await addInbox({source:'extension',text:b.text,url:b.url,title:b.title});return send(200,{ok:true});
         }
         if(!config.telegramToken||!config.telegramSecret||!same(req.headers['x-telegram-bot-api-secret-token']||'',config.telegramSecret))return send(401,{error:'No autorizado.'});
-        const u=await raw(),m=u.message||u.channel_post;
+        const u=await raw();
+        if(u.channel_post){await receiveTelegramRestock(store,restockSource,u.channel_post);return send(200,{ok:true});}
+        const m=u.message;
         // Solo el dueño configurado puede alimentar la bandeja; al resto se le ignora sin respuesta.
         if(m&&String(m.from?.id)===String(config.telegramOwnerId)){
           const text=String(m.text||m.caption||'').trim();
@@ -209,6 +213,7 @@ export function makeServer(store,config){
         const canbosoConfigured=admin&&!!(config.canbosoApiKey||integrationConfigs.canboso?.secret),canbosoUpdatedAt=integrationConfigs.canboso?.updatedAt||null;
         const genericProviders=admin?Object.values(integrationConfigs.providers||{}).map(x=>({id:x.id,name:x.name,baseUrl:x.baseUrl,authMode:x.authMode,productPath:x.productPath,balancePath:x.balancePath,updatedAt:x.updatedAt,configured:!!x.secret})):[];
         if(s.settings?.integrations)delete s.settings.integrations;
+        if(s.settings?.telegramRestockSeen)delete s.settings.telegramRestockSeen;
         const providerView=publicConnections(s.providers,integrationConfigs,config,admin);
         if(admin){
           const providersById=new Map(s.providers.map(provider=>[provider.id,provider]));
@@ -460,7 +465,7 @@ export function makeServer(store,config){
         await setScan(prov.id,'Leído del canal público @'+prov.telegramChannel+' ('+Math.min(messages.length,40)+' mensajes recientes). Todo está por confirmar.',candidates);return send(200,{count:candidates.length});
       }
       if(p==='/api/inbox/extract'&&mutation){
-        const b=await body(),s=await store.read(),item=(s.inbox||[]).find(x=>x.id===b.id);if(!item)throw Error('Elemento no encontrado.');
+        const b=await body(),s=await store.read(),item=(s.inbox||[]).find(x=>x.id===b.id);if(!item||item.restock)throw Error('No es un elemento de importación.');
         const hint=s.providers.find(x=>x.id===b.providerId)?.name||'';
         const extracted=await withAI(()=>extractOffers({...config,model:s.settings.aiModel||config.model},item.text,hint));
         const link=item.source==='telegram'?telegramLink(item.url):null;
@@ -479,7 +484,7 @@ export function makeServer(store,config){
       if(p==='/api/inbox/discard'&&mutation){const b=await body();return send(200,await store.change('inbox:discard',null,st=>{st.inbox=(st.inbox||[]).filter(x=>x.id!==b.id);return {ok:true};}));}
       if(p==='/api/telegram/setup'&&mutation){
         if(!config.telegramToken||!config.telegramSecret)throw Error('Configura TELEGRAM_BOT_TOKEN y TELEGRAM_WEBHOOK_SECRET en Render.');
-        const r=await fetch('https://api.telegram.org/bot'+config.telegramToken+'/setWebhook',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:config.origin+'/api/telegram/webhook',secret_token:config.telegramSecret,allowed_updates:['message']}),signal:AbortSignal.timeout(10000)});
+        const r=await fetch('https://api.telegram.org/bot'+config.telegramToken+'/setWebhook',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:config.origin+'/api/telegram/webhook',secret_token:config.telegramSecret,allowed_updates:restockSource?['message','channel_post']:['message']}),signal:AbortSignal.timeout(10000)});
         if(!r.ok)throw Error('Telegram rechazó la configuración. Revisa que TELEGRAM_BOT_TOKEN sea correcto.');return send(200,{ok:true});
       }
       if(p==='/api/reset-capital'&&mutation){
@@ -552,7 +557,7 @@ export async function start(){
   const pool=new pg.Pool({connectionString:u.href,ssl:{rejectUnauthorized:true},max:3,idleTimeoutMillis:15000,connectionTimeoutMillis:15000});
   pool.on('error',()=>console.error('Conexión de base de datos interrumpida.'));
   const store=new Store(pool);await store.init();
-  const server=makeServer(store,{origin,catalogSyncToken:process.env.CATALOG_SYNC_TOKEN||'',catalogSyncGithubEnabled:process.env.CATALOG_SYNC_GITHUB_ENABLED==='true',catalogSyncStreamzoneProbe:process.env.CATALOG_SYNC_STREAMZONE_PROBE==='true',catalogSyncAllProviders:process.env.CATALOG_SYNC_ALL_PROVIDERS==='true',shopCacheMs:Number.isFinite(Number(process.env.SHOP_CACHE_MS))&&process.env.SHOP_CACHE_MS!==undefined?Number(process.env.SHOP_CACHE_MS):30000,shopEnabled:process.env.PUBLIC_SHOP_ENABLED==='true',shopPreview:process.env.PUBLIC_SHOP_PREVIEW==='true',shopShowcase:process.env.PUBLIC_SHOP_SHOWCASE==='true',password:process.env.ADMIN_PASSWORD,adminUser:(process.env.ADMIN_USER||'admin').trim().toLowerCase(),adminName:process.env.ADMIN_NAME||'Administrador',trustProxy:process.env.TRUST_PROXY==='true',importToken:(process.env.IMPORT_TOKEN||'').length>=32?process.env.IMPORT_TOKEN:'',telegramToken:process.env.TELEGRAM_BOT_TOKEN||'',telegramSecret:(process.env.TELEGRAM_WEBHOOK_SECRET||'').length>=24?process.env.TELEGRAM_WEBHOOK_SECRET:'',telegramOwnerId:process.env.TELEGRAM_OWNER_ID||'',secret:process.env.SESSION_SECRET,apiKey:process.env.GEMINI_API_KEY,canbosoApiKey:process.env.CANBOSO_API_KEY||'',canbosoBaseUrl:process.env.CANBOSO_API_BASE_URL||'https://canboso.com',model:process.env.GEMINI_MODEL||'gemini-3.1-flash-lite',aiEnabled:process.env.GEMINI_ENABLED==='true',aiLimit:Math.min(100,Math.max(1,Number(process.env.AI_DAILY_LIMIT)||20))});
+  const server=makeServer(store,{origin,catalogSyncToken:process.env.CATALOG_SYNC_TOKEN||'',catalogSyncGithubEnabled:process.env.CATALOG_SYNC_GITHUB_ENABLED==='true',catalogSyncStreamzoneProbe:process.env.CATALOG_SYNC_STREAMZONE_PROBE==='true',catalogSyncAllProviders:process.env.CATALOG_SYNC_ALL_PROVIDERS==='true',shopCacheMs:Number.isFinite(Number(process.env.SHOP_CACHE_MS))&&process.env.SHOP_CACHE_MS!==undefined?Number(process.env.SHOP_CACHE_MS):30000,shopEnabled:process.env.PUBLIC_SHOP_ENABLED==='true',shopPreview:process.env.PUBLIC_SHOP_PREVIEW==='true',shopShowcase:process.env.PUBLIC_SHOP_SHOWCASE==='true',password:process.env.ADMIN_PASSWORD,adminUser:(process.env.ADMIN_USER||'admin').trim().toLowerCase(),adminName:process.env.ADMIN_NAME||'Administrador',trustProxy:process.env.TRUST_PROXY==='true',importToken:(process.env.IMPORT_TOKEN||'').length>=32?process.env.IMPORT_TOKEN:'',telegramToken:process.env.TELEGRAM_BOT_TOKEN||'',telegramSecret:(process.env.TELEGRAM_WEBHOOK_SECRET||'').length>=24?process.env.TELEGRAM_WEBHOOK_SECRET:'',telegramOwnerId:process.env.TELEGRAM_OWNER_ID||'',telegramRestockChatId:process.env.TELEGRAM_RESTOCK_CHAT_ID||'',telegramRestockProviderId:process.env.TELEGRAM_RESTOCK_PROVIDER_ID||'',secret:process.env.SESSION_SECRET,apiKey:process.env.GEMINI_API_KEY,canbosoApiKey:process.env.CANBOSO_API_KEY||'',canbosoBaseUrl:process.env.CANBOSO_API_BASE_URL||'https://canboso.com',model:process.env.GEMINI_MODEL||'gemini-3.1-flash-lite',aiEnabled:process.env.GEMINI_ENABLED==='true',aiLimit:Math.min(100,Math.max(1,Number(process.env.AI_DAILY_LIMIT)||20))});
   server.listen(Number(process.env.PORT)||3000,'0.0.0.0',()=>console.log('JACARE STORE listo.'));
   const shutdown=()=>server.close(()=>pool.end().finally(()=>process.exit(0)));process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
   return server;
