@@ -1,6 +1,6 @@
 # Bot independiente: precio y disponibilidad
 
-El trabajo `browser-bot` corre en los mismos horarios de GitHub Actions que los conectores actuales (minutos 7 y 37). No llama a ChatGPT y su única función es leer fichas, nunca comprar, alterar tarifas o consultar saldos. Los resultados se guardan como observaciones privadas en Distribuidores, separadas del inventario y del catálogo al público.
+Los conectores API se solicitan a los minutos 11 y 41; el trabajo web se solicita a los 11, una vez por hora. GitHub puede retrasar u omitir una ejecución programada. No llama a ChatGPT y su única función es leer fichas, nunca comprar, alterar tarifas o consultar saldos. Los resultados se guardan como observaciones privadas en Distribuidores, separadas del inventario y del catálogo al público.
 
 ## Alta de una fuente
 
@@ -12,7 +12,7 @@ El trabajo `browser-bot` corre en los mismos horarios de GitHub Actions que los 
 ## Segunda fuente: Aflixa
 
 Se agregaron cuatro fichas públicas concretas de Netflix, Spotify y Canva.
-Nunca se presenta esa muestra como catálogo completo. Requiere habilitar `WEB_BOT_AFLIXA_ENABLED=true` en Render y `JACARE_WEB_AFLIXA=true` en GitHub después de validar el acceso. Las observaciones conservan Bs y prefieren el precio web de descuento sobre el tachado; no mezclan el precio de WhatsApp.
+Nunca se presenta esa muestra como catálogo completo. Requiere habilitar `WEB_BOT_AFLIXA_ENABLED=true` en Render; para pausar también la consulta de GitHub configurar `JACARE_WEB_AFLIXA=false`. Las observaciones conservan Bs y prefieren el precio web de descuento sobre el tachado; no mezclan el precio de WhatsApp.
 
 ## Vincular la cuenta dedicada de Tecno
 
@@ -31,7 +31,7 @@ La herramienta abre un navegador nuevo. Iniciá sesión ahí y volvé a la termi
 
 ## Cobertura y alta por proveedor
 
-- **Sin inicio de sesión**: Aflixa, Premium Latam y Cuentas Bo tienen una muestra acotada de fichas públicas. Cuentas Bo lee la combinación de duración y dispositivos; su bandera de disponibilidad no informa unidades. Se habilita con `WEB_BOT_CUENTASBO_ENABLED` y `JACARE_WEB_CUENTASBO`. Se registra costo y disponibilidad visibles, no un catálogo completo. Premium Latam se habilita por separado con `WEB_BOT_PREMIUMLATAM_ENABLED` y `JACARE_WEB_PREMIUMLATAM`; ambas deben estar activas. Mantener apagadas hasta comprobar que la fuente y frecuencia estén permitidas.
+- **Sin inicio de sesión**: Aflixa, Premium Latam y Cuentas Bo tienen una muestra acotada de fichas públicas. Cuentas Bo lee la combinación de duración y dispositivos; su bandera de disponibilidad no informa unidades. Se habilita en Render con `WEB_BOT_CUENTASBO_ENABLED=true`; en GitHub se pausa con `JACARE_WEB_CUENTASBO=false`. Se registra costo y disponibilidad visibles, no un catálogo completo. Premium Latam se habilita con `WEB_BOT_PREMIUMLATAM_ENABLED=true`; se pausa también la consulta configurando `JACARE_WEB_PREMIUMLATAM=false`. Solo se leen las fichas públicas verificadas de esta muestra; si el proveedor restringe este uso o devuelve una barrera de acceso, pausar la fuente.
 - **Requiere cuenta dedicada**: Tecno. Validar permiso, sesión y lectura antes de admitir cualquier otro panel privado, incluido Provstreaming/Vendraly. Una sola sesión nunca se comparte entre proveedores.
 - **Requiere una lectura distinta**: Bolivia Streams renderiza un catálogo dinámico; no importar texto de plantilla ni disponibilidad sin una ficha identificada. French Store, Tienda Stream, Seguidor Latino y ZonaPlay24 siguen pendientes de validar en la interfaz original.
 - **No automatizar con la cuenta actual**: SkyStreaming requiere autorización expresa del proveedor para automatización. Nada de cambiar nombres o vías de acceso para evitar controles.
@@ -50,6 +50,6 @@ Con las dependencias ya instaladas, desde `scripts/browser-bot`:
 node tecno-daily.mjs
 ```
 
-La primera lectura comienza al iniciar sesión y confirmar. Luego vuelve al catálogo **en la misma pestaña, una vez cada 24 horas**. Si se pierde la sesión o el sitio rechaza el acceso, se detiene e indica el motivo en la terminal. No repite intentos ni reemplaza el último informe. Los informes quedan en `%LOCALAPPDATA%\JacareBot\Tecno`, fuera del repositorio. Con `--once` se lee una sola vez y se cierra, para comprobar que lee sin dejar un proceso activo.
+La primera lectura comienza al iniciar sesión y confirmar. Luego vuelve al catálogo **en la misma pestaña, una vez cada 24 horas**. Con `--hourly` pasa a **una vez por hora**, solo si el proveedor permite esa frecuencia. Si se pierde la sesión o el sitio rechaza el acceso, se detiene e indica el motivo en la terminal. No repite intentos ni reemplaza el último informe. Los informes quedan en `%LOCALAPPDATA%\JacareBot\Tecno`, fuera del repositorio. Con `--once` se lee una sola vez y se cierra, para comprobar que lee sin dejar un proceso activo.
 
 La PC debe quedar encendida y sin suspensión, con PowerShell y la pestaña abiertos. Cerrar el equipo o Chromium detiene el bot; este piloto no simula lecturas ni se reactiva solo al volver a encender. Los precios `$` se guardan como se muestran, sin asumir USD o USDT.

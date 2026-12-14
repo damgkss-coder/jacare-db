@@ -1,7 +1,8 @@
 name: Stock de proveedores
 on:
   schedule:
-    - cron: '7,37 * * * *'
+    - cron: '11 * * * *'
+    - cron: '41 * * * *'
   workflow_dispatch:
 permissions: {}
 concurrency:
@@ -37,7 +38,7 @@ jobs:
           [[ "$status" = 200 ]]
           jq -e '.ok == true' "$result" >/dev/null
   browser-bot:
-    if: github.repository == 'damgkss-coder/jacare-db' && github.ref == 'refs/heads/main' && (vars.JACARE_WEB_TECNO == 'true' || vars.JACARE_WEB_AFLIXA == 'true' || vars.JACARE_WEB_PREMIUMLATAM == 'true' || vars.JACARE_WEB_CUENTASBO == 'true')
+    if: github.repository == 'damgkss-coder/jacare-db' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '11 * * * *')
     runs-on: ubuntu-latest
     timeout-minutes: 11
     environment: jacare-browser-readonly
@@ -72,7 +73,7 @@ jobs:
           unset TECNO_BROWSER_STATE
           node scripts/browser-bot/collect.mjs --submit
       - name: Leer Aflixa y enviar observaciones privadas
-        if: always() && vars.JACARE_WEB_AFLIXA == 'true'
+        if: ${{ !cancelled() && vars.JACARE_WEB_AFLIXA != 'false' }}
         env:
           JACARE_WEB_AFLIXA: 'true'
           JACARE_BROWSER_SOURCE: aflixa
@@ -81,7 +82,7 @@ jobs:
           export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
           node scripts/browser-bot/collect.mjs --submit
       - name: Leer Premium Latam y enviar observaciones privadas
-        if: always() && vars.JACARE_WEB_PREMIUMLATAM == 'true'
+        if: ${{ !cancelled() && vars.JACARE_WEB_PREMIUMLATAM != 'false' }}
         env:
           JACARE_WEB_PREMIUMLATAM: 'true'
           JACARE_BROWSER_SOURCE: premiumlatam
@@ -90,7 +91,7 @@ jobs:
           export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
           node scripts/browser-bot/collect.mjs --submit
       - name: Leer variantes públicas de CuentasBo
-        if: always() && vars.JACARE_WEB_CUENTASBO == 'true'
+        if: ${{ !cancelled() && vars.JACARE_WEB_CUENTASBO != 'false' }}
         env:
           JACARE_WEB_CUENTASBO: 'true'
           JACARE_BROWSER_SOURCE: cuentasbo

@@ -7,7 +7,9 @@ import {chromium} from 'playwright';
 import {browserSources,validateBrowserBatch} from '../../src/browser-collector.mjs';
 import {configureTecnoReader,readTecnoPage,TECNO_CARD_SELECTOR} from './collect.mjs';
 
-const DAY=24*60*60*1000;
+const HOUR=60*60*1000;
+const hourly=process.argv.includes('--hourly');
+const interval=hourly?HOUR:24*HOUR;
 const quietFolder=()=>join(process.env.LOCALAPPDATA||homedir(),'JacareBot','Tecno');
 const single=process.argv.includes('--once');
 const isYes=input=>/^(si|sí)$/i.test(input.trim().normalize('NFC'));
@@ -42,7 +44,7 @@ async function main(){
   const rl=createInterface({input:stdin,output:stdout});
   let browser;
   try{
-    if(!isYes(await rl.question('¿Usás una cuenta dedicada y Tecno permite la lectura automatizada? Escribí SI: ')))return;
+    if(!isYes(await rl.question('¿Usás una cuenta dedicada y Tecno permite la lectura automatizada '+(hourly?'cada hora':'diaria')+'? Escribí SI: ')))return;
     browser=await chromium.launch({headless:false});
     const context=await browser.newContext({serviceWorkers:'block',acceptDownloads:false});
     const page=await context.newPage();
@@ -64,8 +66,8 @@ async function main(){
       const {file,batch}=await saveLocal(report);
       console.log('Lectura '+(batch.status==='partial'?'parcial':'completada')+': '+batch.rows.length+' ofertas. Informe local: '+file);
       if(single)return;
-      console.log('Próxima lectura: '+new Date(Date.parse(batch.checkedAt)+DAY).toLocaleString()+'. Dejá abiertos Tecno y PowerShell; no suspendas el PC.');
-      if(!await waitForNextRead(page,Math.max(0,Date.parse(batch.checkedAt)+DAY-Date.now())))return;
+      console.log('Próxima lectura: '+new Date(Date.parse(batch.checkedAt)+interval).toLocaleString()+'. Dejá abiertos Tecno y PowerShell; no suspendas el PC.');
+      if(!await waitForNextRead(page,Math.max(0,Date.parse(batch.checkedAt)+interval-Date.now())))return;
     }
   }finally{
     rl.close();
@@ -75,6 +77,6 @@ async function main(){
 main().catch(error=>{
   const msg=String(error?.message??'');
   const known=['Abrí PowerShell','No se encontró el catálogo','No aparecieron fichas','No se confirmaron fichas','Tecno rechazó','Tecno volvió','No se pudo verificar'];
-  console.error(known.some(s=>msg.startsWith(s))?msg:'El bot diario se detuvo antes de confirmar la lectura. Revisá que Chromium y Tecno estén disponibles.');
+  console.error(known.some(s=>msg.startsWith(s))?msg:'El bot de Tecno se detuvo antes de confirmar la lectura. Revisá que Chromium y Tecno estén disponibles.');
   process.exitCode=1;
 });
