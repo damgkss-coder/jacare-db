@@ -37,7 +37,7 @@ jobs:
           [[ "$status" = 200 ]]
           jq -e '.ok == true' "$result" >/dev/null
   browser-bot:
-    if: github.repository == 'damgkss-coder/jacare-db' && github.ref == 'refs/heads/main' && vars.JACARE_WEB_TECNO == 'true'
+    if: github.repository == 'damgkss-coder/jacare-db' && github.ref == 'refs/heads/main' && (vars.JACARE_WEB_TECNO == 'true' || vars.JACARE_WEB_AFLIXA == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -50,17 +50,18 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-      - name: Instalar navegador del recolector
+      - name: Instalar dependencias del recolector
         working-directory: scripts/browser-bot
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
-          npx --no-install playwright install --with-deps chromium
-      - name: Leer catálogo y enviar observaciones privadas
+      - name: Leer Tecno y enviar observaciones privadas
+        if: vars.JACARE_WEB_TECNO == 'true'
         env:
           JACARE_WEB_TECNO: 'true'
           TECNO_BROWSER_STATE: ${{ secrets.TECNO_BROWSER_STATE }}
         run: |
           set -euo pipefail
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
           if [[ -n "${TECNO_BROWSER_STATE:-}" ]]; then
             umask 077
             export TECNO_BROWSER_STATE_FILE="$(mktemp)"
@@ -68,4 +69,13 @@ jobs:
             printf '%s' "$TECNO_BROWSER_STATE" > "$TECNO_BROWSER_STATE_FILE"
           fi
           unset TECNO_BROWSER_STATE
+          node scripts/browser-bot/collect.mjs --submit
+      - name: Leer Aflixa y enviar observaciones privadas
+        if: always() && vars.JACARE_WEB_AFLIXA == 'true'
+        env:
+          JACARE_WEB_AFLIXA: 'true'
+          JACARE_BROWSER_SOURCE: aflixa
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
           node scripts/browser-bot/collect.mjs --submit

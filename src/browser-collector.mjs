@@ -2,7 +2,14 @@ import {createHash} from 'node:crypto';
 
 export const BROWSER_COLLECTOR_AUDIENCE='https://jacare-db.onrender.com/api/internal/browser-catalog';
 const origin='https://tecnoplataformas.com';
-export const browserSources=Object.freeze({tecno:{origin,catalog:origin+'/home',providerAliases:['tecnostreaming']}});
+const aflixaOrigin='https://www.aflixamarketplace.com';
+export const browserSources=Object.freeze({
+  tecno:{origin,catalog:origin+'/home',providerAliases:['tecnostreaming']},
+  aflixa:{origin:aflixaOrigin,providerAliases:['aflixamarketplace','aflixa'],pages:[
+    '/product/canva-pro-global-invitacion-a-correo-del-cliente-se-puede-renovar-con-otra-invitacion-1',
+    '/product/spotify-1-mes','/product/netflix-6','/product/netflix-6-x092v'
+  ]}
+});
 const normalize=s=>String(s??'').replace(/\s+/g,' ').trim();
 const alias=s=>normalize(s).toLowerCase().replace(/[^a-z0-9]/g,'');
 const bounded=(s,n)=>typeof s==='string'&&normalize(s).length<=n?normalize(s):'';
@@ -27,6 +34,21 @@ export function parseTecnoCard({title,text}={}){
   return {variant,seller,price:first.price,priceSymbol:'$',stock,availability,delivery};
 }
 
+export function parseAflixaCard({title,text}={}){
+  const variant=bounded(title,150);if(!variant||typeof text!=='string'||text.length>50000)return null;
+  const lines=text.split('\n').map(normalize).filter(Boolean);
+  const sellerAt=lines.findIndex(l=>/^Vendido por:$/i.test(l)), priceAt=lines.findIndex((l,i)=>i>sellerAt&&/^Precio:$/i.test(l));
+  if(sellerAt<0||priceAt<sellerAt||priceAt-sellerAt>15)return null;
+  const seller=bounded(lines[sellerAt+1],100);
+  const section=lines.slice(priceAt,priceAt+15);
+  const discountAt=section.findIndex(l=>/^Precio de descuento:$/i.test(l));
+  const price=(section[(discountAt>=0?discountAt:0)+1]||'').match(/^(\d{1,7}[.,]\d{2})\s*Bs\s*(?:\/1)?$/i)?.[1]?.replace(',','.');
+  if(!seller||!price||Number(price)<=0)return null;
+  const stockText=section.find(l=>/^\(?\d{1,8}\s+disponibles?\)?$/i.test(l));
+  const stock=stockText?Number(stockText.match(/\d+/)[0]):null;
+  return {variant,seller,price,priceSymbol:'Bs',stock,availability:stock===0?'out_of_stock':stock>0?'available':'unknown',delivery:null};
+}
+
 export function validateBrowserBatch(payload,now=Date.now()){
   const source=Object.hasOwn(browserSources,payload?.source)?browserSources[payload.source]:null;
   const at=typeof payload?.checkedAt==='string'?Date.parse(payload.checkedAt):NaN;
@@ -37,7 +59,7 @@ export function validateBrowserBatch(payload,now=Date.now()){
   for(const r of payload.rows){
     const variant=bounded(r?.variant,150),seller=bounded(r?.seller,100),price=bounded(r?.price,12);
     const delivery=r?.delivery??null,stock=r?.stock??null;
-    if(!variant||!seller||!/^\d{1,7}\.\d{2}$/.test(price)||Number(price)<=0||r.priceSymbol!=='$'||
+    if(!variant||!seller||!/^\d{1,7}\.\d{2}$/.test(price)||Number(price)<=0||r.priceSymbol!==(payload.source==='aflixa'?'Bs':'$')||
       ![null,'Autoentrega','A pedido'].includes(delivery)||!['available','on_request','out_of_stock','unknown'].includes(r.availability)||
       (stock!==null&&(!Number.isSafeInteger(stock)||stock<0||stock>1e8))||
       (r.availability==='out_of_stock')!==(stock===0)||(r.availability==='available'&&!(stock>0)))throw Error('Ficha no válida.');
@@ -45,7 +67,7 @@ export function validateBrowserBatch(payload,now=Date.now()){
     // This key is an observation key within this source only.
     const id=createHash('sha256').update(JSON.stringify([seller.toLowerCase(),variant.toLowerCase()])).digest('hex');
     if(rows.has(id)){duplicates.add(id);rows.delete(id);}
-    if(!duplicates.has(id))rows.set(id,{id,variant,seller,price,priceSymbol:'$',stock,availability:r.availability,delivery});
+    if(!duplicates.has(id))rows.set(id,{id,variant,seller,price,priceSymbol:r.priceSymbol,stock,availability:r.availability,delivery});
   }
   const status=duplicates.size?(rows.size?'partial':'read_error'):payload.status;
   return {source:payload.source,checkedAt:new Date(at).toISOString(),status,rows:[...rows.values()]};

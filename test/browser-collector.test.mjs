@@ -39,3 +39,14 @@ test('Dos fichas con el mismo nombre y vendedor no se fusionan',()=>{
   assert.equal(result.status,'read_error');
   assert.equal(result.rows.length,0);
 });
+
+test('Aflixa usa el precio web descontado, limita al bloque de la ficha y separa Bs',async()=>{
+  const {parseAflixaCard}=await import('../src/browser-collector.mjs');
+  const fixture={title:'Canva Pro por invitación',text:'Vendido por:\nVendedor de prueba\nPrecio:\n10,00Bs /1\nPrecio de descuento:\n3,00Bs /1\nCantidad:\n(664 disponible)\nComprar ahora'};
+  const row=parseAflixaCard(fixture);
+  assert.equal(row.price,'3.00');assert.equal(row.stock,664);assert.equal(row.priceSymbol,'Bs');
+  assert.equal(parseAflixaCard({...fixture,text:fixture.text.replace('(664 disponible)','Consultar')}).stock,null);
+  const cleaned=validateBrowserBatch({source:'aflixa',checkedAt:new Date(now).toISOString(),status:'partial',rows:[row]},now);
+  assert.equal(cleaned.rows[0].priceSymbol,'Bs');
+  assert.throws(()=>batch([row]),/no válida/);
+});
