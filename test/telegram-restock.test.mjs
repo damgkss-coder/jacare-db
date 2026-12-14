@@ -50,3 +50,13 @@ test('Webhook: autentica, valida canal, vincula de forma exacta y no publica sto
   await send({channel_post:{...channel_post,message_id:124}});
   assert.equal((await store.read()).inbox[0].restock.offerId,null);
 });
+
+test('Formato STOCK UPDATE: distingue reposición, stock anunciado y moneda sin confirmar',()=>{
+  const text='📢 STOCK UPDATE\n💎Product: Licencia de prueba\n➕Added: 2\n📦 Current stock: 7\n💵Price: $5.00';
+  assert.deepEqual(parseRestock(text),{product:'Licencia de prueba',price:'5.00',currency:null,unitsAdded:2,announcedStock:7});
+  assert.equal(parseRestock(text.replace('$','USDT ')).currency,'USDT');
+  assert.equal(parseRestock(text.replace('stock: 7','stock: 0')).announcedStock,0);
+  assert.equal(parseRestock(text+'\nCurrent stock: 8'),null);
+  assert.equal(parseRestock(text+'\nPrice: consultar'),null);
+  assert.equal(parseRestock(text.replace('STOCK UPDATE','OFERTA')),null);
+});

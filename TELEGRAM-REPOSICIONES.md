@@ -5,3 +5,5 @@
 - Configurar `TELEGRAM_RESTOCK_CHAT_ID` y `TELEGRAM_RESTOCK_PROVIDER_ID` en el servidor, sin exponer credenciales. En Ajustes, reconectar el webhook existente para añadir el tipo de evento `channel_post`; los mensajes directos del dueño siguen habilitados. No instalar un segundo webhook para el mismo bot.
 - Probar una publicación real y comprobar en Distribuidores → Bandeja de importación que aparezca una sola vez. Una variante solo se vincula si coincide de forma exacta e inequívoca con una oferta de ese proveedor. Si no hay coincidencia, no se elige por aproximación.
 - «Añadidas» no significa «disponibles». No altera inventario, precio al cliente, compra, venta ni saldo. Ignora botones y no responde al canal. Para detenerlo, quitar las dos variables y reconectar el webhook.
+
+- También reconoce avisos con encabezado `STOCK UPDATE` y campos separados `Product`, `Added`, `Current stock` y `Price`. La cantidad anunciada queda en la bandeja con su fecha; no actualiza inventario. Si el precio solo usa `$`, la moneda queda por confirmar.

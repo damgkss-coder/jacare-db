@@ -15,6 +15,20 @@ const clean=s=>String(s||'').normalize('NFKC').replace(/\s+/g,' ').trim().toLowe
 export function parseRestock(text) {
   if(typeof text!=='string'||text.length>4096)return null;
   const lines=text.normalize('NFKC').split(/\r?\n/).map(s=>s.trim());
+  // The prefixed stock alert is a distinct template. A bare dollar sign is not a currency code.
+  if(lines.some(line=>/^(?:📢\s*)?STOCK UPDATE$/iu.test(line))){
+    const field=(key,pattern)=>{
+      const candidates=lines.map(line=>line.replace(/^[💎➕📦💵]\s*/u,'')).filter(line=>key.test(line));
+      return candidates.length===1?candidates[0].match(pattern):null;
+    };
+    const product=field(/^Product\s*:/iu,/^Product\s*:\s*(.{3,150})$/iu)?.[1]?.trim();
+    const added=field(/^Added\s*:/iu,/^Added\s*:\s*([1-9][0-9]{0,5})$/iu);
+    const stock=field(/^Current stock\s*:/iu,/^Current stock\s*:\s*(0|[1-9][0-9]{0,5})$/iu);
+    const quoted=field(/^Price\s*:/iu,/^Price\s*:\s*(USD|USDT|BOB|Bs\.?|\$)\s*([0-9]{1,6}(?:[.,][0-9]{1,4})?)$/iu);
+    if(!product||!added||!stock||!quoted||Number(quoted[2].replace(',','.'))<=0)return null;
+    const currency=quoted[1]==='$'?null:/^bs\.?$/iu.test(quoted[1])?'BOB':quoted[1].toUpperCase();
+    return {product,price:quoted[2].replace(',','.'),currency,unitsAdded:Number(added[1]),announcedStock:Number(stock[1])};
+  }
   // Accept one explicit product, currency and replenishment quantity. Never treat remaining stock or sales as additions.
   const product=one(lines,/^(?:producto|product)\s*:\s*([^\r\n]{3,150})$/iu)?.[1]?.trim();
   const price=one(lines,/^(?:precio|price)\s*:\s*(USD|USDT|BOB|Bs\.?)\s*([0-9]{1,6}(?:[.,][0-9]{1,4})?)$/iu);
