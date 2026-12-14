@@ -108,3 +108,21 @@ jobs:
           set -euo pipefail
           export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
           node scripts/browser-bot/collect.mjs --submit
+      - name: Leer catálogo público de 1Bolivias
+        if: ${{ !cancelled() && vars.JACARE_WEB_BOLIVIAS1 == 'approved' }}
+        env:
+          JACARE_WEB_BOLIVIAS1: 'true'
+          JACARE_BROWSER_SOURCE: bolivias1
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          node scripts/browser-bot/collect.mjs --submit
+      - name: Leer catálogo público de Lion Tech
+        if: ${{ !cancelled() && vars.JACARE_WEB_LION == 'true' }}
+        env:
+          JACARE_WEB_LION: 'true'
+          JACARE_BROWSER_SOURCE: lion
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          node scripts/browser-bot/collect.mjs --submit

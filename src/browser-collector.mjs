@@ -16,6 +16,8 @@ export const browserSources=Object.freeze({
     '/product/gx-tv-1-mes-cuenta-completa-entrega-automatica'
   ]},
   kous:{origin:'https://kous.lat',catalog:'https://kous.lat/store/kous',priceSymbol:'R$',providerAliases:['kousstore']},
+  bolivias1:{origin:'https://www.1bolivias.com',catalog:'https://www.1bolivias.com/',priceSymbol:'Bs',providerAliases:['1bolivias']},
+  lion:{origin:'https://www.liontechstore.com',catalog:'https://www.liontechstore.com/streaming/',priceSymbol:'USD',providerAliases:['liontechstore']},
   cuentasbo:{origin:'https://cuentasbo.com',priceSymbol:'Bs',providerAliases:['cuentasbo'],pages:[
     '/spotify-premium-bolivia/','/netflix-bolivia/','/youtube-premium-en-bolivia/','/disney-premium-bolivia/'
   ]}
@@ -88,6 +90,40 @@ export function parseKousCard({title,text,prices}={}){
   return {variant,seller:'Kous Store',price:Number(price[1])+'.'+price[2],priceSymbol:'R$',stock,availability:stock===0?'out_of_stock':'available',delivery:null};
 }
 
+function observedMoney(value){
+  const n=Number(value);
+  return Number.isFinite(n)&&n>0&&n<1e7?n.toFixed(2):null;
+}
+export function parse1BoliviasPlan({platform,level,displayPrice,billing,screens,capacity,soldOut}={}){
+  const brand=normalize(platform).match(/^(ChatGPT|Claude|Grok|Gemini) en Bolivia$/iu)?.[1];
+  const plan=bounded(level,40), price=normalize(displayPrice).match(/^(\d{1,7}(?:[.,]\d{2})?)\s+Bs$/iu)?.[1];
+  if(!brand||!plan||!price||normalize(billing)!=='por mes'||typeof soldOut!=='boolean')return null;
+  const chosen=normalize(screens);
+  if(chosen&&!/^1 Pantalla$/iu.test(chosen))return null;
+  const amount=observedMoney(price.replace(',','.'));
+  if(!amount)return null;
+  const status=normalize(capacity);
+  if(soldOut&&/^Cupos disponibles$/iu.test(status))return null;
+  const variant=[brand+' '+plan,'1 mes',chosen,brand==='Gemini'?'Nuevo acceso':null].filter(Boolean).join(' · ');
+  return {variant,seller:'1Bolivias',price:amount,priceSymbol:'Bs',stock:soldOut?0:null,availability:soldOut?'out_of_stock':/^Cupos disponibles$/iu.test(status)?'available':'unknown',delivery:null};
+}
+
+export function parseLionVariant({title,row}={}){
+  if(!bounded(title,120)||!row||row.is_visible!==true||row.contact!==false||typeof row.available!=='boolean'||
+    !Number.isSafeInteger(row.id)||row.id<=0)return null;
+  const displayed=normalize(row.price_short).match(/^\$\s*(\d{1,7}\.\d{2})\s+USD$/iu)?.[1];
+  if(!displayed||typeof row.price_number!=='number'||Number(displayed)!==row.price_number)return null;
+  const amount=observedMoney(row.price_number);
+  if(!amount)return null;
+  const stock=row.stock===null?null:Number.isInteger(row.stock)&&row.stock>=0&&row.stock<=1e8?row.stock:undefined;
+  if(stock===undefined||(!row.available&&stock>0)||(row.available&&stock===0))return null;
+  const labels=[row.option0,row.option1,row.option2].filter(v=>v!=null&&v!=='').map(v=>bounded(v,48));
+  if(labels.some(v=>!v))return null;
+  const variant=bounded([title,...labels].join(' · '),150);
+  if(!variant)return null;
+  return {variant,seller:'Lion Tech Store',price:amount,priceSymbol:'USD',stock:row.available?stock:0,availability:row.available?'available':'out_of_stock',delivery:null};
+}
+
 export function validateBrowserBatch(payload,now=Date.now()){
   const source=Object.hasOwn(browserSources,payload?.source)?browserSources[payload.source]:null;
   const at=typeof payload?.checkedAt==='string'?Date.parse(payload.checkedAt):NaN;
@@ -101,7 +137,7 @@ export function validateBrowserBatch(payload,now=Date.now()){
     if(!variant||!seller||!/^\d{1,7}\.\d{2}$/.test(price)||Number(price)<=0||r.priceSymbol!==source.priceSymbol||
       ![null,'Autoentrega','A pedido'].includes(delivery)||!['available','on_request','out_of_stock','unknown'].includes(r.availability)||
       (stock!==null&&(!Number.isSafeInteger(stock)||stock<0||stock>1e8))||
-      (r.availability==='out_of_stock')!==(stock===0)||(r.availability==='available'&&!(stock>0)&&!(payload.source==='cuentasbo'&&stock===null)))throw Error('Ficha no válida.');
+      (r.availability==='out_of_stock')!==(stock===0)||(r.availability==='available'&&!(stock>0)&&!(['cuentasbo','bolivias1','lion'].includes(payload.source)&&stock===null)))throw Error('Ficha no válida.');
     // Never match listings by name alone when publishing or updating inventory.
     // This key is an observation key within this source only.
     const id=createHash('sha256').update(JSON.stringify([seller.toLowerCase(),variant.toLowerCase()])).digest('hex');
