@@ -2,8 +2,8 @@ import {spawnSync} from 'node:child_process';
 import {createInterface} from 'node:readline/promises';
 import {stdin,stdout} from 'node:process';
 import {chromium} from 'playwright';
-import {collectTecno} from './collect.mjs';
-import {browserSources} from '../../src/browser-collector.mjs';
+import {collectTecno,inspectTecnoCards,TECNO_CARD_SELECTOR} from './collect.mjs';
+import {browserSources,parseTecnoCard} from '../../src/browser-collector.mjs';
 
 const repository='damgkss-coder/jacare-db';
 const environment='jacare-browser-readonly';
@@ -24,26 +24,46 @@ function checkEnvironment(){
     branch_policies[0].name!=='main'||branch_policies[0].type!=='branch')throw Error('El entorno debe permitir únicamente la rama main.');
 }
 
+const isYes=s=>/^(si|sí)$/i.test(s.trim().normalize('NFC'));
+const failure={
+  signed_out:'Tecno volvió a pedir acceso en la prueba del bot.',
+  no_cards:'La prueba del bot no mostró fichas después de abrir el catálogo.',
+  unreadable_cards:'El bot vio fichas, pero no pudo comprobar precio y disponibilidad.',
+  access_denied:'Tecno rechazó o limitó el acceso de la prueba. No se reintentó.',
+  navigation:'La prueba no pudo abrir el catálogo.'
+};
 async function main(){
   if(!stdin.isTTY)throw Error('Abrí una terminal local para realizar el inicio de sesión en privado.');
   checkEnvironment();
   const rl=createInterface({input:stdin,output:stdout});
   let browser;
   try{
-    if((await rl.question('Usá una cuenta dedicada y autorizada por Tecno. ¿Podés usarla para consultas automatizadas? Escribí SÍ: ')).trim().toLowerCase()!=='sí')return;
+    if(!isYes(await rl.question('Usá una cuenta dedicada y autorizada por Tecno. ¿Podés usarla para consultas automatizadas? Escribí SI: '))){console.log('Cancelado: no se guardó nada.');return;}
     browser=await chromium.launch({headless:false});
     const context=await browser.newContext({acceptDownloads:false});
     const page=await context.newPage();
     await page.goto(catalog,{waitUntil:'domcontentloaded',timeout:20000});
-    await rl.question('Iniciá sesión solamente en el sitio oficial de Tecno, sin compartir la clave. Cuando veas el catálogo, volvé a la terminal y pulsá Enter. ');
-    if(new URL(page.url()).origin!==origin)throw Error('No se verificó el catálogo en el dominio de Tecno.');
+    let preview=[];
+    for(let attempt=0; attempt<2; attempt++){
+      await rl.question('Iniciá sesión en Tecno. Cuando veas fichas con precio y stock, volvé a la terminal y pulsá Enter. ');
+      if(!page.isClosed()&&new URL(page.url()).origin===origin){
+        try{
+          await page.locator(TECNO_CARD_SELECTOR).first().waitFor({state:'visible',timeout:8000});
+          preview=await inspectTecnoCards(page);
+        }catch{}
+      }
+      if(preview.length)break;
+      console.log('En la ventana original todavía no se detectan fichas. No cierres Tecno.');
+    }
+    if(!preview.length)throw Error('No se detectaron fichas en la ventana donde iniciaste sesión. No se guardó nada.');
+    console.log('Ventana original: '+preview.length+' fichas; '+preview.filter(x=>parseTecnoCard(x)).length+' con datos legibles.');
     const state=await context.storageState({indexedDB:true});
     const limited={cookies:state.cookies.filter(c=>c.domain.replace(/^\./,'')===hostname),origins:state.origins.filter(o=>o.origin===origin)};
-    await context.close();
+    if(!limited.cookies.length&&!limited.origins.length)throw Error('La sesión no quedó disponible para el bot. No se guardó nada.');
     const report=await collectTecno(browser,{storageState:limited});
-    if(!report.rows.length)throw Error('El bot no pudo leer fichas con esa sesión. No se guardó nada.');
+    if(!report.rows.length)throw Error((failure[report.probe]??'El bot no pudo hacer la lectura.')+' No se guardó nada.');
     console.log('Lectura local confirmada: '+report.rows.length+' fichas. No se enviaron los productos.');
-    if((await rl.question('¿Guardar la sesión dedicada en el entorno protegido de GitHub? Escribí SÍ: ')).trim().toLowerCase()!=='sí')return;
+    if(!isYes(await rl.question('¿Guardar la sesión dedicada en el entorno protegido de GitHub? Escribí SI: '))){console.log('Cancelado: no se guardó nada.');return;}
     checkEnvironment();
     const body=JSON.stringify(limited);
     if(Buffer.byteLength(body)>48000)throw Error('La sesión supera el límite. No se guardó nada.');
@@ -57,7 +77,7 @@ async function main(){
 }
 main().catch(error=>{
   const msg=String(error?.message??'');
-  const known=['Abrí','Iniciá','El entorno','No se verificó','El bot','La sesión','GitHub no'];
+  const known=['Abrí','Iniciá','El entorno','No se verificó','El bot','La sesión','GitHub no','Tecno','La prueba','No se detectaron'];
   console.error(known.some(prefix=>msg.startsWith(prefix))?msg:'No se pudo completar la vinculación. Revisá Chromium y la conexión.');
   process.exitCode=1;
 });

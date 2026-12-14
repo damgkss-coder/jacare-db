@@ -1,6 +1,12 @@
 import {readFile} from 'node:fs/promises';
 import {browserSources,parseTecnoCard,parseAflixaCard,parsePremiumLatamCard,parseCuentasBoVariant,BROWSER_COLLECTOR_AUDIENCE} from '../../src/browser-collector.mjs';
 
+export const TECNO_CARD_SELECTOR='div.sc-jDfxep';
+export async function inspectTecnoCards(page){
+  return page.locator(TECNO_CARD_SELECTOR).evaluateAll(items=>items.map(card=>({
+    title:[...card.querySelectorAll('img')].map(img=>img.alt).find(Boolean),text:card.innerText
+  })));
+}
 export async function collectTecno(browser,{storageState}={}){
   const source=browserSources.tecno;
   const context=await browser.newContext({...(storageState?{storageState}:{}),serviceWorkers:'block',acceptDownloads:false});
@@ -11,21 +17,23 @@ export async function collectTecno(browser,{storageState}={}){
     return route.continue();
   });
   const page=await context.newPage();
-  let status='read_error', rows=[], skipped=0;
+  let status='read_error', rows=[], skipped=0, probe='navigation', visible=0;
   try{
     const response=await page.goto(source.catalog,{waitUntil:'domcontentloaded',timeout:18000});
+    if([403,429].includes(response?.status())){probe='access_denied';throw Error('Acceso rechazado');}
     if(!response?.ok()||new URL(page.url()).origin!==source.origin)throw Error('No disponible');
-    const cards=page.locator('div.sc-jDfxep');
+    const cards=page.locator(TECNO_CARD_SELECTOR);
+    probe='no_cards';
     try{await cards.first().waitFor({state:'visible',timeout:15000});}catch{
-      if(await page.getByRole('textbox',{name:/correo|usuario/i}).count()||/login|sign.?in/.test(new URL(page.url()).pathname)||
-        await page.getByText(/ingresa tus credenciales|iniciar sesión/i).first().isVisible())status='needs_access';
+      if(await page.getByRole('textbox',{name:/correo|usuario/i}).first().isVisible()||/login|sign.?in/.test(new URL(page.url()).pathname)||
+        await page.getByText(/ingresa tus credenciales|iniciar sesión/i).first().isVisible()){status='needs_access';probe='signed_out';}
       throw Error('Sin fichas visibles');
     }
+    probe='unreadable_cards';
     const visited=new Set();
     for(let i=0;i<8;i++){
-      const pageCards=await cards.evaluateAll(items=>items.map(card=>({
-        title:[...card.querySelectorAll('img')].map(img=>img.alt).find(Boolean),text:card.innerText
-      })));
+      const pageCards=await inspectTecnoCards(page);
+      visible+=pageCards.length;
       const key=JSON.stringify(pageCards);
       if(!pageCards.length||visited.has(key)){skipped++;break;}
       visited.add(key);
@@ -45,9 +53,10 @@ export async function collectTecno(browser,{storageState}={}){
       },{selector:'div.sc-jDfxep',key},{timeout:6000});
     }
     status=rows.length?(skipped?'partial':'success'):'read_error';
+    if(rows.length)probe='read';
   }catch{if(rows.length)status='partial';}
   finally{await context.close();}
-  return {source:'tecno',checkedAt:new Date().toISOString(),status,rows:rows.slice(0,250)};
+  return {source:'tecno',checkedAt:new Date().toISOString(),status,rows:rows.slice(0,250),probe,visible};
 }
 
 async function collectPublicCards(browser,sourceId,readRows){
@@ -104,7 +113,8 @@ async function ship(payload){
   const tokenRes=await fetch(oidc,{headers:{authorization:'Bearer '+process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN},redirect:'error',signal:AbortSignal.timeout(12000)});
   if(!tokenRes.ok)throw Error('No se obtuvo autorización de ejecución.');
   const {value}=await tokenRes.json();
-  const result=await fetch(BROWSER_COLLECTOR_AUDIENCE,{method:'POST',headers:{authorization:'Bearer '+value,'content-type':'application/json'},body:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(70000)});
+  const {probe,visible,...report}=payload;
+  const result=await fetch(BROWSER_COLLECTOR_AUDIENCE,{method:'POST',headers:{authorization:'Bearer '+value,'content-type':'application/json'},body:JSON.stringify(report),redirect:'error',signal:AbortSignal.timeout(70000)});
   if(!result.ok)throw Error('Jacare no aceptó el lote: '+result.status);
 }
 async function main(){
@@ -116,7 +126,7 @@ async function main(){
     const storageState=process.env.TECNO_BROWSER_STATE_FILE?JSON.parse(await readFile(process.env.TECNO_BROWSER_STATE_FILE,'utf8')):undefined;
     const report=source==='aflixa'?await collectAflixa(browser):source==='premiumlatam'?await collectPremiumLatam(browser):source==='cuentasbo'?await collectCuentasBo(browser):await collectTecno(browser,{storageState});
     if(process.argv.includes('--submit'))await ship(report);
-    console.log(JSON.stringify({source:report.source,status:report.status,rows:report.rows.length}));
+    console.log(JSON.stringify({source:report.source,status:report.status,rows:report.rows.length,...(source==='tecno'?{probe:report.probe,visible:report.visible}:{})}));
     if(!report.rows.length&&!(report.status==='needs_access'&&process.argv.includes('--expect-login')&&!process.argv.includes('--submit')))process.exitCode=1;
   }finally{await browser.close();}
 }
