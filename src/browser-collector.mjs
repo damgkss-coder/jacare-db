@@ -14,6 +14,9 @@ export const browserSources=Object.freeze({
     '/product/netflix-4k-perfil-1-mes-entrega-automatica',
     '/product/prime-video-perfil-1-mes-entrega-automatica',
     '/product/gx-tv-1-mes-cuenta-completa-entrega-automatica'
+  ]},
+  cuentasbo:{origin:'https://cuentasbo.com',priceSymbol:'Bs',providerAliases:['cuentasbo'],pages:[
+    '/spotify-premium-bolivia/','/netflix-bolivia/','/youtube-premium-en-bolivia/','/disney-premium-bolivia/'
   ]}
 });
 const normalize=s=>String(s??'').replace(/\s+/g,' ').trim();
@@ -63,6 +66,14 @@ export function parsePremiumLatamCard({title,text}={}){
     delivery:onRequest?'A pedido':/\bENTREGA AUTOM[ÁA]TICA\b/i.test(row.variant)?'Autoentrega':null};
 }
 
+export function parseCuentasBoVariant({title,labels,price,inStock}={}){
+  if(!bounded(title,115)||!Array.isArray(labels)||labels.length!==2||
+    labels.some(x=>!bounded(x,32))||typeof inStock!=='boolean'||typeof price!=='number'||!Number.isFinite(price)||price<=0||price>=1e7)return null;
+  const variant=bounded([title,...labels].join(' · '),150);
+  if(!variant)return null;
+  return {variant,seller:'Cuentas Bo',price:price.toFixed(2),priceSymbol:'Bs',stock:inStock?null:0,
+    availability:inStock?'available':'out_of_stock',delivery:null};
+}
 export function validateBrowserBatch(payload,now=Date.now()){
   const source=Object.hasOwn(browserSources,payload?.source)?browserSources[payload.source]:null;
   const at=typeof payload?.checkedAt==='string'?Date.parse(payload.checkedAt):NaN;
@@ -76,7 +87,7 @@ export function validateBrowserBatch(payload,now=Date.now()){
     if(!variant||!seller||!/^\d{1,7}\.\d{2}$/.test(price)||Number(price)<=0||r.priceSymbol!==source.priceSymbol||
       ![null,'Autoentrega','A pedido'].includes(delivery)||!['available','on_request','out_of_stock','unknown'].includes(r.availability)||
       (stock!==null&&(!Number.isSafeInteger(stock)||stock<0||stock>1e8))||
-      (r.availability==='out_of_stock')!==(stock===0)||(r.availability==='available'&&!(stock>0)))throw Error('Ficha no válida.');
+      (r.availability==='out_of_stock')!==(stock===0)||(r.availability==='available'&&!(stock>0)&&!(payload.source==='cuentasbo'&&stock===null)))throw Error('Ficha no válida.');
     // Never match listings by name alone when publishing or updating inventory.
     // This key is an observation key within this source only.
     const id=createHash('sha256').update(JSON.stringify([seller.toLowerCase(),variant.toLowerCase()])).digest('hex');

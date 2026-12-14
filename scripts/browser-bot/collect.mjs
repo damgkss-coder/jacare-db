@@ -1,5 +1,5 @@
 import {readFile} from 'node:fs/promises';
-import {browserSources,parseTecnoCard,parseAflixaCard,parsePremiumLatamCard,BROWSER_COLLECTOR_AUDIENCE} from '../../src/browser-collector.mjs';
+import {browserSources,parseTecnoCard,parseAflixaCard,parsePremiumLatamCard,parseCuentasBoVariant,BROWSER_COLLECTOR_AUDIENCE} from '../../src/browser-collector.mjs';
 
 export async function collectTecno(browser,{storageState}={}){
   const source=browserSources.tecno;
@@ -50,7 +50,7 @@ export async function collectTecno(browser,{storageState}={}){
   return {source:'tecno',checkedAt:new Date().toISOString(),status,rows:rows.slice(0,250)};
 }
 
-async function collectPublicCards(browser,sourceId,parse){
+async function collectPublicCards(browser,sourceId,readRows){
   const source=browserSources[sourceId], context=await browser.newContext({serviceWorkers:'block',acceptDownloads:false});
   await context.route('**/*',route=>{
     const req=route.request(),u=new URL(req.url());
@@ -67,16 +67,37 @@ async function collectPublicCards(browser,sourceId,parse){
         if(!response?.ok()||new URL(page.url()).origin!==source.origin||new URL(page.url()).pathname!==path)throw Error('Ficha no disponible');
         const heading=page.getByRole('heading',{level:1});
         if(await heading.count()!==1)throw Error('Ficha no disponible');
-        const pageText=await page.locator('body').innerText({timeout:3500});
-        const row=parse({title:await heading.innerText(),text:pageText});
-        if(row)rows.push(row);else failures++;
+        const found=await readRows(page,await heading.innerText());
+        if(found.length)rows.push(...found);else failures++;
       }catch{failures++;}
     }
   }finally{await context.close();}
-  return {source:sourceId,checkedAt:new Date().toISOString(),status:rows.length?'partial':'read_error',rows};
+  return {source:sourceId,checkedAt:new Date().toISOString(),status:rows.length?'partial':'read_error',rows:rows.slice(0,250)};
 }
-export const collectAflixa=browser=>collectPublicCards(browser,'aflixa',parseAflixaCard);
-export const collectPremiumLatam=browser=>collectPublicCards(browser,'premiumlatam',parsePremiumLatamCard);
+const readTextRows=parse=>async(page,title)=>[parse({title,text:await page.locator('body').innerText({timeout:3500})})].filter(Boolean);
+export const collectAflixa=browser=>collectPublicCards(browser,'aflixa',readTextRows(parseAflixaCard));
+export const collectPremiumLatam=browser=>collectPublicCards(browser,'premiumlatam',readTextRows(parsePremiumLatamCard));
+export const collectCuentasBo=browser=>collectPublicCards(browser,'cuentasbo',async(page,title)=>{
+  const form=page.locator('form.variations_form');
+  if(await form.count()!==1)return [];
+  const rows=await form.evaluate(el=>{
+    const raw=el.getAttribute('data-product_variations');
+    if(!raw||raw.length>250000)return [];
+    let variants;
+    try{variants=JSON.parse(raw);}catch{return [];}
+    if(!Array.isArray(variants)||variants.length>40)return [];
+    const selects=['attribute_pa_duracion','attribute_pa_dispositivos'].map(name=>el.querySelector('select[name="'+name+'"]'));
+    if(selects.some(s=>!s))return [];
+    return variants.flatMap(v=>{
+      if(v?.variation_is_visible!==true||v?.variation_is_active!==true||!v.attributes||
+         Object.keys(v.attributes).length!==2||!v.price_html?.includes('Bs.'))return [];
+      const labels=selects.map(s=>[...s.options].find(o=>o.value&&o.value===v.attributes[s.name])?.text.trim());
+      if(labels.some(x=>!x))return [];
+      return [{labels,price:v.display_price,inStock:v.is_in_stock}];
+    });
+  });
+  return rows.map(row=>parseCuentasBoVariant({title,...row})).filter(Boolean);
+});
 async function ship(payload){
   const oidc=new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
   oidc.searchParams.set('audience',BROWSER_COLLECTOR_AUDIENCE);
@@ -93,7 +114,7 @@ async function main(){
   const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE}:{})});
   try{
     const storageState=process.env.TECNO_BROWSER_STATE_FILE?JSON.parse(await readFile(process.env.TECNO_BROWSER_STATE_FILE,'utf8')):undefined;
-    const report=source==='aflixa'?await collectAflixa(browser):source==='premiumlatam'?await collectPremiumLatam(browser):await collectTecno(browser,{storageState});
+    const report=source==='aflixa'?await collectAflixa(browser):source==='premiumlatam'?await collectPremiumLatam(browser):source==='cuentasbo'?await collectCuentasBo(browser):await collectTecno(browser,{storageState});
     if(process.argv.includes('--submit'))await ship(report);
     console.log(JSON.stringify({source:report.source,status:report.status,rows:report.rows.length}));
     if(!report.rows.length&&!(report.status==='needs_access'&&process.argv.includes('--expect-login')&&!process.argv.includes('--submit')))process.exitCode=1;

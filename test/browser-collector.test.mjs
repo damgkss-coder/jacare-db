@@ -65,3 +65,16 @@ test('Premium Latam registra stock exacto, separa a pedido y no adopta listados 
   assert.equal(state.providers[1].browserCatalog,undefined);
   assert.equal(state.shop.price,21);
 });
+
+test('CuentasBo registra precio exacto de la combinación y no inventa unidades',async()=>{
+  const {parseCuentasBoVariant}=await import('../src/browser-collector.mjs');
+  const sample={title:'Spotify Ejemplo',labels:['1 Mes','1 Dispositivo'],price:29,inStock:true};
+  const row=parseCuentasBoVariant(sample);
+  assert.deepEqual(row,{variant:'Spotify Ejemplo · 1 Mes · 1 Dispositivo',seller:'Cuentas Bo',price:'29.00',priceSymbol:'Bs',stock:null,availability:'available',delivery:null});
+  assert.equal(parseCuentasBoVariant({...sample,price:'29-339'}),null);
+  assert.equal(parseCuentasBoVariant({...sample,inStock:false}).stock,0);
+  assert.equal(parseCuentasBoVariant({...sample,inStock:undefined}),null);
+  const record={source:'cuentasbo',checkedAt:new Date(now).toISOString(),status:'partial',rows:[row]};
+  assert.equal(validateBrowserBatch(record,now).rows[0].stock,null);
+  assert.throws(()=>validateBrowserBatch({...record,source:'premiumlatam'},now),/no válida/);
+});
