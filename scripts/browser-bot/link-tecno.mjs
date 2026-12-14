@@ -2,7 +2,7 @@ import {spawnSync} from 'node:child_process';
 import {createInterface} from 'node:readline/promises';
 import {stdin,stdout} from 'node:process';
 import {chromium} from 'playwright';
-import {collectTecno,inspectTecnoCards,TECNO_CARD_SELECTOR} from './collect.mjs';
+import {collectTecno,inspectTecnoCards,TECNO_CARD_SELECTOR,normalizeTecnoTab} from './collect.mjs';
 import {browserSources,parseTecnoCard} from '../../src/browser-collector.mjs';
 
 const repository='damgkss-coder/jacare-db';
@@ -59,7 +59,21 @@ async function main(){
     console.log('Ventana original: '+preview.length+' fichas; '+preview.filter(x=>parseTecnoCard(x)).length+' con datos legibles.');
     const state=await context.storageState({indexedDB:true});
     const limited={cookies:state.cookies.filter(c=>c.domain.replace(/^\./,'')===hostname),origins:state.origins.filter(o=>o.origin===origin)};
-    if(!limited.cookies.length&&!limited.origins.length)throw Error('La sesión no quedó disponible para el bot. No se guardó nada.');
+    if(!limited.cookies.length&&!limited.origins.length){
+      // Only the top-level Tecno tab of this fresh, dedicated login can supply tab-local state.
+      const tabState=await page.evaluate(origin=>{
+        if(window!==window.top||location.origin!==origin||sessionStorage.length>36)return [];
+        return Array.from({length:sessionStorage.length},(_,i)=>{
+          const key=sessionStorage.key(i);
+          if(!key||/password|passcode|credenciales|passwd|motdepasse|(^|[._-])(?:pin|otp|code_verifier)([._-]|$)/i.test(key))return null;
+          return [key,sessionStorage.getItem(key)];
+        }).filter(Boolean);
+      },origin);
+      const tabSession=normalizeTecnoTab(tabState);
+      if(!tabSession.length)throw Error('La sesión tampoco está disponible en el almacenamiento de esa pestaña. No se guardó nada.');
+      limited.tabSession=tabSession;
+      console.log('Sesión de pestaña detectada. Verificando en una ventana nueva sin mostrar valores.');
+    }
     const report=await collectTecno(browser,{storageState:limited});
     if(!report.rows.length)throw Error((failure[report.probe]??'El bot no pudo hacer la lectura.')+' No se guardó nada.');
     console.log('Lectura local confirmada: '+report.rows.length+' fichas. No se enviaron los productos.');

@@ -7,9 +7,25 @@ export async function inspectTecnoCards(page){
     title:[...card.querySelectorAll('img')].map(img=>img.alt).find(Boolean),text:card.innerText
   })));
 }
+export function normalizeTecnoTab(entries){
+  if(!Array.isArray(entries)||entries.length>36)return [];
+  const eligible=entries.filter(pair=>Array.isArray(pair)&&pair.length===2&&typeof pair[0]==='string'&&
+    /^[\w.:@/-]{1,180}$/.test(pair[0])&&!/password|passcode|credenciales|passwd|motdepasse|(^|[._-])(?:pin|otp|code_verifier)([._-]|$)/i.test(pair[0])&&
+    typeof pair[1]==='string'&&pair[1].length>0&&pair[1].length<=18000);
+  if(JSON.stringify(eligible).length>30000)return [];
+  return eligible;
+}
 export async function collectTecno(browser,{storageState}={}){
   const source=browserSources.tecno;
-  const context=await browser.newContext({...(storageState?{storageState}:{}),serviceWorkers:'block',acceptDownloads:false});
+  const {tabSession,...browserState}=storageState??{};
+  const context=await browser.newContext({...(storageState?{storageState:browserState}:{}),serviceWorkers:'block',acceptDownloads:false});
+  const entries=normalizeTecnoTab(tabSession);
+  if(entries.length){
+    await context.addInitScript(({origin,entries})=>{
+      if(window!==window.top||location.origin!==origin)return;
+      for(const [key,value] of entries)if(sessionStorage.getItem(key)===null)sessionStorage.setItem(key,value);
+    },{origin:source.origin,entries});
+  }
   // This worker only reads. It does not submit logins, purchases, cart or balance actions.
   await context.route('**/*',route=>{
     const req=route.request(),u=new URL(req.url());

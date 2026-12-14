@@ -27,7 +27,7 @@ npx playwright install chromium
 node link-tecno.mjs
 ```
 
-La herramienta abre un navegador nuevo. Iniciá sesión ahí y volvé a la terminal al ver el catálogo. La herramienta comprueba la sesión en el recolector antes de guardarla. Envía la sesión directamente al secreto del entorno mediante GitHub CLI, sin escribirla a un archivo ni mostrarla. No activa producción, no compra ni envía observaciones. Si venciera, repetí el inicio de sesión; también podés revocar la sesión en Tecno y eliminar el secreto.
+La herramienta abre un navegador nuevo. Iniciá sesión ahí y volvé a la terminal al ver el catálogo. La herramienta comprueba la sesión en el recolector antes de guardarla. Si el sitio guarda la sesión solo en la pestaña, la prueba usa únicamente los datos de la pestaña nueva y dedicada en el dominio de Tecno. Nunca lee otra sesión del navegador ni guarda nada si la prueba falla. Envía la sesión directamente al secreto del entorno mediante GitHub CLI, sin escribirla a un archivo ni mostrarla. No activa producción, no compra ni envía observaciones. Si venciera, repetí el inicio de sesión; también podés revocar la sesión en Tecno y eliminar el secreto.
 
 ## Cobertura y alta por proveedor
 
