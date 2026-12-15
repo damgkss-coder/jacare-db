@@ -5,9 +5,9 @@ const empty=()=>({jobs:[],events:[],memory:{}});
 const clean=(s,n)=>String(s??'').trim().slice(0,n);
 const event=(s,text)=>{s.events.unshift({at:now(),text});s.events=s.events.slice(0,100);};
 const team=['Atlas','Maya','Jack','Sentinel','Tuki'];
-export function createHQ(store,{snapshot,askAI}){
+export function createHQ(store,{snapshot,askAI,autoAudit=false}){
  let busy=false;
- const read=async()=>{const s=await store.read();return {...(s.hq||empty()),memory:s.hq?.memory||{}};};
+ const read=async()=>{const h=store.readHQ?await store.readHQ():(await store.read()).hq;return {...(h||empty()),memory:h?.memory||{}};};
  const change=(fn)=>store.change('hq:job',null,s=>{s.hq||=empty();return fn(s.hq);});
  async function command(b){
   if(!b||typeof b!=='object'||Array.isArray(b))throw Error('Solicitud inválida.');
@@ -33,7 +33,12 @@ export function createHQ(store,{snapshot,askAI}){
  async function tick(){
   if(busy)return;busy=true;let claimed;
   try{
-   const state=await read();
+   let state=await read();
+   if(autoAudit&&!state.jobs.some(j=>['pending','work'].includes(j.status))&&(!state.lastAuditAt||Date.now()-Date.parse(state.lastAuditAt)>=1800000)){
+    await change(s=>{if(s.jobs.some(j=>['pending','work'].includes(j.status))||(s.lastAuditAt&&Date.now()-Date.parse(s.lastAuditAt)<1800000))return {duplicate:true};
+     if(s.jobs.length>=60){const i=s.jobs.findLastIndex(j=>['done','denied','error'].includes(j.status));if(i<0)return {duplicate:true};s.jobs.splice(i,1);}
+     s.lastAuditAt=now();s.jobs.unshift({id:randomUUID(),title:'Revisión automática de catálogo',agent:'Atlas',mode:'rules',steps:['Atlas','Sentinel','Tuki'],index:0,status:'pending',results:[],createdAt:now()});event(s,'Auditoría automática de catálogo en cola');return {ok:true};});state=await read();
+   }
    if(state.jobs.some(j=>j.status==='work'&&Date.now()-Date.parse(j.startedAt)>180000)){
     await change(s=>{for(const j of s.jobs)if(j.status==='work'&&Date.now()-Date.parse(j.startedAt)>180000){j.status='error';j.error='Ejecución interrumpida. Reintento manual requerido.';event(s,j.title+' · interrumpida');}return {ok:true};});
    }
