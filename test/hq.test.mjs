@@ -38,3 +38,15 @@ test('explicit specialist selection still routes through Tuki',async()=>{
  const hq=setup();await hq.command({action:'create',title:'Revisar campaña',agent:'TukiAuto',target:'Vega'});
  assert.deepEqual((await hq.read()).jobs[0].steps,['Tuki','Vega','Tuki']);
 });
+
+test('remote notification is sent once and decision persists',async()=>{
+ const state={};let notices=0;const store={read:async()=>structuredClone(state),change:async(a,r,fn)=>fn(state)};
+ const hq=createHQ(store,{snapshot:async()=>facts,notifyApproval:async()=>{notices++}});
+ const {id}=await hq.command({action:'create',title:'Comprar Netflix',agent:'Atlas'});await hq.tick();await hq.tick();assert.equal(notices,1);assert.equal((await hq.read()).jobs[0].status,'wait');
+ await hq.command({action:'approve',id,via:'telegram'});await assert.rejects(hq.command({action:'approve',id,via:'telegram'}));await hq.tick();const j=(await hq.read()).jobs[0];assert.equal(j.status,'done');assert.equal(j.decision.via,'telegram');
+});
+test('auto engine failure uses transparent rules fallback',async()=>{
+ const state={};const store={read:async()=>structuredClone(state),change:async(a,r,fn)=>fn(state)};
+ const hq=createHQ(store,{snapshot:async()=>facts,chooseEngine:()=> 'ai',askAI:async()=>{throw Error('quota');}});
+ await hq.command({action:'create',title:'Netflix',agent:'Atlas',mode:'auto'});await hq.tick();const j=(await hq.read()).jobs[0];assert.equal(j.status,'done');assert.match(j.results[0].text,/Motor no disponible/);assert.match(j.results[0].source,/Reglas/);
+});
