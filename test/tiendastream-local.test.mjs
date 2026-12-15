@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {issueTecnoReader,receiveTecnoReader,revokeTecnoReader} from '../src/tecno-local.mjs';
 import {validateBrowserBatch} from '../src/browser-collector.mjs';
-import {catalogUrl,parseCard,readTienda} from '../scripts/browser-bot/tiendastream-reader.mjs';
+import {catalogUrl,allowedRead,parseCard,readTienda} from '../scripts/browser-bot/tiendastream-reader.mjs';
 
 const origin='https://tiendastream.com';
 const card={title:'CAPCUT PRUEBA',price:'$ 3.12 USD',soldOut:true,href:origin+'/product/capcut-prueba/'};
@@ -14,6 +14,10 @@ test('Tienda Stream acepta precios explícitos USD y no presume stock',()=>{
   assert.equal(parseCard({...card,price:'$ 3.12 USD $ 2.00 USD'}),null);
   assert.equal(parseCard({...card,price:'$ 3.12 COP'}),null);
   assert.equal(catalogUrl('/shop/page/2/'),origin+'/shop/page/2/');
+  assert.equal(allowedRead(origin+'/shop/?elx_cur=usd_us','GET','document'),true);
+  assert.equal(allowedRead(origin+'/wp-content/theme/site.js?ver=2','GET','script'),true);
+  assert.equal(allowedRead(origin+'/wp-content/theme/site.js','POST','script'),false);
+  assert.equal(allowedRead(origin+'/shop/?add-to-cart=1','GET','document'),false);
   for(const path of ['/shop/?add-to-cart=1','/my-account/woo-wallet/','//elsewhere.test/shop/','/shop/page/100/','/checkout/'])assert.equal(catalogUrl(path),null);
 });
 
@@ -25,8 +29,11 @@ test('Tienda Stream pagina el catálogo y para ante un bloqueo sin reintentar',a
   const batch=await readTienda(page);
   assert.equal(batch.rows.length,2);
   assert.deepEqual(visits,[origin+'/shop/',origin+'/shop/page/2/']);
-  let attempts=0;page.goto=async()=>{attempts++;return {ok:()=>false};};
-  await assert.rejects(()=>readTienda(page),/no permitió/);
+  url=origin+'/shop/';visits=[];
+  assert.equal((await readTienda(page,{reuse:true})).rows.length,2);
+  assert.deepEqual(visits,[origin+'/shop/page/2/']);
+  let attempts=0;page.goto=async()=>{attempts++;return {ok:()=>false,status:()=>403};};
+  await assert.rejects(()=>readTienda(page),/HTTP 403/);
   assert.equal(attempts,1);
 });
 
