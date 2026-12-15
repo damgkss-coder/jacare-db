@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHQ} from '../src/hq.mjs';
+const facts={providers:1,rows:1,fresh:1,available:1,latest:'2026-12-14T00:00:00Z',matching:[{product:'Netflix test',provider:'Proveedor de prueba',price:'20',currency:'BOB',stock:3,fresh:true}]};
+function setup(askAI=async()=>{throw Error('AI not configured');}){
+ const state={};const store={read:async()=>structuredClone(state),change:async(a,r,fn)=>fn(state)};
+ return createHQ(store,{snapshot:async()=>facts,askAI});
+}
+test('team handoffs finish with real structured rule input and persistent results',async()=>{
+ const hq=setup();await hq.command({action:'create',title:'Netflix',agent:'Equipo'});for(let i=0;i<5;i++)await hq.tick();
+ const j=(await hq.read()).jobs[0];assert.equal(j.status,'done');assert.deepEqual(j.results.map(x=>x.agent),['Atlas','Maya','Jack','Sentinel','Tuki']);assert.match(j.results[0].text,/20 BOB/);
+});
+test('approval gate prevents any execution until authorized',async()=>{
+ const hq=setup();const {id}=await hq.command({action:'create',title:'Netflix',agent:'Atlas',approval:true});await hq.tick();assert.equal((await hq.read()).jobs[0].status,'wait');await hq.command({action:'approve',id});await hq.tick();assert.equal((await hq.read()).jobs[0].status,'done');
+});
+test('AI failures are visible and require manual retry',async()=>{
+ const hq=setup();const {id}=await hq.command({action:'create',title:'Netflix',agent:'Atlas',mode:'ai'});await hq.tick();assert.equal((await hq.read()).jobs[0].status,'error');assert.match((await hq.read()).jobs[0].error,/not configured/);await hq.command({action:'retry',id});assert.equal((await hq.read()).jobs[0].status,'pending');
+});
+test('denied work never runs',async()=>{
+ const hq=setup();const {id}=await hq.command({action:'create',title:'Netflix',agent:'Atlas',approval:true});await hq.command({action:'deny',id});await hq.tick();assert.equal((await hq.read()).jobs[0].status,'denied');
+});
