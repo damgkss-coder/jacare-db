@@ -1,0 +1,75 @@
+import {randomUUID} from 'node:crypto';
+export const roles={Tuki:'Dirección',Jack:'Ventas',Atlas:'Compras',Maya:'Finanzas',Nexus:'Tecnología',Vega:'Marketing',Sentinel:'Auditoría',Echo:'Soporte'};
+const now=()=>new Date().toISOString();
+const empty=()=>({jobs:[],events:[]});
+const clean=(s,n)=>String(s??'').trim().slice(0,n);
+const event=(s,text)=>{s.events.unshift({at:now(),text});s.events=s.events.slice(0,100);};
+const team=['Atlas','Maya','Jack','Sentinel','Tuki'];
+export function createHQ(store,{snapshot,askAI}){
+ let busy=false;
+ const read=async()=>{const s=await store.read();return s.hq||empty();};
+ const change=(fn)=>store.change('hq:job',null,s=>{s.hq||=empty();return fn(s.hq);});
+ async function command(b){
+  if(!b||typeof b!=='object'||Array.isArray(b))throw Error('Solicitud inválida.');
+  if(b.action==='create'){
+   const title=clean(b.title,180),agent=clean(b.agent,20),mode=b.mode==='ai'?'ai':'rules';
+   if(!title||!(agent==='Equipo'||Object.hasOwn(roles,agent)))throw Error('Indica tarea y agente.');
+   const steps=agent==='Equipo'?team:[agent];
+   return change(s=>{
+    if(s.jobs.length>=60){const i=s.jobs.findLastIndex(j=>['done','denied','error'].includes(j.status));if(i<0)throw Error('Cola llena. Completa tareas antes de crear otras.');s.jobs.splice(i,1);}
+    const job={id:randomUUID(),title,agent,mode,steps,index:0,status:b.approval===true?'wait':'pending',results:[],createdAt:now()};
+    s.jobs.unshift(job);event(s,'Tarea asignada: '+title);return {ok:true,id:job.id};
+   });
+  }
+  return change(s=>{
+   const j=s.jobs.find(x=>x.id===b.id);if(!j)throw Error('Tarea no encontrada.');
+   if(b.action==='approve'&&j.status==='wait')j.status='pending';
+   else if(b.action==='deny'&&j.status==='wait')j.status='denied';
+   else if(b.action==='retry'&&j.status==='error')j.status='pending';
+   else throw Error('Transición no permitida.');
+   event(s,j.title+' → '+j.status);return {ok:true};
+  });
+ }
+ async function tick(){
+  if(busy)return;busy=true;let claimed;
+  try{
+   const state=await read();
+   if(state.jobs.some(j=>j.status==='work'&&Date.now()-Date.parse(j.startedAt)>180000)){
+    await change(s=>{for(const j of s.jobs)if(j.status==='work'&&Date.now()-Date.parse(j.startedAt)>180000){j.status='error';j.error='Ejecución interrumpida. Reintento manual requerido.';event(s,j.title+' · interrumpida');}return {ok:true};});
+   }
+   if(!state.jobs.some(j=>j.status==='pending'))return;
+   claimed=await change(s=>{
+    if(s.jobs.some(j=>j.status==='work'))return {duplicate:true};
+    const j=[...s.jobs].reverse().find(j=>j.status==='pending');if(!j)return {duplicate:true};
+    j.status='work';j.startedAt=now();j.lease=randomUUID();event(s,j.steps[j.index]+' inició '+j.title);return structuredClone(j);
+   });
+   if(!claimed?.id)return;
+   const agent=claimed.steps[claimed.index],facts=await snapshot(claimed.title);
+   const output=claimed.mode==='ai'?await askAI(agent,claimed.title,facts,claimed.results):ruleResult(agent,facts,claimed.results);
+   await change(s=>{
+    const j=s.jobs.find(x=>x.id===claimed.id);if(!j||j.lease!==claimed.lease||j.status!=='work')return {duplicate:true};
+    j.results.push({agent,at:now(),text:clean(output,6000),source:claimed.mode==='ai'?'Gemini + datos de Central':'Reglas + datos de Central'});
+    j.index++;j.status=j.index>=j.steps.length?'done':'pending';delete j.error;event(s,agent+' completó '+j.title);return {ok:true};
+   });
+  }catch(e){
+   if(claimed?.id)await change(s=>{const j=s.jobs.find(x=>x.id===claimed.id);if(j?.lease===claimed.lease&&j.status==='work'){j.status='error';j.error=clean(e.message||'Error de ejecución',300);event(s,'Error: '+j.title);}return {ok:true};}).catch(()=>{});
+  }finally{busy=false;}
+ }
+ return {read,command,tick};
+}
+export function ruleResult(agent,facts,results){
+ const {providers,rows,fresh,available,latest,matching}=facts;
+ const base='Central · '+providers+' proveedores; '+rows+' observaciones; '+fresh+' recientes; '+available+' disponibles recientes. Última observación: '+(latest||'sin datos')+'.';
+ const matches=matching.length?matching.map(r=>r.product+' | '+r.provider+' | '+(r.price==null?'costo no informado':r.price+' '+r.currency)+' | stock '+(r.stock??'no informado')+' | '+(r.fresh?'reciente':'histórico')+' | '+(r.checkedAt||'sin fecha')).join('\n'):'Sin coincidencias específicas; no afirmar disponibilidad ni precio.';
+ const prior=results.length?' Recibidos: '+results.map(x=>x.agent).join(', ')+'.':'';
+ switch(agent){
+  case 'Atlas':return base+'\n'+matches;
+  case 'Maya':return 'Control de rentabilidad: '+matches+'\nNo se calcula margen sin precio final confirmado, moneda y comisiones.'+prior;
+  case 'Jack':return 'Preparación comercial: '+matches+'\nConfirmar modalidad, duración, garantía y precio de venta antes de ofrecer. No se contactó al cliente.';
+  case 'Sentinel':return 'Auditoría: '+base+' No se autoriza compra ni entrega. Stock histórico, desconocido o sin costo requiere revisión.'+prior;
+  case 'Nexus':return 'Lectura de Central completada. '+base+' No se modificó código ni infraestructura.';
+  case 'Vega':return 'Preparación de campaña: '+base+' Publicar solo condiciones verificadas; no se publicó contenido.';
+  case 'Echo':return 'Soporte: solicitar identificador de pedido y comprobar garantía en Central; no solicitar claves ni enviar mensajes.';
+  default:return 'Resumen ejecutivo: '+base+prior+' Revisar resultados y autorizar cualquier operación fuera del piloto.';
+ }
+}
