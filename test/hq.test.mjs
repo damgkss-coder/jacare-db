@@ -28,3 +28,13 @@ test('agent memory is saved separately and restored from store on subsequent tas
  await restarted.command({action:'create',title:'Netflix',agent:'Atlas',mode:'ai'});await restarted.tick();
  assert.equal(received.count,1);const m=(await restarted.read()).memory.Atlas;assert.equal(m.count,2);assert.match(m.lastText,/Gemini result/);
 });
+
+test('Tuki receives the task, delegates relevant agents and returns the final report',async()=>{
+ const hq=setup();await hq.command({action:'create',title:'Comparar stock y rentabilidad de Netflix',agent:'TukiAuto',target:'auto'});
+ let j=(await hq.read()).jobs[0];assert.deepEqual(j.steps,['Tuki','Atlas','Maya','Tuki']);for(let i=0;i<4;i++)await hq.tick();
+ j=(await hq.read()).jobs[0];assert.equal(j.status,'done');assert.match(j.results[0].text,/Delego a Atlas, Maya/);assert.equal(j.results.at(-1).agent,'Tuki');
+});
+test('explicit specialist selection still routes through Tuki',async()=>{
+ const hq=setup();await hq.command({action:'create',title:'Revisar campaña',agent:'TukiAuto',target:'Vega'});
+ assert.deepEqual((await hq.read()).jobs[0].steps,['Tuki','Vega','Tuki']);
+});
