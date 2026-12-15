@@ -79,7 +79,7 @@ export function makeServer(store,config){
     transcribeVoice:hqTelegram?async fileId=>{
       if(!config.aiEnabled||!config.apiKey)throw Error('Gemini no configurado.');
       const {result:file}=await tg('getFile',{file_id:fileId});
-      if(!file?.file_path||!/^voice\/[\w.-]+\.oga$/.test(file.file_path)||file.file_size>1500000)throw Error('Nota de voz no admitida (máximo 1,5 MB).');
+      if(!file?.file_path||!/^voice\/[\w.-]+\.(?:oga|ogg)$/.test(file.file_path)||file.file_size>1500000)throw Error('Nota de voz no admitida (máximo 1,5 MB).');
       const r=await (config.hqTelegramFetch||fetch)('https://api.telegram.org/file/bot'+config.telegramToken+'/'+file.file_path,{signal:AbortSignal.timeout(15000),redirect:'error'});
       if(!r.ok)throw Error('No se pudo obtener la nota de voz.');
       const chunks=[];let size=0;for await(const chunk of r.body){size+=chunk.length;if(size>1500000)throw Error('Audio demasiado grande.');chunks.push(Buffer.from(chunk));}
@@ -272,10 +272,10 @@ export function makeServer(store,config){
           const match=/^\/hq_(aprobar|rechazar)\s+([0-9a-f-]{36})\s*$/.exec(m.text);
           if(match){let msg='Decisión registrada.';try{await hq.command({action:match[1]==='aprobar'?'approve':'deny',id:match[2],via:'telegram'});}catch{msg='La solicitud ya no está pendiente o no existe.';}await tg('sendMessage',{chat_id:config.telegramOwnerId,text:'🦎 '+msg}).catch(()=>{});return send(200,{ok:true});}
         }
-        if(hqTelegram&&m&&String(m.from?.id)===String(config.telegramOwnerId)&&m.chat?.type==='private'&&String(m.chat.id)===String(config.telegramOwnerId)&&!m.forward_origin&&!m.forward_from&&!m.forward_from_chat&&!m.is_automatic_forward){
+        if(hqTelegram&&m&&String(m.from?.id)===String(config.telegramOwnerId)&&m.chat?.type==='private'&&String(m.chat.id)===String(config.telegramOwnerId)&&!m.forward_origin&&!m.forward_from&&!m.forward_from_chat&&!m.is_automatic_forward&&!m.forward_date&&!m.forward_sender_name){
           const state=await hq.read(),settings=state.telegram||{},input=String(m.text||'').trim();
           const reply=message=>tg('sendMessage',{chat_id:config.telegramOwnerId,text:message}).catch(()=>{});
-          if(input==='/hq_chat'){await hq.command({action:'telegramSettings',enabled:true,voice:settings.voiceEnabled===true});await reply('🦎 Soy Tuki HQ. Escríbeme instrucciones normales. /hq_estado muestra tareas; /hq_importar devuelve el chat al modo bandeja; /hq_audio activa transcripción Gemini (cuota y procesamiento externo). Los mensajes reenviados siguen a la bandeja. Solo análisis.');return send(200,{ok:true});}
+          if(input==='/hq_chat'){await hq.command({action:'telegramSettings',enabled:true,voice:settings.voiceEnabled===true});await reply('🦎 Soy Tuki HQ. Escríbeme instrucciones normales. /hq_estado muestra tareas; /hq_importar devuelve el chat al modo bandeja; /hq_audio activa transcripción Gemini (cuota y procesamiento externo). Los mensajes reenviados siguen a la bandeja. Modo automático: Gemini puede consumir la cuota existente; facturación no verificada. Solo análisis.');return send(200,{ok:true});}
           if(input==='/hq_importar'){await hq.command({action:'telegramSettings',enabled:false});await reply('Modo bandeja activado. Usa /hq_chat para volver a Tuki.');return send(200,{ok:true});}
           if(input==='/hq_audio'){await reply('Para activar audio, confirma que aceptas enviar notas de voz a Gemini y consumir cuota (facturación no verificada). No envíes información sensible. Escribe /hq_audio_confirmar.');return send(200,{ok:true});}
           if(input==='/hq_audio_confirmar'){await hq.command({action:'telegramSettings',enabled:true,voice:true});await reply('Audio habilitado. Cada transcripción requerirá confirmación antes de crear el análisis. /hq_audio_off desactiva audio.');return send(200,{ok:true});}
