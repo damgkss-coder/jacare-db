@@ -108,3 +108,49 @@ test('PostgreSQL: usuarios únicos, lectura por vendedor y restablecer archiva l
   validateBackup(await s.backup());assert.equal((await s.read()).clients.length,2);
  }finally{await db.close();}
 });
+
+
+test('Dos vendedores, el administrador y los lectores funcionan en paralelo',async()=>{
+ const store=new MemoryStore(),app=await boot(store,32309);
+ await store.change('test:sources',null,s=>{
+   s.providers.find(p=>p.name==='TecnoStream').name='tecnostreaming';
+   s.providers.push({id:'tienda-fixture',name:'Tienda Stream',type:'Web'});
+ });
+ try{
+  const admin=app.session(),ana=app.session(),beto=app.session();
+  assert.equal((await admin.login('admin',adminPass)).status,200);
+  for(const username of ['ana','beto']){
+    assert.equal((await admin.call('users/save',{name:username,username,password:'clave-'+username+'-de-pruebas'})).status,200);
+  }
+  assert.equal((await admin.call('operation',{key:'capital-prueba',command:{type:'deposit',walletId:'binance',amount:'100',rate:'13',note:'Capital simulado'}})).status,200);
+  const sources=[['tecno','Tecno','$'],['tiendastream','Tienda Stream','USD']];
+  const pairs=[];
+  for(const [source] of sources){
+    const pair=await admin.call('catalog-review/'+source+'-pair',{mode:'issue'});
+    assert.equal(pair.status,200);
+    pairs.push((await pair.json()).token);
+  }
+  const logins=await Promise.all([ana.login('ana','clave-ana-de-pruebas'),beto.login('beto','clave-beto-de-pruebas'),admin.call('state')]);
+  assert.deepEqual(logins.map(r=>r.status),[200,200,200]);
+  const checkedAt=new Date().toISOString();
+  const submit=(source,seller,priceSymbol,token)=>fetch('http://127.0.0.1:32309/api/internal/'+source+'-local',{
+    method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},
+    body:JSON.stringify({source,checkedAt,status:'partial',rows:[{variant:'Servicio simulado',seller,stock:2,price:'1.25',priceSymbol,availability:'available'}]})
+  });
+  const responses=await Promise.all([ana.call('operation',{key:'ana-paralela',command:sale('Ana')}),
+    beto.call('operation',{key:'beto-paralela',command:sale('Beto')}),
+    ...sources.map(([source,seller,symbol],i)=>submit(source,seller,symbol,pairs[i])),
+    admin.call('report')]);
+  assert.deepEqual(responses.map(r=>r.status),[200,200,200,200,200]);
+  const [a,b,c]=await Promise.all([ana.json('state'),beto.json('state'),admin.json('state')]);
+  assert.deepEqual([a.me.username,b.me.username,c.me.username],['ana','beto','admin']);
+  assert.equal(a.operations.filter(o=>o.type==='sale').length,1);
+  assert.equal(b.operations.filter(o=>o.type==='sale').length,1);
+  assert.equal(c.operations.filter(o=>o.type==='sale').length,2);
+  const logout=await ana.call('logout',{});
+  assert.equal(logout.status,200);
+  assert.match(logout.headers.get('set-cookie'),/Max-Age=0/);
+  assert.equal((await beto.call('state')).status,200);
+  assert.equal((await admin.call('state')).status,200);
+ }finally{await app.close();}
+});
