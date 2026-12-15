@@ -44,7 +44,7 @@ export function createHQ(store,{snapshot,askAI,autoAudit=false,notifyApproval,no
    if(!title||!(agent==='TukiAuto'||agent==='Equipo'||Object.hasOwn(roles,agent)))throw Error('Indica tarea y agente.');
    const steps=agent==='TukiAuto'?routeTask(title,clean(b.target,20)):agent==='Equipo'?team:[agent];
    return change(s=>{
-    if(b.origin==='telegram'){if(!s.telegram?.chatEnabled)throw Error('Chat de Tuki desactivado.');s.telegramSeen||=[];if(s.telegramSeen.includes(b.messageId))return {duplicate:true};}
+    if(b.origin==='telegram'){if(!/^\d{1,20}$/.test(b.messageId||''))throw Error('Mensaje no válido.');if(!s.telegram?.chatEnabled)throw Error('Chat de Tuki desactivado.');s.telegramSeen||=[];if(s.telegramSeen.includes(b.messageId))return {duplicate:true};}
     if(s.jobs.length>=60){const i=s.jobs.findLastIndex(j=>['done','denied','error'].includes(j.status));if(i<0)throw Error('Cola llena. Completa tareas antes de crear otras.');s.jobs.splice(i,1);}
     const sensitive=/\b(comprar|pagar|cobrar|transferir|publicar|eliminar|borrar|desplegar|contratar|recargar|enviar|modificar|ejecutar)\b/i.test(title.normalize('NFD').replace(/\p{M}/gu,''));
     const job={id:randomUUID(),title,agent,mode,steps,index:0,status:b.approval===true||sensitive?'wait':'pending',approvalReason:sensitive?'La instrucción parece implicar una acción externa. Solo se autoriza preparar el análisis; no se ejecutará la acción.':'Autorización solicitada por el propietario.',results:[],createdAt:now()};
@@ -69,14 +69,14 @@ export function createHQ(store,{snapshot,askAI,autoAudit=false,notifyApproval,no
     const eligible=j=>j.origin==='telegram'&&['done','denied','error'].includes(j.status)&&!j.report?.sentAt&&(j.report?.attempts||0)<3&&(!j.report?.attemptAt||Date.now()-Date.parse(j.report.attemptAt)>=300000);
     const finished=state.jobs.find(eligible);
     if(finished){const reserved=await change(s=>{const j=s.jobs.find(x=>x.id===finished.id);if(!j||!eligible(j))return {duplicate:true};j.report={attemptAt:now(),attempts:(j.report?.attempts||0)+1};return {ok:true};});
-     if(reserved?.ok){try{await notifyResult(finished);await change(s=>{const j=s.jobs.find(x=>x.id===finished.id);if(j?.report)j.report.sentAt=now();return {ok:true};});}catch{await change(s=>{const j=s.jobs.find(x=>x.id===finished.id);if(j?.report)j.report.error='No se pudo entregar el informe.';return {ok:true};});}}
+     if(reserved?.ok){try{await notifyResult(finished);await change(s=>{const j=s.jobs.find(x=>x.id===finished.id);if(j?.report){j.report.sentAt=now();delete j.report.error;}return {ok:true};});}catch{await change(s=>{const j=s.jobs.find(x=>x.id===finished.id);if(j?.report)j.report.error='No se pudo entregar el informe.';return {ok:true};});}}
     }
    }
    if(notifyApproval){
     const waiting=state.jobs.find(j=>j.status==='wait'&&!j.notice?.sentAt&&(j.notice?.attempts||0)<3&&(!j.notice?.attemptAt||Date.now()-Date.parse(j.notice.attemptAt)>=300000));
     if(waiting){
      const reserved=await change(s=>{const j=s.jobs.find(x=>x.id===waiting.id);if(!j||j.status!=='wait'||j.notice?.sentAt||(j.notice?.attempts||0)>=3||(j.notice?.attemptAt&&Date.now()-Date.parse(j.notice.attemptAt)<300000))return {duplicate:true};j.notice={attemptAt:now(),attempts:(j.notice?.attempts||0)+1};return {ok:true};});
-     if(reserved?.ok){try{await notifyApproval(waiting);await change(s=>{const j=s.jobs.find(x=>x.id===waiting.id);if(j?.notice)j.notice.sentAt=now();return {ok:true};});}catch{await change(s=>{const j=s.jobs.find(x=>x.id===waiting.id);if(j?.notice)j.notice.error='No se pudo notificar por Telegram.';return {ok:true};});}}
+     if(reserved?.ok){try{await notifyApproval(waiting);await change(s=>{const j=s.jobs.find(x=>x.id===waiting.id);if(j?.notice){j.notice.sentAt=now();delete j.notice.error;}return {ok:true};});}catch{await change(s=>{const j=s.jobs.find(x=>x.id===waiting.id);if(j?.notice)j.notice.error='No se pudo notificar por Telegram.';return {ok:true};});}}
     }
    }
    if(autoAudit&&!state.jobs.some(j=>['pending','work'].includes(j.status))&&(!state.lastAuditAt||Date.now()-Date.parse(state.lastAuditAt)>=1800000)){
