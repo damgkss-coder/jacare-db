@@ -50,3 +50,21 @@ test('auto engine failure uses transparent rules fallback',async()=>{
  const hq=createHQ(store,{snapshot:async()=>facts,chooseEngine:()=> 'ai',askAI:async()=>{throw Error('quota');}});
  await hq.command({action:'create',title:'Netflix',agent:'Atlas',mode:'auto'});await hq.tick();const j=(await hq.read()).jobs[0];assert.equal(j.status,'done');assert.match(j.results[0].text,/Motor no disponible/);assert.match(j.results[0].source,/Reglas/);
 });
+
+test('Telegram messages deduplicate and return reports once',async()=>{
+ const state={};let reports=0;const store={read:async()=>structuredClone(state),change:async(a,r,fn)=>fn(state)};
+ const hq=createHQ(store,{snapshot:async()=>facts,notifyResult:async()=>{reports++;}});
+ await hq.command({action:'telegramSettings',enabled:true});
+ const b={action:'create',title:'Netflix',agent:'TukiAuto',mode:'rules',origin:'telegram',messageId:'123'};
+ await hq.command(b);assert.equal((await hq.command(b)).duplicate,true);
+ for(let i=0;i<5;i++)await hq.tick();assert.equal((await hq.read()).jobs.length,1);assert.equal(reports,1);
+});
+test('Telegram voice requires opt-in and transcription confirmation',async()=>{
+ const state={};const store={read:async()=>structuredClone(state),change:async(a,r,fn)=>fn(state)};
+ const hq=createHQ(store,{snapshot:async()=>facts,transcribeVoice:async()=> 'Revisar stock Netflix'});
+ const b={action:'voice',fileId:'abc_123',messageId:'124'};
+ await assert.rejects(hq.command(b));await hq.command({action:'telegramSettings',enabled:true,voice:true});
+ await hq.command(b);await hq.tick();let j=(await hq.read()).jobs[0];
+ assert.equal(j.status,'wait');assert.equal(j.title,'Revisar stock Netflix');assert.equal(j.voiceFileId,undefined);assert.equal(j.results.length,0);
+ await hq.command({action:'approve',id:j.id,via:'telegram'});await hq.tick();assert.equal((await hq.read()).jobs[0].results.length,1);
+});
