@@ -45,7 +45,8 @@ export function createHQ(store,{snapshot,askAI}){
    });
    if(!claimed?.id)return;
    const agent=claimed.steps[claimed.index],facts=await snapshot(claimed.title);
-   const output=claimed.mode==='ai'?await askAI(agent,claimed.title,facts,claimed.results,state.memory?.[agent]):ruleResult(agent,facts,claimed.results);
+   const local=ruleResult(agent,facts,claimed.results);
+   const output=claimed.mode==='ai'?local+'\n\nAnálisis Gemini:\n'+await askAI(agent,claimed.title,facts,claimed.results,state.memory?.[agent]):local;
    await change(s=>{
     const j=s.jobs.find(x=>x.id===claimed.id);if(!j||j.lease!==claimed.lease||j.status!=='work')return {duplicate:true};
     j.results.push({agent,at:now(),text:clean(output,6000),source:claimed.mode==='ai'?'Gemini + datos de Central':'Reglas + datos de Central'});
