@@ -140,17 +140,18 @@ export function makeServer(store,config){
         if(queued)streamzone.queue();
         return send(200,{ok:true,queued});
       }
-      if(p==='/api/internal/tecno-local'){
+      if(p==='/api/internal/tecno-local'||p==='/api/internal/tiendastream-local'){
+        const source=p.endsWith('/tecno-local')?'tecno':'tiendastream';
         if(req.method!=='POST')return send(405,{error:'Método no permitido.'});
         if(req.headers.origin||req.headers['sec-fetch-site']==='cross-site'||url.search)return send(403,{error:'Solicitud no permitida.'});
-        if(!/^Bearer jct_[a-zA-Z0-9_-]{43}$/.test(req.headers.authorization||'')||
-            !tecnoReaderAuth(await store.readTecnoLocalReader(),req.headers.authorization))return send(401,{error:'Código inválido o vencido.'});
+        if(!/^Bearer j(?:ct|ts)_[a-zA-Z0-9_-]{43}$/.test(req.headers.authorization||'')||
+            !tecnoReaderAuth(await store.readTecnoLocalReader(source),req.headers.authorization,Date.now(),source))return send(401,{error:'Código inválido o vencido.'});
         if(!String(req.headers['content-type']||'').startsWith('application/json'))return send(415,{error:'Formato no admitido.'});
         let size=0;const chunks=[];
         for await(const c of req){size+=c.length;if(size>150000)return send(413,{error:'Lote demasiado grande.'});chunks.push(c);}
         let batch;try{batch=validateBrowserBatch(JSON.parse(Buffer.concat(chunks).toString('utf8')));}catch{return send(400,{error:'Lote inválido.'});}
-        try{return send(200,await store.change('catalog:tecno-local',null,s=>receiveTecnoReader(s,req.headers.authorization,batch)));}
-        catch(error){return send(error.readerStatus||409,{error:error.readerStatus?error.message:'No se encontró un único proveedor Tecno activo.'});}
+        try{return send(200,await store.change('catalog:'+source+'-local',null,s=>receiveTecnoReader(s,req.headers.authorization,batch,Date.now(),source)));}
+        catch(error){return send(error.readerStatus||409,{error:error.readerStatus?error.message:'No se encontró un único proveedor activo para este lector.'});}
       }
       if(p==='/api/internal/browser-catalog'){
         if(!Object.values(webBotEnabled).some(Boolean))return send(404,{error:'Recolector desactivado.'});
@@ -233,12 +234,13 @@ export function makeServer(store,config){
       if(!admin&&!['/api/state','/api/report','/api/binance','/api/operation','/api/config','/api/accounts/save','/api/accounts/secret','/api/password'].includes(p))return forbid();
       if(p==='/api/catalog-review'&&req.method==='GET'){
         const s=await store.read();
-        return send(200,{...catalogReview(publicConnections(s.providers,s.settings?.integrations||{},config,true),s.catalogDispatch,config),tecnoReader:tecnoReaderStatus(s.tecnoLocalReader)});
+        return send(200,{...catalogReview(publicConnections(s.providers,s.settings?.integrations||{},config,true),s.catalogDispatch,config),tecnoReader:tecnoReaderStatus(s.tecnoLocalReader),tiendaReader:tecnoReaderStatus(s.tiendaLocalReader)});
       }
-      if(p==='/api/catalog-review/tecno-pair'&&mutation){
+      if(['/api/catalog-review/tecno-pair','/api/catalog-review/tiendastream-pair'].includes(p)&&mutation){
+        const source=p.endsWith('/tecno-pair')?'tecno':'tiendastream';
         const b=await body(),mode=b?.mode;
         if(!['issue','revoke'].includes(mode)||Object.keys(b).length!==1||url.search)return send(400,{error:'Acción no admitida.'});
-        return send(200,await store.change('catalog:tecno-pair',null,s=>mode==='issue'?issueTecnoReader(s):revokeTecnoReader(s),me));
+        return send(200,await store.change('catalog:'+source+'-pair',null,s=>mode==='issue'?issueTecnoReader(s,Date.now(),source):revokeTecnoReader(s,source),me));
       }
       if(p==='/api/catalog-review/run'&&mutation){
         const b=await body();
@@ -259,7 +261,7 @@ export function makeServer(store,config){
           s.offers=projectOfferAvailability(s.offers||[],s.providers,providerView)
             .map(offer=>({...offer,links:linkView(offer,providersById.get(offer.providerId)?.url)}));
         }
-        delete s.shop;delete s.catalogDispatch;delete s.tecnoLocalReader;
+        delete s.shop;delete s.catalogDispatch;delete s.tecnoLocalReader;delete s.tiendaLocalReader;
         const users=admin?(await store.listUsers()).map(u=>({id:u.id,name:u.name,username:u.username,active:u.active!==false})):[];
         return send(200,{...s,providers:providerView,accounts:(s.accounts||[]).map(publicAccount),me:{id:me.id,username:me.username,name:me.name,role:me.role},users,version:'4.9.0',demo:!!config.demo,aiEnabled:admin&&!!(config.aiEnabled&&config.apiKey),integrations:admin?{telegramBot:!!(config.telegramToken&&config.telegramSecret&&config.telegramOwnerId),extension:!!config.importToken,canboso:canbosoConfigured,canbosoUpdatedAt,genericProviders}:{}});
       }
@@ -534,7 +536,7 @@ export function makeServer(store,config){
         const b=await body();if(b.confirm!=='RESTABLECER')throw Error('Escribe RESTABLECER para confirmar.');
         return send(200,await store.resetCapital(me));
       }
-      if(p==='/api/backup'&&req.method==='GET'){res.setHeader('Content-Disposition','attachment; filename="jacare-backup.json"');return send(200,await store.backup());}
+      if(p==='/api/backup'&&req.method==='GET'){res.setHeader('Content-Disposition','attachment; filename="jacare-backup.json"');const backup=await store.backup();delete backup.state.tiendaLocalReader;return send(200,backup);}
       if(p==='/api/import-legacy'&&mutation){
         const b=await body();if(!Array.isArray(b.accounts)||!Array.isArray(b.transactions)||!Array.isArray(b.clients))throw Error('No es un backup reconocido de la versión anterior.');
         if(config.demo)return send(400,{error:'La importación de datos personales no está disponible en la demo.'});
@@ -546,7 +548,7 @@ export function makeServer(store,config){
         if(config.demo)throw Error('La restauración está desactivada en la demo.');
         return send(200,await store.change('restore',null,async(s,c)=>{
           const {rows:[count]}=await c.query('SELECT count(*)::int AS n FROM operations');if(count.n||s.legacy)throw Error('Para restaurar usa una base vacía. La restauración no sobrescribe ventas existentes.');
-          for(const k of Object.keys(s))delete s[k];Object.assign(s,b.state);
+          for(const k of Object.keys(s))delete s[k];Object.assign(s,b.state);delete s.tiendaLocalReader;
           for(const o of b.operations)await c.query('INSERT INTO operations(id,idempotency_key,created_at,data) VALUES($1,$2,$3,$4)',[o.id,o.idempotencyKey,o.date,o]);
         }));
       }

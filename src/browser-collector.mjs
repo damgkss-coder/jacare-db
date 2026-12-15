@@ -4,6 +4,7 @@ export const BROWSER_COLLECTOR_AUDIENCE='https://jacare-db.onrender.com/api/inte
 const origin='https://tecnoplataformas.com';
 const aflixaOrigin='https://www.aflixamarketplace.com';
 export const browserSources=Object.freeze({
+  tiendastream:{origin:'https://tiendastream.com',catalog:'https://tiendastream.com/shop/',priceSymbol:'USD',providerAliases:['tiendastream']},
   tecno:{origin,priceSymbol:'$',catalog:origin+'/home',providerAliases:['tecnostreaming']},
   aflixa:{origin:aflixaOrigin,priceSymbol:'Bs',providerAliases:['aflixamarketplace','aflixa'],pages:[
     '/product/canva-pro-global-invitacion-a-correo-del-cliente-se-puede-renovar-con-otra-invitacion-1',

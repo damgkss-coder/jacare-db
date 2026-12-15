@@ -78,3 +78,14 @@ node tecno-daily.mjs --hourly --central
 4. El código vence en 30 días y se puede revocar o rotar en Central. Cierra la ventana para detener el lector. El cron de GitHub no controla este lector local y el botón general no abre el navegador de tu PC.
 
 SkyStreaming no se automatiza con credenciales personales. Usa una cuenta o un catálogo de solo lectura que Sky autorice para automatización, con la frecuencia que indique el proveedor.
+
+### Tienda Stream: lector local de solo catálogo
+
+En Central, abrí **Catálogo de precios → Vincular lector local de Tienda Stream**.
+En Windows, con Chromium de Playwright instalado, ejecutá desde `scripts/browser-bot`:
+
+```powershell
+node tiendastream-hourly.mjs
+```
+
+Copiá el código de Tienda Stream cuando el programa lo pida (no lo pegues en el chat ni en la consola). Iniciá sesión vos mismo en el navegador dedicado. El lector toma el precio vigente en USD de cada ficha, marca «Agotado» solo si lo indica la tienda y deja el resto sin confirmar. No accede a la billetera ni realiza compras. Dejando el equipo despierto y el programa abierto, lee al iniciar y cada hora. Si se cierra la sesión o el sitio niega el acceso, se detiene sin intentar eludirlo. `--once` hace una sola lectura. El código es revocable y no sirve para Tecno.
