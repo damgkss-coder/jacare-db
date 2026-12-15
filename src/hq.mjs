@@ -22,20 +22,33 @@ export function routeTask(title,target){
  const matches=routes.filter(([,r])=>r.test(t)).map(([a])=>a);
  return matches.length?['Tuki',...matches,'Tuki']:['Tuki'];
 }
-export function createHQ(store,{snapshot,askAI,autoAudit=false,notifyApproval,chooseEngine=()=> 'rules'}){
+export function createHQ(store,{snapshot,askAI,autoAudit=false,notifyApproval,notifyResult,transcribeVoice,chooseEngine=()=> 'rules'}){
  let busy=false;
  const read=async()=>{const h=store.readHQ?await store.readHQ():(await store.read()).hq;return {...(h||empty()),memory:h?.memory||{}};};
  const change=(fn)=>store.change('hq:job',null,s=>{s.hq||=empty();return fn(s.hq);});
  async function command(b){
   if(!b||typeof b!=='object'||Array.isArray(b))throw Error('Solicitud inválida.');
+  if(b.action==='telegramSettings')return change(s=>{s.telegram={...(s.telegram||{}),chatEnabled:b.enabled===true,voiceEnabled:b.enabled===true&&b.voice===true};return {ok:true};});
+  if(b.action==='voice'){
+   if(!transcribeVoice||!/^[-\w]{1,300}$/.test(b.fileId||'')||!/^\d{1,20}$/.test(b.messageId||''))throw Error('Audio no válido.');
+   return change(s=>{
+    if(!s.telegram?.chatEnabled||!s.telegram?.voiceEnabled)throw Error('Activa el audio primero.');
+    s.telegramSeen||=[];if(s.telegramSeen.includes(b.messageId))return {duplicate:true};
+    if(s.jobs.length>=60){const i=s.jobs.findLastIndex(j=>['done','denied','error'].includes(j.status));if(i<0)throw Error('Cola llena.');s.jobs.splice(i,1);}
+    const job={id:randomUUID(),title:'Nota de voz pendiente de transcripción',agent:'TukiAuto',mode:'auto',steps:['Tuki'],index:0,status:'pending',results:[],createdAt:now(),origin:'telegram',voiceFileId:b.fileId};
+    s.jobs.unshift(job);s.telegramSeen=[...s.telegramSeen,b.messageId].slice(-200);event(s,'Tuki recibió una nota de voz');return {ok:true,id:job.id};
+   });
+  }
   if(b.action==='create'){
    const title=clean(b.title,600),agent=clean(b.agent,20),mode=['ai','ollama','auto'].includes(b.mode)?b.mode:'rules';
    if(!title||!(agent==='TukiAuto'||agent==='Equipo'||Object.hasOwn(roles,agent)))throw Error('Indica tarea y agente.');
    const steps=agent==='TukiAuto'?routeTask(title,clean(b.target,20)):agent==='Equipo'?team:[agent];
    return change(s=>{
+    if(b.origin==='telegram'){if(!s.telegram?.chatEnabled)throw Error('Chat de Tuki desactivado.');s.telegramSeen||=[];if(s.telegramSeen.includes(b.messageId))return {duplicate:true};}
     if(s.jobs.length>=60){const i=s.jobs.findLastIndex(j=>['done','denied','error'].includes(j.status));if(i<0)throw Error('Cola llena. Completa tareas antes de crear otras.');s.jobs.splice(i,1);}
     const sensitive=/\b(comprar|pagar|cobrar|transferir|publicar|eliminar|borrar|desplegar|contratar|recargar|enviar|modificar|ejecutar)\b/i.test(title.normalize('NFD').replace(/\p{M}/gu,''));
     const job={id:randomUUID(),title,agent,mode,steps,index:0,status:b.approval===true||sensitive?'wait':'pending',approvalReason:sensitive?'La instrucción parece implicar una acción externa. Solo se autoriza preparar el análisis; no se ejecutará la acción.':'Autorización solicitada por el propietario.',results:[],createdAt:now()};
+    if(b.origin==='telegram'){job.origin='telegram';s.telegramSeen=[...s.telegramSeen,b.messageId].slice(-200);}
     s.jobs.unshift(job);event(s,(agent==='TukiAuto'?'Tuki recibió: ':'Tarea asignada: ')+title);return {ok:true,id:job.id};
    });
   }
@@ -43,7 +56,7 @@ export function createHQ(store,{snapshot,askAI,autoAudit=false,notifyApproval,ch
    const j=s.jobs.find(x=>x.id===b.id);if(!j)throw Error('Tarea no encontrada.');
    if(b.action==='approve'&&j.status==='wait')j.status='pending';
    else if(b.action==='deny'&&j.status==='wait')j.status='denied';
-   else if(b.action==='retry'&&j.status==='error')j.status='pending';
+   else if(b.action==='retry'&&j.status==='error'){j.status='pending';delete j.report;}
    else throw Error('Transición no permitida.');
    if(['approve','deny'].includes(b.action))j.decision={at:now(),via:b.via==='telegram'?'telegram':'web',value:b.action};event(s,j.title+' → '+j.status);return {ok:true};
   });
@@ -52,6 +65,13 @@ export function createHQ(store,{snapshot,askAI,autoAudit=false,notifyApproval,ch
   if(busy)return;busy=true;let claimed;
   try{
    let state=await read();
+   if(notifyResult){
+    const eligible=j=>j.origin==='telegram'&&['done','denied','error'].includes(j.status)&&!j.report?.sentAt&&(j.report?.attempts||0)<3&&(!j.report?.attemptAt||Date.now()-Date.parse(j.report.attemptAt)>=300000);
+    const finished=state.jobs.find(eligible);
+    if(finished){const reserved=await change(s=>{const j=s.jobs.find(x=>x.id===finished.id);if(!j||!eligible(j))return {duplicate:true};j.report={attemptAt:now(),attempts:(j.report?.attempts||0)+1};return {ok:true};});
+     if(reserved?.ok){try{await notifyResult(finished);await change(s=>{const j=s.jobs.find(x=>x.id===finished.id);if(j?.report)j.report.sentAt=now();return {ok:true};});}catch{await change(s=>{const j=s.jobs.find(x=>x.id===finished.id);if(j?.report)j.report.error='No se pudo entregar el informe.';return {ok:true};});}}
+    }
+   }
    if(notifyApproval){
     const waiting=state.jobs.find(j=>j.status==='wait'&&!j.notice?.sentAt&&(j.notice?.attempts||0)<3&&(!j.notice?.attemptAt||Date.now()-Date.parse(j.notice.attemptAt)>=300000));
     if(waiting){
@@ -74,6 +94,11 @@ export function createHQ(store,{snapshot,askAI,autoAudit=false,notifyApproval,ch
     j.status='work';j.startedAt=now();j.lease=randomUUID();event(s,j.steps[j.index]+' inició '+j.title);return structuredClone(j);
    });
    if(!claimed?.id)return;
+   if(claimed.voiceFileId){
+    const title=clean(await transcribeVoice(claimed.voiceFileId),600);if(!title)throw Error('No se reconoció voz.');
+    await change(s=>{const j=s.jobs.find(x=>x.id===claimed.id);if(!j||j.lease!==claimed.lease||j.status!=='work')return {duplicate:true};
+     j.title=title;j.steps=routeTask(title,'auto');j.status='wait';j.approvalReason='Transcripción de voz: confirma que la instrucción reconocida es correcta antes del análisis.';delete j.voiceFileId;event(s,'Audio transcrito; espera confirmación');return {ok:true};});return;
+   }
    const agent=claimed.steps[claimed.index],facts=await snapshot(claimed.title);
    const routing=claimed.agent==='TukiAuto'&&claimed.index===0&&claimed.steps.length>1;
    const local=routing?'Recibí la instrucción. Delego a '+claimed.steps.slice(1,-1).join(', ')+' y reuniré los resultados.':ruleResult(agent,facts,claimed.results);
