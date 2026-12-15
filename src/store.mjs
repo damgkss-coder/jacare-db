@@ -28,6 +28,10 @@ export class Store {
       await c.query('COMMIT');return {...r.data,revision:Number(r.revision),operations:rows.map(r=>r.data),operationCount:count.total};
     }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
   }
+  async readHQ(){
+    const {rows:[r]}=await this.pool.query("SELECT data->'hq' AS hq FROM workspace WHERE id=1");
+    return r?.hq||null;
+  }
   async readSellerPortal(){
     const {rows:[r]}=await this.pool.query("SELECT data->'providers' AS providers, data#>'{settings,integrations}' AS integrations FROM workspace WHERE id=1");
     return {providers:r?.providers||[],integrations:r?.integrations||{}};
