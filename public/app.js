@@ -38,7 +38,7 @@ async function api(path,data){
   let response;try{response=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:data===undefined?{}:{'Content-Type':'application/json','X-Jacare-Request':'1'},body:data===undefined?undefined:JSON.stringify(data),signal:AbortSignal.timeout(45000)});}catch{throw Error('No se pudo conectar. Si estabas guardando una venta, reintenta el mismo formulario para evitar duplicados.');}
   const result=await response.json();if(!response.ok){if(response.status===401&&path!=='login'){state=null;login();}throw Error(result.error||'No se pudo completar la solicitud.');}return result;
 }
-function login(){portalData=null;portalEpoch++;portalBusy=false;portalError='';portalQuery='';portalType='';portalStock='';portalPage=0;priceReview=null;priceRunId=null;priceReviewEpoch++;hideAccountSecrets();if(modal.open)modal.close();app.innerHTML=`<section class="panel login">${centralMark()}<h1>Jacare Central</h1><p class="help">Panel privado de cuentas, ventas y distribuidores.</p><form id="login-form"><label>Usuario<input name="username" autocomplete="username" required maxlength="60"></label><label>Contraseña<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label><button class="primary">Entrar al panel</button><p id="login-error" class="error login-status" role="alert"></p></form></section>`;$('#ai-toggle').hidden=true;$('#ai-panel').hidden=true;window.jacareChat?.setSession(null);}
+function login(){portalVisibleRows=[];portalData=null;portalEpoch++;portalBusy=false;portalError='';portalQuery='';portalType='';portalStock='';portalPage=0;priceReview=null;priceRunId=null;priceReviewEpoch++;hideAccountSecrets();if(modal.open)modal.close();app.innerHTML=`<section class="panel login">${centralMark()}<h1>Jacare Central</h1><p class="help">Panel privado de cuentas, ventas y distribuidores.</p><form id="login-form"><label>Usuario<input name="username" autocomplete="username" required maxlength="60"></label><label>Contraseña<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label><button class="primary">Entrar al panel</button><p id="login-error" class="error login-status" role="alert"></p></form></section>`;$('#ai-toggle').hidden=true;$('#ai-panel').hidden=true;window.jacareChat?.setSession(null);}
 async function loadUsers(){usersData=await api('users'+(reportMonth?'?month='+reportMonth:''));}
 async function reload(){[state,summary]=await Promise.all([api('state'),api('report'+(reportMonth?'?month='+reportMonth:''))]);if(!Object.keys(navNames()).includes(page))page='overview';if(page==='users'&&!isSeller())await loadUsers();render();if(!binanceQuote)refreshBinance();}
 function render(){
@@ -50,7 +50,7 @@ function render(){
   $('#ai-toggle').hidden=isSeller();
   window.jacareChat?.setSession(isSeller()?null:state.me?.id, payload=>api('chat',payload));
 }
-let portalData=null,portalBusy=false,portalError='',portalEpoch=0,portalQuery='',portalType='',portalStock='',portalPage=0;
+let portalVisibleRows=[],portalData=null,portalBusy=false,portalError='',portalEpoch=0,portalQuery='',portalType='',portalStock='',portalPage=0;
 const PORTAL_PAGE_SIZE=36;
 const portalTypes=['Cuenta completa','Perfil','Activación en tu cuenta','Correo asignado','Sin especificar'];
 const portalAvail={available:'Disponible',out_of_stock:'Agotado',unknown:'Sin confirmar'};
@@ -63,15 +63,16 @@ function sellerPortalView(){
 }
 function renderPortalRows(){
   const results=$('#portal-results'),meta=$('#portal-meta');if(!results||!meta)return;
-  if(!portalData){meta.textContent=portalError||'Consultando Jacare Central…';results.innerHTML='';return;}
+  if(!portalData){portalVisibleRows=[];meta.textContent=portalError||'Consultando Jacare Central…';results.innerHTML='';return;}
   const key=offerSearchKey(portalQuery);
   const rows=portalData.rows.filter(r=>(!key||offerSearchKey(r.product).includes(key))&&(!portalType||portalType===r.type)&&(!portalStock||portalStock===r.status));
+  portalVisibleRows=rows;
   const pages=Math.max(1,Math.ceil(rows.length/PORTAL_PAGE_SIZE));portalPage=Math.min(Math.max(0,portalPage),pages-1);
   const observed=portalData.updatedAt?'Última lectura de fuentes: '+connectionTime(portalData.updatedAt):'Todavía no hay lecturas.';
   meta.textContent=(portalError?portalError+' ':'')+observed+' · '+rows.length+' opciones';
   if(!rows.length){results.innerHTML=empty('No hay servicios con esos filtros.');return;}
   const batch=rows.slice(portalPage*PORTAL_PAGE_SIZE,(portalPage+1)*PORTAL_PAGE_SIZE);
-  results.innerHTML=`<div class="table-wrap"><table><thead><tr><th scope="col">Producto</th><th scope="col">Precio</th><th scope="col">Stock</th></tr></thead><tbody>${batch.map(r=>`<tr><td><b>${esc(r.product)}</b>${r.type!=='Sin especificar'?'<br><small>'+esc(r.type)+'</small>':''}</td><td>Por definir</td><td>${esc(portalAvail[r.status]||portalAvail.unknown)}${r.status==='available'&&Number.isSafeInteger(r.quantity)&&r.quantity>0?' · '+r.quantity+' uds.':''}</td></tr>`).join('')}</tbody></table></div>
+  results.innerHTML=`<div class="table-wrap"><table><thead><tr><th scope="col">Producto</th><th scope="col">Precio</th><th scope="col">Stock</th></tr></thead><tbody>${batch.map((r,i)=>`<tr><td><b>${esc(r.product)}</b>${r.type!=='Sin especificar'?'<br><small>'+esc(r.type)+'</small>':''}</td><td>Por definir</td><td>${esc(portalAvail[r.status]||portalAvail.unknown)}${r.status==='available'&&Number.isSafeInteger(r.quantity)&&r.quantity>0?' · '+r.quantity+' uds.':''} ${button('portal-buy-preview','Ver compra',String(portalPage*PORTAL_PAGE_SIZE+i),'aria-label="Ver compra en modo prueba"')}</td></tr>`).join('')}</tbody></table></div>
     ${pages>1?`<div class="actions gap">${button('portal-page','Anterior','-1',portalPage===0?'disabled':'')}<span>Página ${portalPage+1} de ${pages}</span>${button('portal-page','Siguiente','1',portalPage+1===pages?'disabled':'')}</div>`:''}`;
 }
 async function loadSellerPortal(manual=false){
@@ -600,6 +601,11 @@ document.addEventListener('click',async e=>{
     else if(action==='catalog-tecno-revoke'){
       if(!confirm('El lector dejará de enviar actualizaciones. Se conservarán las lecturas anteriores. ¿Desvincular?'))return;
       await api('catalog-review/tecno-pair',{mode:'revoke'});await refreshPriceCatalog(true);toast('Lector local desvinculado.');
+    }
+    else if(action==='portal-buy-preview'){
+      if(!isSeller()||page!=='portal'||!/^\d{1,6}$/.test(id))return;
+      const row=portalVisibleRows[Number(id)];if(!row)return;
+      openModal('Compra de prueba',`<p><b>${esc(row.product)}</b></p><p>Precio de venta: <b>Por definir</b>.</p><p>Stock informado: ${esc(portalAvail[row.status]||portalAvail.unknown)}.</p><p class="help">Esta vista no crea un pedido, no cobra y no mueve saldo. La compra se habilitará solo después de fijar el precio y aprobar el piloto.</p><div class="actions">${button('close','Cerrar')}</div>`);
     }
     else if(action==='portal-refresh')await loadSellerPortal(true);
     else if(action==='portal-page'){portalPage+=Number(id||0);renderPortalRows();}
