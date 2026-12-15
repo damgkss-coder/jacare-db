@@ -127,6 +127,14 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   assert.match(document.querySelector('#portal-results').textContent,/Disponible · 2 uds/);
   assert.match(document.querySelector('#portal-results').textContent,/Por definir/);
   assert.ok(document.querySelector('[data-action="portal-refresh"]'));
+  const previewBuy=document.querySelector('[data-action="portal-buy-preview"]');
+  assert.ok(previewBuy);
+  previewBuy.dispatchEvent(new window.Event('click',{bubbles:true}));
+  assert.match(document.querySelector('#modal').textContent,/Compra de prueba/);
+  assert.match(document.querySelector('#modal').textContent,/no cobra y no mueve saldo/);
+  assert.equal(document.querySelector('#modal form'),null);
+  vm.runInContext('modal.close()',context);
+
   const portalSearch=document.querySelector('#portal-query');
   portalSearch.value='disney';portalSearch.dispatchEvent(new window.Event('input',{bubbles:true}));
   assert.equal(document.querySelectorAll('#portal-results tbody tr').length,1);
