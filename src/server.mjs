@@ -75,13 +75,6 @@ export function makeServer(store,config){
     notifyResult:hqTelegram?async job=>{
       await tg('sendMessage',{chat_id:config.telegramOwnerId,...hqJobCard(job,config.origin)});
     }:undefined,
-    /* legacy report formatting
-    notifyResult:hqTelegram?async job=>{
-      const last=job.results?.at(-1);
-      const result=job.status==='done'?privacyText(last?.text||'Consulta los resultados en HQ.',2800):job.status==='denied'?'Solicitud rechazada.':'No se pudo completar. Revisa HQ para reintentar.';
-      await tg('sendMessage',{chat_id:config.telegramOwnerId,text:'🦎 Tuki · '+(job.status==='done'?'Informe final':job.status==='denied'?'Rechazada':'Error')+'\n'+privacyText(job.title,400)+'\n\n'+result,reply_markup:{inline_keyboard:[[{text:'Ver informe completo',url:config.origin+'/hq'}]]}});
-    }:undefined,
-    */
     transcribeVoice:hqTelegram?async fileId=>{
       if(!config.aiEnabled||!config.apiKey)throw Error('Gemini no configurado.');
       const {result:file}=await tg('getFile',{file_id:fileId});
@@ -304,9 +297,6 @@ export function makeServer(store,config){
           if(input==='/hq_audio_confirmar'){await hq.command({action:'telegramSettings',enabled:true,voice:true});await reply('Audio habilitado. Cada transcripción requerirá confirmación antes de crear el análisis. /hq_audio_off desactiva audio.');return send(200,{ok:true});}
           if(input==='/hq_audio_off'){await hq.command({action:'telegramSettings',enabled:settings.chatEnabled===true,voice:false});await reply('Audio desactivado.');return send(200,{ok:true});}
           if(input==='/hq_estado'){await tg('sendMessage',{chat_id:config.telegramOwnerId,...await hqPanel('ops:0')}).catch(()=>{});return send(200,{ok:true});}
-          /* legacy status
-          if(input==='/hq_estado'){const jobs=state.jobs.filter(j=>j.origin==='telegram').slice(0,6);await reply('🦎 Tuki · Estado\n'+(jobs.map(j=>privacyText(j.title,130)+' · '+({pending:'en cola',work:'trabajando',wait:'por autorizar',done:'completada',error:'error',denied:'rechazada'}[j.status]||j.status)).join('\n')||'Sin tareas de Telegram.'));return send(200,{ok:true});}
-          */
           if(settings.chatEnabled&&(input||m.voice)){
             if(input.startsWith('/')){await reply('Comandos: /hq_estado, /hq_audio, /hq_audio_off, /hq_importar. También puedes escribir una instrucción sin comandos.');return send(200,{ok:true});}
             if(input&&/^(hola|buenas|buenos dias|buenas tardes|buenas noches|gracias)[!. ]*$/i.test(input.normalize('NFD').replace(/\p{M}/gu,''))){await reply('🦎 Hola, soy Tuki. Dime qué necesitas analizar y coordinaré a los agentes.');return send(200,{ok:true});}
