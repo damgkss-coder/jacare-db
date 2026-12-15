@@ -5,6 +5,23 @@ const empty=()=>({jobs:[],events:[],memory:{}});
 const clean=(s,n)=>String(s??'').trim().slice(0,n);
 const event=(s,text)=>{s.events.unshift({at:now(),text});s.events=s.events.slice(0,100);};
 const team=['Atlas','Maya','Jack','Sentinel','Tuki'];
+// Tuki receives every new UI request. Routing is deterministic and costs no AI calls.
+export function routeTask(title,target){
+ if(target==='Equipo')return ['Tuki',...team];
+ if(target&&target!=='Tuki'&&target!=='auto'&&Object.hasOwn(roles,target))return ['Tuki',target,'Tuki'];
+ const t=String(title).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+ const routes=[
+ ['Nexus',/\b(nexus|github|render|servidor|api|codigo|automatiza\w*|error tecnico|sistema|tecnologia)\b/],
+ ['Atlas',/\b(atlas|proveedor\w*|stock|precio\w*|costo\w*|compr\w*|catalogo|disponibilidad|netflix|spotify|disney|streaming)\b/],
+ ['Maya',/\b(maya|ganancia\w*|margen\w*|rentabilidad|finanza\w*|saldo\w*|presupuesto|ingreso\w*|gasto\w*)\b/],
+ ['Jack',/\b(jack|venta\w*|cliente\w*|pedido\w*|cotiza\w*|comercial)\b/],
+ ['Vega',/\b(vega|marketing|campana\w*|promocion\w*|publicidad|publica\w*|contenido|redes)\b/],
+ ['Echo',/\b(echo|soporte|reclamo\w*|garantia\w*|renovacion\w*|problema\w*)\b/],
+ ['Sentinel',/\b(sentinel|audita\w*|riesgo\w*|seguridad|fraude|verifica\w*)\b/]
+ ];
+ const matches=routes.filter(([,r])=>r.test(t)).map(([a])=>a);
+ return matches.length?['Tuki',...matches,'Tuki']:['Tuki'];
+}
 export function createHQ(store,{snapshot,askAI,autoAudit=false}){
  let busy=false;
  const read=async()=>{const h=store.readHQ?await store.readHQ():(await store.read()).hq;return {...(h||empty()),memory:h?.memory||{}};};
@@ -12,13 +29,13 @@ export function createHQ(store,{snapshot,askAI,autoAudit=false}){
  async function command(b){
   if(!b||typeof b!=='object'||Array.isArray(b))throw Error('Solicitud inválida.');
   if(b.action==='create'){
-   const title=clean(b.title,180),agent=clean(b.agent,20),mode=b.mode==='ai'?'ai':'rules';
-   if(!title||!(agent==='Equipo'||Object.hasOwn(roles,agent)))throw Error('Indica tarea y agente.');
-   const steps=agent==='Equipo'?team:[agent];
+   const title=clean(b.title,600),agent=clean(b.agent,20),mode=['ai','ollama'].includes(b.mode)?b.mode:'rules';
+   if(!title||!(agent==='TukiAuto'||agent==='Equipo'||Object.hasOwn(roles,agent)))throw Error('Indica tarea y agente.');
+   const steps=agent==='TukiAuto'?routeTask(title,clean(b.target,20)):agent==='Equipo'?team:[agent];
    return change(s=>{
     if(s.jobs.length>=60){const i=s.jobs.findLastIndex(j=>['done','denied','error'].includes(j.status));if(i<0)throw Error('Cola llena. Completa tareas antes de crear otras.');s.jobs.splice(i,1);}
     const job={id:randomUUID(),title,agent,mode,steps,index:0,status:b.approval===true?'wait':'pending',results:[],createdAt:now()};
-    s.jobs.unshift(job);event(s,'Tarea asignada: '+title);return {ok:true,id:job.id};
+    s.jobs.unshift(job);event(s,(agent==='TukiAuto'?'Tuki recibió: ':'Tarea asignada: ')+title);return {ok:true,id:job.id};
    });
   }
   return change(s=>{
@@ -50,11 +67,15 @@ export function createHQ(store,{snapshot,askAI,autoAudit=false}){
    });
    if(!claimed?.id)return;
    const agent=claimed.steps[claimed.index],facts=await snapshot(claimed.title);
-   const local=ruleResult(agent,facts,claimed.results);
-   const output=claimed.mode==='ai'?local+'\n\nAnálisis Gemini:\n'+await askAI(agent,claimed.title,facts,claimed.results,state.memory?.[agent]):local;
+   const routing=claimed.agent==='TukiAuto'&&claimed.index===0&&claimed.steps.length>1;
+   const local=routing?'Recibí la instrucción. Delego a '+claimed.steps.slice(1,-1).join(', ')+' y reuniré los resultados.':ruleResult(agent,facts,claimed.results);
+   const engine=claimed.mode==='ollama'?'Ollama':'Gemini';
+   const generated=!routing&&['ai','ollama'].includes(claimed.mode);
+   const analysis=generated?await askAI(agent,claimed.title,facts,claimed.results,state.memory?.[agent],claimed.mode):'';
+   const output=generated?local+'\n\nAnálisis '+engine+':\n'+analysis:local;
    await change(s=>{
     const j=s.jobs.find(x=>x.id===claimed.id);if(!j||j.lease!==claimed.lease||j.status!=='work')return {duplicate:true};
-    j.results.push({agent,at:now(),text:clean(output,6000),source:claimed.mode==='ai'?'Gemini + datos de Central':'Reglas + datos de Central'});
+    j.results.push({agent,at:now(),text:clean(output,6000),source:generated?engine+' + datos de Central':'Reglas + datos de Central',...(generated?{analysis:clean(analysis,2500)}:{})});
     s.memory||={};const m=s.memory[agent]||{count:0,history:[]};
     m.count++;m.lastAt=now();m.lastText=clean(output,1800);
     m.history=[...(m.history||[]),{at:m.lastAt,mode:claimed.mode,source:j.results.at(-1).source}].slice(-10);s.memory[agent]=m;
@@ -79,6 +100,6 @@ export function ruleResult(agent,facts,results){
   case 'Nexus':return 'Lectura de Central completada. '+base+' No se modificó código ni infraestructura.';
   case 'Vega':return 'Preparación de campaña: '+base+' Publicar solo condiciones verificadas; no se publicó contenido.';
   case 'Echo':return 'Soporte: solicitar identificador de pedido y comprobar garantía en Central; no solicitar claves ni enviar mensajes.';
-  default:return 'Resumen ejecutivo: '+base+prior+' Revisar resultados y autorizar cualquier operación fuera del piloto.';
+  default:return 'Resumen ejecutivo: '+base+prior+'\n'+matches+'\nRevisar resultados y autorizar cualquier operación fuera del piloto.';
  }
 }
