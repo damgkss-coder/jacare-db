@@ -1,13 +1,13 @@
 import {randomUUID} from 'node:crypto';
 export const roles={Tuki:'Dirección',Jack:'Ventas',Atlas:'Compras',Maya:'Finanzas',Nexus:'Tecnología',Vega:'Marketing',Sentinel:'Auditoría',Echo:'Soporte'};
 const now=()=>new Date().toISOString();
-const empty=()=>({jobs:[],events:[]});
+const empty=()=>({jobs:[],events:[],memory:{}});
 const clean=(s,n)=>String(s??'').trim().slice(0,n);
 const event=(s,text)=>{s.events.unshift({at:now(),text});s.events=s.events.slice(0,100);};
 const team=['Atlas','Maya','Jack','Sentinel','Tuki'];
 export function createHQ(store,{snapshot,askAI}){
  let busy=false;
- const read=async()=>{const s=await store.read();return s.hq||empty();};
+ const read=async()=>{const s=await store.read();return {...(s.hq||empty()),memory:s.hq?.memory||{}};};
  const change=(fn)=>store.change('hq:job',null,s=>{s.hq||=empty();return fn(s.hq);});
  async function command(b){
   if(!b||typeof b!=='object'||Array.isArray(b))throw Error('Solicitud inválida.');
@@ -45,10 +45,13 @@ export function createHQ(store,{snapshot,askAI}){
    });
    if(!claimed?.id)return;
    const agent=claimed.steps[claimed.index],facts=await snapshot(claimed.title);
-   const output=claimed.mode==='ai'?await askAI(agent,claimed.title,facts,claimed.results):ruleResult(agent,facts,claimed.results);
+   const output=claimed.mode==='ai'?await askAI(agent,claimed.title,facts,claimed.results,state.memory?.[agent]):ruleResult(agent,facts,claimed.results);
    await change(s=>{
     const j=s.jobs.find(x=>x.id===claimed.id);if(!j||j.lease!==claimed.lease||j.status!=='work')return {duplicate:true};
     j.results.push({agent,at:now(),text:clean(output,6000),source:claimed.mode==='ai'?'Gemini + datos de Central':'Reglas + datos de Central'});
+    s.memory||={};const m=s.memory[agent]||{count:0,history:[]};
+    m.count++;m.lastAt=now();m.lastText=clean(output,1800);
+    m.history=[...(m.history||[]),{at:m.lastAt,mode:claimed.mode,source:j.results.at(-1).source}].slice(-10);s.memory[agent]=m;
     j.index++;j.status=j.index>=j.steps.length?'done':'pending';delete j.error;event(s,agent+' completó '+j.title);return {ok:true};
    });
   }catch(e){
