@@ -22,19 +22,20 @@ export function routeTask(title,target){
  const matches=routes.filter(([,r])=>r.test(t)).map(([a])=>a);
  return matches.length?['Tuki',...matches,'Tuki']:['Tuki'];
 }
-export function createHQ(store,{snapshot,askAI,autoAudit=false}){
+export function createHQ(store,{snapshot,askAI,autoAudit=false,notifyApproval,chooseEngine=()=> 'rules'}){
  let busy=false;
  const read=async()=>{const h=store.readHQ?await store.readHQ():(await store.read()).hq;return {...(h||empty()),memory:h?.memory||{}};};
  const change=(fn)=>store.change('hq:job',null,s=>{s.hq||=empty();return fn(s.hq);});
  async function command(b){
   if(!b||typeof b!=='object'||Array.isArray(b))throw Error('Solicitud inválida.');
   if(b.action==='create'){
-   const title=clean(b.title,600),agent=clean(b.agent,20),mode=['ai','ollama'].includes(b.mode)?b.mode:'rules';
+   const title=clean(b.title,600),agent=clean(b.agent,20),mode=['ai','ollama','auto'].includes(b.mode)?b.mode:'rules';
    if(!title||!(agent==='TukiAuto'||agent==='Equipo'||Object.hasOwn(roles,agent)))throw Error('Indica tarea y agente.');
    const steps=agent==='TukiAuto'?routeTask(title,clean(b.target,20)):agent==='Equipo'?team:[agent];
    return change(s=>{
     if(s.jobs.length>=60){const i=s.jobs.findLastIndex(j=>['done','denied','error'].includes(j.status));if(i<0)throw Error('Cola llena. Completa tareas antes de crear otras.');s.jobs.splice(i,1);}
-    const job={id:randomUUID(),title,agent,mode,steps,index:0,status:b.approval===true?'wait':'pending',results:[],createdAt:now()};
+    const sensitive=/\b(comprar|pagar|cobrar|transferir|publicar|eliminar|borrar|desplegar|contratar|recargar|enviar|modificar|ejecutar)\b/i.test(title.normalize('NFD').replace(/\p{M}/gu,''));
+    const job={id:randomUUID(),title,agent,mode,steps,index:0,status:b.approval===true||sensitive?'wait':'pending',approvalReason:sensitive?'La instrucción parece implicar una acción externa. Solo se autoriza preparar el análisis; no se ejecutará la acción.':'Autorización solicitada por el propietario.',results:[],createdAt:now()};
     s.jobs.unshift(job);event(s,(agent==='TukiAuto'?'Tuki recibió: ':'Tarea asignada: ')+title);return {ok:true,id:job.id};
    });
   }
@@ -44,13 +45,20 @@ export function createHQ(store,{snapshot,askAI,autoAudit=false}){
    else if(b.action==='deny'&&j.status==='wait')j.status='denied';
    else if(b.action==='retry'&&j.status==='error')j.status='pending';
    else throw Error('Transición no permitida.');
-   event(s,j.title+' → '+j.status);return {ok:true};
+   if(['approve','deny'].includes(b.action))j.decision={at:now(),via:b.via==='telegram'?'telegram':'web',value:b.action};event(s,j.title+' → '+j.status);return {ok:true};
   });
  }
  async function tick(){
   if(busy)return;busy=true;let claimed;
   try{
    let state=await read();
+   if(notifyApproval){
+    const waiting=state.jobs.find(j=>j.status==='wait'&&!j.notice?.sentAt&&(j.notice?.attempts||0)<3&&(!j.notice?.attemptAt||Date.now()-Date.parse(j.notice.attemptAt)>=300000));
+    if(waiting){
+     const reserved=await change(s=>{const j=s.jobs.find(x=>x.id===waiting.id);if(!j||j.status!=='wait'||j.notice?.sentAt||(j.notice?.attempts||0)>=3||(j.notice?.attemptAt&&Date.now()-Date.parse(j.notice.attemptAt)<300000))return {duplicate:true};j.notice={attemptAt:now(),attempts:(j.notice?.attempts||0)+1};return {ok:true};});
+     if(reserved?.ok){try{await notifyApproval(waiting);await change(s=>{const j=s.jobs.find(x=>x.id===waiting.id);if(j?.notice)j.notice.sentAt=now();return {ok:true};});}catch{await change(s=>{const j=s.jobs.find(x=>x.id===waiting.id);if(j?.notice)j.notice.error='No se pudo notificar por Telegram.';return {ok:true};});}}
+    }
+   }
    if(autoAudit&&!state.jobs.some(j=>['pending','work'].includes(j.status))&&(!state.lastAuditAt||Date.now()-Date.parse(state.lastAuditAt)>=1800000)){
     await change(s=>{if(s.jobs.some(j=>['pending','work'].includes(j.status))||(s.lastAuditAt&&Date.now()-Date.parse(s.lastAuditAt)<1800000))return {duplicate:true};
      if(s.jobs.length>=60){const i=s.jobs.findLastIndex(j=>['done','denied','error'].includes(j.status));if(i<0)return {duplicate:true};s.jobs.splice(i,1);}
@@ -69,13 +77,15 @@ export function createHQ(store,{snapshot,askAI,autoAudit=false}){
    const agent=claimed.steps[claimed.index],facts=await snapshot(claimed.title);
    const routing=claimed.agent==='TukiAuto'&&claimed.index===0&&claimed.steps.length>1;
    const local=routing?'Recibí la instrucción. Delego a '+claimed.steps.slice(1,-1).join(', ')+' y reuniré los resultados.':ruleResult(agent,facts,claimed.results);
-   const engine=claimed.mode==='ollama'?'Ollama':'Gemini';
-   const generated=!routing&&['ai','ollama'].includes(claimed.mode);
-   const analysis=generated?await askAI(agent,claimed.title,facts,claimed.results,state.memory?.[agent],claimed.mode):'';
-   const output=generated?local+'\n\nAnálisis '+engine+':\n'+analysis:local;
+   const selected=claimed.mode==='auto'?chooseEngine(agent,claimed.title):claimed.mode;
+   const engine=selected==='ollama'?'Ollama':'Gemini';
+   const generated=!routing&&['ai','ollama'].includes(selected);
+   let analysis='',used=generated;
+   if(generated){try{analysis=await askAI(agent,claimed.title,facts,claimed.results,state.memory?.[agent],selected);}catch(e){if(claimed.mode!=='auto')throw e;used=false;analysis='Motor no disponible; se aplicaron reglas sin inventar resultados.';}}
+   const output=used?local+'\n\nAnálisis '+engine+':\n'+analysis:local+(analysis?'\n'+analysis:'');
    await change(s=>{
     const j=s.jobs.find(x=>x.id===claimed.id);if(!j||j.lease!==claimed.lease||j.status!=='work')return {duplicate:true};
-    j.results.push({agent,at:now(),text:clean(output,6000),source:generated?engine+' + datos de Central':'Reglas + datos de Central',...(generated?{analysis:clean(analysis,2500)}:{})});
+    j.results.push({agent,at:now(),text:clean(output,6000),source:used?engine+' + datos de Central':'Reglas + datos de Central',...(used?{analysis:clean(analysis,2500)}:{})});
     s.memory||={};const m=s.memory[agent]||{count:0,history:[]};
     m.count++;m.lastAt=now();m.lastText=clean(output,1800);
     m.history=[...(m.history||[]),{at:m.lastAt,mode:claimed.mode,source:j.results.at(-1).source}].slice(-10);s.memory[agent]=m;
