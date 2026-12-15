@@ -62,21 +62,21 @@ export function createHQ(store,{snapshot,askAI,autoAudit=false,notifyApproval,no
   });
  }
  async function tick(){
-  if(busy)return;busy=true;let claimed;
+  if(busy)return false;busy=true;let claimed,handled=false;
   try{
    let state=await read();
    if(notifyResult){
     const eligible=j=>j.origin==='telegram'&&['done','denied','error'].includes(j.status)&&!j.report?.sentAt&&(j.report?.attempts||0)<3&&(!j.report?.attemptAt||Date.now()-Date.parse(j.report.attemptAt)>=300000);
     const finished=state.jobs.find(eligible);
     if(finished){const reserved=await change(s=>{const j=s.jobs.find(x=>x.id===finished.id);if(!j||!eligible(j))return {duplicate:true};j.report={attemptAt:now(),attempts:(j.report?.attempts||0)+1};return {ok:true};});
-     if(reserved?.ok){try{await notifyResult(finished);await change(s=>{const j=s.jobs.find(x=>x.id===finished.id);if(j?.report){j.report.sentAt=now();delete j.report.error;}return {ok:true};});}catch{await change(s=>{const j=s.jobs.find(x=>x.id===finished.id);if(j?.report)j.report.error='No se pudo entregar el informe.';return {ok:true};});}}
+     if(reserved?.ok){handled=true;try{await notifyResult(finished);await change(s=>{const j=s.jobs.find(x=>x.id===finished.id);if(j?.report){j.report.sentAt=now();delete j.report.error;}return {ok:true};});}catch{await change(s=>{const j=s.jobs.find(x=>x.id===finished.id);if(j?.report)j.report.error='No se pudo entregar el informe.';return {ok:true};});}}
     }
    }
    if(notifyApproval){
     const waiting=state.jobs.find(j=>j.status==='wait'&&!j.notice?.sentAt&&(j.notice?.attempts||0)<3&&(!j.notice?.attemptAt||Date.now()-Date.parse(j.notice.attemptAt)>=300000));
     if(waiting){
      const reserved=await change(s=>{const j=s.jobs.find(x=>x.id===waiting.id);if(!j||j.status!=='wait'||j.notice?.sentAt||(j.notice?.attempts||0)>=3||(j.notice?.attemptAt&&Date.now()-Date.parse(j.notice.attemptAt)<300000))return {duplicate:true};j.notice={attemptAt:now(),attempts:(j.notice?.attempts||0)+1};return {ok:true};});
-     if(reserved?.ok){try{await notifyApproval(waiting);await change(s=>{const j=s.jobs.find(x=>x.id===waiting.id);if(j?.notice){j.notice.sentAt=now();delete j.notice.error;}return {ok:true};});}catch{await change(s=>{const j=s.jobs.find(x=>x.id===waiting.id);if(j?.notice)j.notice.error='No se pudo notificar por Telegram.';return {ok:true};});}}
+     if(reserved?.ok){handled=true;try{await notifyApproval(waiting);await change(s=>{const j=s.jobs.find(x=>x.id===waiting.id);if(j?.notice){j.notice.sentAt=now();delete j.notice.error;}return {ok:true};});}catch{await change(s=>{const j=s.jobs.find(x=>x.id===waiting.id);if(j?.notice)j.notice.error='No se pudo notificar por Telegram.';return {ok:true};});}}
     }
    }
    if(autoAudit&&!state.jobs.some(j=>['pending','work'].includes(j.status))&&(!state.lastAuditAt||Date.now()-Date.parse(state.lastAuditAt)>=1800000)){
@@ -87,17 +87,18 @@ export function createHQ(store,{snapshot,askAI,autoAudit=false,notifyApproval,no
    if(state.jobs.some(j=>j.status==='work'&&Date.now()-Date.parse(j.startedAt)>180000)){
     await change(s=>{for(const j of s.jobs)if(j.status==='work'&&Date.now()-Date.parse(j.startedAt)>180000){j.status='error';j.error='Ejecución interrumpida. Reintento manual requerido.';event(s,j.title+' · interrumpida');}return {ok:true};});
    }
-   if(!state.jobs.some(j=>j.status==='pending'))return;
+   if(!state.jobs.some(j=>j.status==='pending'))return handled;
    claimed=await change(s=>{
     if(s.jobs.some(j=>j.status==='work'))return {duplicate:true};
     const j=[...s.jobs].reverse().find(j=>j.status==='pending');if(!j)return {duplicate:true};
     j.status='work';j.startedAt=now();j.lease=randomUUID();event(s,j.steps[j.index]+' inició '+j.title);return structuredClone(j);
    });
-   if(!claimed?.id)return;
+   if(!claimed?.id)return handled;
+   handled=true;
    if(claimed.voiceFileId){
     const title=clean(await transcribeVoice(claimed.voiceFileId),600);if(!title)throw Error('No se reconoció voz.');
     await change(s=>{const j=s.jobs.find(x=>x.id===claimed.id);if(!j||j.lease!==claimed.lease||j.status!=='work')return {duplicate:true};
-     j.title=title;j.steps=routeTask(title,'auto');j.status='wait';j.approvalReason='Transcripción de voz: confirma que la instrucción reconocida es correcta antes del análisis.';delete j.voiceFileId;event(s,'Audio transcrito; espera confirmación');return {ok:true};});return;
+     j.title=title;j.steps=routeTask(title,'auto');j.status='wait';j.approvalReason='Transcripción de voz: confirma que la instrucción reconocida es correcta antes del análisis.';delete j.voiceFileId;event(s,'Audio transcrito; espera confirmación');return {ok:true};});return handled;
    }
    const agent=claimed.steps[claimed.index],facts=await snapshot(claimed.title);
    const routing=claimed.agent==='TukiAuto'&&claimed.index===0&&claimed.steps.length>1;
@@ -119,6 +120,7 @@ export function createHQ(store,{snapshot,askAI,autoAudit=false,notifyApproval,no
   }catch(e){
    if(claimed?.id)await change(s=>{const j=s.jobs.find(x=>x.id===claimed.id);if(j?.lease===claimed.lease&&j.status==='work'){j.status='error';j.error=clean(e.message||'Error de ejecución',300);event(s,'Error: '+j.title);}return {ok:true};}).catch(()=>{});
   }finally{busy=false;}
+  return handled;
  }
  return {read,command,tick};
 }

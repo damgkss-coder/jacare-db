@@ -4,6 +4,7 @@ import {syncSaleAccounts} from './account-model.mjs';
 import {createQuoteService} from './binance.mjs';
 import {generate,modelName} from './gemini.mjs';
 import {createHQ} from './hq.mjs';
+import {scheduleHQWorker} from './hq-worker-schedule.mjs';
 import {geminiConversation,geminiBusinessContext,privacyText} from './gemini-context.mjs';
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -262,7 +263,7 @@ export function makeServer(store,config){
           if(!hqTelegram||String(cb.from?.id)!==String(config.telegramOwnerId)||cb.message?.chat?.type!=='private'||String(cb.message?.chat?.id)!==String(config.telegramOwnerId))return send(200,{ok:true});
           const match=/^hq:([ad]):([0-9a-f-]{36})$/.exec(cb.data);if(!match)return send(200,{ok:true});
           let msg='Decisión registrada.';
-          try{await hq.command({action:match[1]==='a'?'approve':'deny',id:match[2],via:'telegram'});}catch{msg='La solicitud ya no está pendiente o no existe.';}
+          try{await executeHQCommand({action:match[1]==='a'?'approve':'deny',id:match[2],via:'telegram'});}catch{msg='La solicitud ya no está pendiente o no existe.';}
           await tg('answerCallbackQuery',{callback_query_id:cb.id,text:msg}).catch(()=>{});
           await tg('editMessageReplyMarkup',{chat_id:cb.message.chat.id,message_id:cb.message.message_id,reply_markup:{inline_keyboard:[]}}).catch(()=>{});
           await tg('sendMessage',{chat_id:config.telegramOwnerId,text:'🦎 '+msg+' Solo análisis; no se ejecutan operaciones financieras.'}).catch(()=>{});
@@ -270,16 +271,16 @@ export function makeServer(store,config){
         }
         if(m&&String(m.from?.id)===String(config.telegramOwnerId)&&m.chat?.type==='private'&&String(m.chat.id)===String(config.telegramOwnerId)&&typeof m.text==='string'){
           const match=/^\/hq_(aprobar|rechazar)\s+([0-9a-f-]{36})\s*$/.exec(m.text);
-          if(match){let msg='Decisión registrada.';try{await hq.command({action:match[1]==='aprobar'?'approve':'deny',id:match[2],via:'telegram'});}catch{msg='La solicitud ya no está pendiente o no existe.';}await tg('sendMessage',{chat_id:config.telegramOwnerId,text:'🦎 '+msg}).catch(()=>{});return send(200,{ok:true});}
+          if(match){let msg='Decisión registrada.';try{await executeHQCommand({action:match[1]==='aprobar'?'approve':'deny',id:match[2],via:'telegram'});}catch{msg='La solicitud ya no está pendiente o no existe.';}await tg('sendMessage',{chat_id:config.telegramOwnerId,text:'🦎 '+msg}).catch(()=>{});return send(200,{ok:true});}
         }
         if(hqTelegram&&m&&String(m.from?.id)===String(config.telegramOwnerId)&&m.chat?.type==='private'&&String(m.chat.id)===String(config.telegramOwnerId)&&!m.forward_origin&&!m.forward_from&&!m.forward_from_chat&&!m.is_automatic_forward&&!m.forward_date&&!m.forward_sender_name){
           const state=await hq.read(),settings=state.telegram||{},input=String(m.text||'').trim();
           const reply=message=>tg('sendMessage',{chat_id:config.telegramOwnerId,text:message}).catch(()=>{});
-          if(input==='/hq_chat'){await hq.command({action:'telegramSettings',enabled:true,voice:settings.voiceEnabled===true});await reply('🦎 Soy Tuki HQ. Escríbeme instrucciones normales. /hq_estado muestra tareas; /hq_importar devuelve el chat al modo bandeja; /hq_audio activa transcripción Gemini (cuota y procesamiento externo). Los mensajes reenviados siguen a la bandeja. Modo automático: Gemini puede consumir la cuota existente; facturación no verificada. Solo análisis.');return send(200,{ok:true});}
-          if(input==='/hq_importar'){await hq.command({action:'telegramSettings',enabled:false});await reply('Modo bandeja activado. Usa /hq_chat para volver a Tuki.');return send(200,{ok:true});}
+          if(input==='/hq_chat'){await executeHQCommand({action:'telegramSettings',enabled:true,voice:settings.voiceEnabled===true});await reply('🦎 Soy Tuki HQ. Escríbeme instrucciones normales. /hq_estado muestra tareas; /hq_importar devuelve el chat al modo bandeja; /hq_audio activa transcripción Gemini (cuota y procesamiento externo). Los mensajes reenviados siguen a la bandeja. Modo automático: Gemini puede consumir la cuota existente; facturación no verificada. Solo análisis.');return send(200,{ok:true});}
+          if(input==='/hq_importar'){await executeHQCommand({action:'telegramSettings',enabled:false});await reply('Modo bandeja activado. Usa /hq_chat para volver a Tuki.');return send(200,{ok:true});}
           if(input==='/hq_audio'){await reply('Para activar audio, confirma que aceptas enviar notas de voz a Gemini y consumir cuota (facturación no verificada). No envíes información sensible. Escribe /hq_audio_confirmar.');return send(200,{ok:true});}
-          if(input==='/hq_audio_confirmar'){await hq.command({action:'telegramSettings',enabled:true,voice:true});await reply('Audio habilitado. Cada transcripción requerirá confirmación antes de crear el análisis. /hq_audio_off desactiva audio.');return send(200,{ok:true});}
-          if(input==='/hq_audio_off'){await hq.command({action:'telegramSettings',enabled:settings.chatEnabled===true,voice:false});await reply('Audio desactivado.');return send(200,{ok:true});}
+          if(input==='/hq_audio_confirmar'){await executeHQCommand({action:'telegramSettings',enabled:true,voice:true});await reply('Audio habilitado. Cada transcripción requerirá confirmación antes de crear el análisis. /hq_audio_off desactiva audio.');return send(200,{ok:true});}
+          if(input==='/hq_audio_off'){await executeHQCommand({action:'telegramSettings',enabled:settings.chatEnabled===true,voice:false});await reply('Audio desactivado.');return send(200,{ok:true});}
           if(input==='/hq_estado'){const jobs=state.jobs.filter(j=>j.origin==='telegram').slice(0,6);await reply('🦎 Tuki · Estado\n'+(jobs.map(j=>privacyText(j.title,130)+' · '+({pending:'en cola',work:'trabajando',wait:'por autorizar',done:'completada',error:'error',denied:'rechazada'}[j.status]||j.status)).join('\n')||'Sin tareas de Telegram.'));return send(200,{ok:true});}
           if(settings.chatEnabled&&(input||m.voice)){
             if(input.startsWith('/')){await reply('Comandos: /hq_estado, /hq_audio, /hq_audio_off, /hq_importar. También puedes escribir una instrucción sin comandos.');return send(200,{ok:true});}
@@ -287,7 +288,7 @@ export function makeServer(store,config){
             if(m.voice&&(!settings.voiceEnabled||m.voice.file_size>1500000||m.voice.duration>120)){await reply('Activa /hq_audio para notas de voz de hasta 120 segundos y 1,5 MB.');return send(200,{ok:true});}
             try{
               const messageId=String(m.message_id||'');if(!/^\d{1,20}$/.test(messageId))return send(200,{ok:true});
-              const job=await hq.command(m.voice?{action:'voice',fileId:m.voice.file_id,messageId}:{action:'create',agent:'TukiAuto',target:'auto',title:input,mode:'auto',origin:'telegram',messageId});
+              const job=await executeHQCommand(m.voice?{action:'voice',fileId:m.voice.file_id,messageId}:{action:'create',agent:'TukiAuto',target:'auto',title:input,mode:'auto',origin:'telegram',messageId});
               if(!job.duplicate)await reply(m.voice?'🦎 Audio recibido. Te enviaré la transcripción para confirmar.':'🦎 Instrucción recibida. Coordinaré a los agentes y te enviaré el informe. /hq_estado para consultar.');
             }catch{await reply('No pude registrar la tarea. Revisa la cola en HQ o vuelve a intentarlo.');}
             return send(200,{ok:true});
@@ -335,7 +336,7 @@ export function makeServer(store,config){
         }if(b?.action==='telegramSetup'){
           if(!hqTelegram)return send(503,{error:'Telegram no está configurado.'});
           try{await tg('setWebhook',{url:config.origin+'/api/telegram/webhook',secret_token:config.telegramSecret,allowed_updates:['message','callback_query']});await tg('sendMessage',{chat_id:config.telegramOwnerId,text:'🦎 Tuki HQ: notificaciones y decisiones remotas conectadas.'});}catch{return send(503,{error:'No se pudo conectar Telegram. Abre el chat del bot y pulsa Iniciar.'});}return send(200,{ok:true});
-        }if(b?.action==='create'&&b.mode==='ai'&&!(config.aiEnabled&&config.apiKey))return send(503,{error:'Gemini no está configurado en Central.'});if(b?.action==='create'&&b.mode==='ollama'&&!config.hqOllamaModel)return send(503,{error:'Ollama local no está configurado.'});return send(200,await hq.command(b));}
+        }if(b?.action==='create'&&b.mode==='ai'&&!(config.aiEnabled&&config.apiKey))return send(503,{error:'Gemini no está configurado en Central.'});if(b?.action==='create'&&b.mode==='ollama'&&!config.hqOllamaModel)return send(503,{error:'Ollama local no está configurado.'});return send(200,await executeHQCommand(b));}
         return send(200,{...await hq.read(),aiReady:!!(config.aiEnabled&&config.apiKey),ollamaReady:!!config.hqOllamaModel,telegramReady:hqTelegram});
       }
       if(p==='/api/service-portal'&&req.method==='GET'){
@@ -702,7 +703,13 @@ export function makeServer(store,config){
       send(expected?400:503,{error:expected?e.message:'No se pudo completar la operación. No repitas una venta nueva: reintenta el mismo formulario o revisa el historial.'});
     }
   });
-  if(config.hqWorker!==false){const timer=setInterval(()=>hq.tick().catch(()=>{}),5000);timer.unref();server.once('close',()=>clearInterval(timer));}
+  const hqWorker=config.hqWorker===false?null:scheduleHQWorker(()=>hq.tick());
+  server.once('close',()=>hqWorker?.stop());
+  async function executeHQCommand(input){
+    const result=await hq.command(input);
+    if(['create','voice','approve','deny','retry'].includes(input.action))hqWorker?.wake();
+    return result;
+  }
   return server;
 }
 export async function start(){
