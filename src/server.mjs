@@ -64,6 +64,7 @@ export function makeServer(store,config){
     aiBusy=true;try{if(!await store.reserveAI(config.aiLimit||20))throw Error('Se alcanzó el límite diario de Gemini (AI_DAILY_LIMIT).');return await fn();}finally{aiBusy=false;}
   };
   const hq=createHQ(store,{
+    autoAudit:!config.demo&&config.hqWorker!==false,
     snapshot:async title=>{
       const s=await store.read(),view=catalogReview(publicConnections(s.providers,s.settings?.integrations||{},config,true),s.catalogDispatch,config);
       const norm=x=>String(x||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
