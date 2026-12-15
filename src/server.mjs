@@ -27,6 +27,7 @@ import { catalogError, integrationFor, providerBalance, publicConnections, recor
 import { createCatalogSchedulerAuth } from './catalog-scheduler-auth.mjs';
 import {issueTecnoReader,revokeTecnoReader,receiveTecnoReader,tecnoReaderStatus,tecnoReaderAuth} from './tecno-local.mjs';
 import { catalogReview,requestCatalogReview } from './catalog-review.mjs';
+import { sellerPortal } from './seller-portal.mjs';
 import { runCatalogScheduler } from './catalog-scheduler.mjs';
 import { BROWSER_COLLECTOR_AUDIENCE, validateBrowserBatch, recordBrowserBatch } from './browser-collector.mjs';
 import { catalogObservations } from './offer-availability.mjs';
@@ -231,7 +232,11 @@ export function makeServer(store,config){
       const admin=isAdmin(me),forbid=()=>send(403,{error:'Esta acción solo la puede hacer el administrador.'});
       if(p==='/api/logout'&&mutation){res.setHeader('Set-Cookie',auth.logout());return send(200,{ok:true});}
       // Los vendedores solo pueden usar estas rutas; el resto es del usuario madre.
-      if(!admin&&!['/api/state','/api/report','/api/binance','/api/operation','/api/config','/api/accounts/save','/api/accounts/secret','/api/password'].includes(p))return forbid();
+      if(!admin&&!['/api/state','/api/report','/api/binance','/api/operation','/api/config','/api/accounts/save','/api/accounts/secret','/api/password','/api/service-portal'].includes(p))return forbid();
+      if(p==='/api/service-portal'&&req.method==='GET'){
+        const {providers,integrations}=await store.readSellerPortal();
+        return send(200,sellerPortal(providers,integrations,config));
+      }
       if(p==='/api/catalog-review'&&req.method==='GET'){
         const s=await store.read();
         return send(200,{...catalogReview(publicConnections(s.providers,s.settings?.integrations||{},config,true),s.catalogDispatch,config),tecnoReader:tecnoReaderStatus(s.tecnoLocalReader),tiendaReader:tecnoReaderStatus(s.tiendaLocalReader)});

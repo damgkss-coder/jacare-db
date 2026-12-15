@@ -116,6 +116,24 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   vm.runInContext(`state.me={id:'u1',name:'Ana',role:'seller'};summary={seller:true,mine:{sales:2,incomeUSDT:'10.000000',costUSDT:'7.000000',profitUSDT:'3.000000',profitBOB:'39.000000',lastSaleAt:null}};page='overview';render();`,context);
   assert.equal(document.querySelectorAll('nav button').length,4);assert.ok(!document.querySelector('nav').textContent.includes('Usuarios'));assert.ok(!document.querySelector('nav').textContent.includes('Capital'));
   assert.ok(document.querySelector('main').textContent.includes('Tus ventas'));assert.equal(document.querySelector('#ai-toggle').hidden,true);
+  assert.deepEqual([...document.querySelectorAll('nav button')].map(n=>n.textContent),['Mi resumen','Mis ventas','Mis cuentas','Portal de servicios']);
+  assert.match(document.querySelector('.brand').textContent,/JACARE «Ana»/);
+  vm.runInContext(`portalData={updatedAt:new Date().toISOString(),rows:[
+    {product:'Netflix Perfil',type:'Perfil',price:null,status:'available',quantity:2},
+    {product:'Disney <img src=x>',type:'Cuenta completa',price:null,status:'unknown',quantity:null}
+  ]};page='portal';render();`,context);
+  assert.deepEqual([...document.querySelectorAll('#portal-results th')].map(n=>n.textContent),['Producto','Precio','Stock']);
+  assert.equal(document.querySelector('#portal-results img'),null);
+  assert.match(document.querySelector('#portal-results').textContent,/Disponible · 2 uds/);
+  assert.match(document.querySelector('#portal-results').textContent,/Por definir/);
+  assert.ok(document.querySelector('[data-action="portal-refresh"]'));
+  const portalSearch=document.querySelector('#portal-query');
+  portalSearch.value='disney';portalSearch.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.equal(document.querySelectorAll('#portal-results tbody tr').length,1);
+  assert.match(document.querySelector('#portal-results').textContent,/Disney/);
+  const portalTypeSelect=document.querySelector('#portal-type');
+  portalTypeSelect.value='Perfil';portalTypeSelect.dispatchEvent(new window.Event('change',{bubbles:true}));
+  assert.match(document.querySelector('#portal-results').textContent,/No hay servicios/);
   vm.runInContext(`page='sales';render();`,context);assert.equal(document.querySelector('[data-action="inventory-new"]'),null);assert.equal(document.querySelector('[data-action="reverse"]'),null);assert.equal(document.querySelector('#sale-user'),null);
   vm.runInContext(`delete state.me;summary=${JSON.stringify(r)};page='overview';render();`,context);
   for(const call of ['saleForm()','moneyForm("transfer")','moneyForm("deposit")','financeForm("loan_receive")','financeForm("salary")','providerForm("tecno")','offerForm("seed-0")']){vm.runInContext(call,context);assert.equal(dialog.open,true);assert.ok(document.querySelector('#modal form'));assert.ok(document.querySelector('#modal button.primary'));}
