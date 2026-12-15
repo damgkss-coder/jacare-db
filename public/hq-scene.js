@@ -24,7 +24,7 @@ window.hqScene=(()=>{
   }
   const paint=(pts,col,stroke)=>{ctx.beginPath();pts.forEach((p,i)=>{const [x,y]=project(p);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.closePath();ctx.fillStyle=col;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=.7;ctx.stroke();}};
   paint([[0,0,-.15],[12,0,-.15],[12,7.3,-.15],[0,7.3,-.15]],'#15222a');
-  box(0,0,-.24,12,7.3,.24,'#34464b');
+  paint([[0,7.3,-.24],[12,7.3,-.24],[12,7.3,0],[0,7.3,0]],'#233238');paint([[12,0,-.24],[12,7.3,-.24],[12,7.3,0],[12,0,0]],'#1e2c33');
   for(let x=0;x<12;x++)for(let y=0;y<7;y++)paint([[x,y,.005],[x+1,y,.005],[x+1,y+1,.005],[x,y+1,.005]],(x+y)%2?'#34464b':'#3b4f52','#45575b');
   // Low partitions keep all eight stations visible even when rotating.
   box(0,0,0,12,.13,.72,'#62747a');box(0,0,0,.13,7.3,.72,'#62747a');
