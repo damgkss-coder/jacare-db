@@ -19,3 +19,12 @@ test('AI failures are visible and require manual retry',async()=>{
 test('denied work never runs',async()=>{
  const hq=setup();const {id}=await hq.command({action:'create',title:'Netflix',agent:'Atlas',approval:true});await hq.command({action:'deny',id});await hq.tick();assert.equal((await hq.read()).jobs[0].status,'denied');
 });
+
+test('agent memory is saved separately and restored from store on subsequent tasks',async()=>{
+ const state={};const store={read:async()=>structuredClone(state),change:async(a,r,fn)=>fn(state)};
+ let received;const hq=createHQ(store,{snapshot:async()=>facts,askAI:async(a,t,f,p,m)=>{received=m;return 'Gemini result';}});
+ await hq.command({action:'create',title:'Netflix',agent:'Atlas'});await hq.tick();
+ const restarted=createHQ(store,{snapshot:async()=>facts,askAI:async(a,t,f,p,m)=>{received=m;return 'Gemini result';}});
+ await restarted.command({action:'create',title:'Netflix',agent:'Atlas',mode:'ai'});await restarted.tick();
+ assert.equal(received.count,1);const m=(await restarted.read()).memory.Atlas;assert.equal(m.count,2);assert.match(m.lastText,/Gemini result/);
+});
