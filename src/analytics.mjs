@@ -1,7 +1,7 @@
 import {financialReport} from './finance.mjs';
 import { capital,decimal } from './ledger.mjs';
 function signed(s){const text=String(s);return BigInt(text.replace('.',''));}
-export function report(state,operations,month=''){
+export function report(state,operations,month='',budgetSalaryMicros=0n){
   const rows=operations.filter(o=>!o.pricePending&&(!month||o.date.slice(0,7)===month));
   let income=0n,cost=0n,fees=0n,profit=0n,profitBOB=0n;
   const providers=Object.create(null),clients=Object.create(null),months=Object.create(null);
@@ -18,7 +18,7 @@ export function report(state,operations,month=''){
     months[m].income+=signed(o.incomeUSDT||'0.000000');months[m].cost+=signed(o.accountingCostUSDT??o.costUSDT??'0.000000')+signed(o.feeUSDT||'0.000000');if(o.loanSettlementBOB!=null)months[m].cost-=signed(o.profitUSDT);months[m].profit+=signed(o.profitUSDT);
   }
   const convert=groups=>Object.entries(groups).map(([name,x])=>({name,sales:x.sales,profitUSDT:decimal(x.profit)})).sort((a,b)=>Number(b.profitUSDT)-Number(a.profitUSDT));
-  return {finance:financialReport(state,operations),...capital(state,state.settings.rate),incomeUSDT:decimal(income),costUSDT:decimal(cost),feesUSDT:decimal(fees),profitUSDT:decimal(profit),profitBOB:decimal(profitBOB),saleCount:rows.filter(o=>o.type==='sale').length-rows.filter(o=>o.type==='reversal'&&o.originalType==='sale').length,providers:convert(providers),clients:convert(clients),months:Object.entries(months).sort(([a],[b])=>a.localeCompare(b)).map(([month,x])=>({month,income:decimal(x.income),cost:decimal(x.cost),profit:decimal(x.profit)}))};
+  return {finance:financialReport(state,operations,budgetSalaryMicros),...capital(state,state.settings.rate),incomeUSDT:decimal(income),costUSDT:decimal(cost),feesUSDT:decimal(fees),profitUSDT:decimal(profit),profitBOB:decimal(profitBOB),saleCount:rows.filter(o=>o.type==='sale').length-rows.filter(o=>o.type==='reversal'&&o.originalType==='sale').length,providers:convert(providers),clients:convert(clients),months:Object.entries(months).sort(([a],[b])=>a.localeCompare(b)).map(([month,x])=>({month,income:decimal(x.income),cost:decimal(x.cost),profit:decimal(x.profit)}))};
 }
 export function csv(operations){
   const cell=v=>'"'+String(v??'').replace(/^[=+\-@\t\r]/,"'$&").replaceAll('"','""')+'"';

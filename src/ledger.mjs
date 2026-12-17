@@ -249,7 +249,7 @@ export function applyOperation(original, command, meta) {
     }
   } else if (command.type === 'salary') {
     if(!state.financeBaseline)throw Error('Inicia primero la asesoría desde tus saldos actuales.');
-    const r=financialReport(state,state.operations),w=wallet(state,command.walletId),amount=positive(command.amount);
+    const r=financialReport(state,state.operations,meta.budgetSalaryMicros??0n),w=wallet(state,command.walletId),amount=positive(command.amount);
     if(w.currency!=='BOB'||w.providerId)throw Error('Registra el retiro personal desde tu banco en BOB.');
     if((state.loans||[]).some(l=>units(l.outstanding)>0n))throw Error('Liquida primero las deudas pendientes para liberar retiros personales.');
     if(amount>units(r.salaryAvailableBOB))throw Error('El retiro supera el sueldo reservado disponible.');

@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import {randomUUID} from 'node:crypto';
+import test from 'node:test';
+import {PGlite} from '@electric-sql/pglite';
+import {makeServer} from '../src/server.mjs';
+import {MemoryStore,Store,today} from '../src/store.mjs';
+
+const pass='administrador-ficticio-para-presupuesto',sellerPass='vendedor-ficticio-para-presupuesto';
+const path='/api/finance-budget',op='/api/operation';
+const actor={id:'admin',name:'Piero',role:'admin'};
+async function boot(store){
+  const reserve=http.createServer();
+  await new Promise(resolve=>reserve.listen(0,'127.0.0.1',resolve));
+  const {port}=reserve.address(),origin='http://127.0.0.1:'+port;
+  const app=makeServer(store,{origin,password:pass,secret:'presupuesto-ficticio-de-32-caracteres-o-mas',hqWorker:false});
+  await new Promise(resolve=>reserve.close(resolve));
+  await new Promise((resolve,reject)=>{app.once('error',reject);app.listen(port,'127.0.0.1',resolve);});
+  return {
+    async close(){await new Promise(resolve=>app.close(resolve));},
+    async login(username,password){
+      let cookie='';
+      async function call(url,body,headers={}){
+        const r=await fetch(origin+url,{method:body===undefined?'GET':'POST',headers:{Cookie:cookie,Origin:origin,
+          'X-Jacare-Request':'1','Content-Type':'application/json',...headers},...(body===undefined?{}:{body:JSON.stringify(body)})});
+        return {status:r.status,data:await r.json(),cookie:r.headers.get('set-cookie')};
+      }
+      if(username){
+        const r=await call('/api/login',{username,password});
+        assert.equal(r.status,200);cookie=r.cookie.split(';')[0];
+      }
+      return call;
+    },
+  };
+}
+async function seedBusiness(store){
+  await store.operation({type:'deposit',walletId:'bank',amount:'800',rate:'13',note:'Fondo ficticio'},'budget-test-opening',actor);
+  await store.operation({type:'finance_baseline',rate:'13'},'budget-test-baseline',actor);
+  await store.operation({type:'sale',providerId:'gudfy',destinationId:'bank',cost:'40.50',costCurrency:'BOB',received:'500',
+    rate:'13',product:'Suscripción de prueba',client:{name:'Cliente ficticio',phone:''},historical:true,saleDate:today()},'budget-test-sale',actor);
+}
+const salary=(key,amount)=>({key,command:{type:'salary',walletId:'bank',amount,rate:'13',note:'Sueldo ficticio'}});
+const manual=(category,amountBs,purpose='Retiro planificado de ejemplo')=>({id:randomUUID(),category,amountBs,purpose,date:today()});
+
+test('Retiros de presupuesto privados, idempotentes, sin mover caja y con saldo previsto negativo permitido',async()=>{
+  const store=new MemoryStore(),app=await boot(store);
+  try{
+    await seedBusiness(store);
+    const admin=await app.login('admin',pass),anon=await app.login();
+    const initial=(await admin(path)).data;
+    assert.equal(initial.budget.salary.allocatedBs,183.8);
+    assert.equal(initial.budget.guarantees.allocatedBs,91.9);
+    assert.equal(initial.budget.marketing.allocatedBs,45.95);
+    assert.equal(initial.salaryCashAvailableBs,183.8);
+    assert.equal((await anon(path)).status,401);
+    assert.equal((await admin('/api/users/save',{name:'Patrick',username:'patrick',password:sellerPass})).status,200);
+    const seller=await app.login('patrick',sellerPass);
+    const input=manual('salary','40,00','Sueldo anotado en el plan');
+    assert.equal((await seller(path)).status,403);assert.equal((await seller(path,input)).status,403);
+    assert.equal((await admin(path,input,{Origin:'https://otro.example'})).status,403);
+    assert.equal((await admin(op,salary('cash-before-manual','30'))).status,200);
+    const before=await store.read();
+    const [a,b]=await Promise.all([admin(path,input),admin(path,input)]);
+    assert.equal(a.status,200);assert.deepEqual(a.data,b.data);
+    assert.equal(a.data.withdrawal.source,'budget');assert.equal(a.data.withdrawal.amountBs,40);
+    assert.equal((await admin(path,{...input,amountBs:50})).status,409);
+    assert.equal((await admin(path,manual('guarantees',100,'Garantía de ejemplo'))).status,200);
+    assert.equal((await admin(path,manual('marketing','60.00','Anuncio de ejemplo'))).status,200);
+    for(const invalid of [
+      manual('expansion',5),manual('marketing',0),manual('marketing','12.345'),manual('marketing',-5),
+      {...manual('marketing',5),date:'2026-02-30'},{...manual('marketing',5),date:'2099-12-31'},
+      manual('marketing',5,'  '),{...manual('marketing',5),walletId:'bank'},
+    ])assert.equal((await admin(path,invalid)).status,400,JSON.stringify(invalid));
+    assert.deepEqual(await store.read(),before,'el presupuesto no cambia operaciones, inventario ni saldos');
+
+    const tracked=(await admin(path)).data;
+    assert.deepEqual(tracked.budget.salary,{allocatedBs:183.8,withdrawnBs:70,availableBs:113.8,cashWithdrawnBs:30,manualWithdrawnBs:40});
+    assert.equal(tracked.budget.guarantees.availableBs,-8.1);assert.equal(tracked.budget.marketing.availableBs,-14.05);
+    assert.equal(tracked.withdrawals.length,4);
+    assert.equal(tracked.withdrawals.filter(o=>o.source==='cash').length,1);
+    assert.equal(tracked.salaryCashAvailableBs,113.8);
+    const finance=(await admin('/api/report')).data.finance;
+    assert.equal(finance.salaryAvailableBOB,'113.800000');
+    assert.equal(finance.salaryWithdrawnBOB,'30.000000');
+    assert.equal(finance.manualSalaryWithdrawnBOB,'40.000000');
+    assert.equal(finance.projectedExpansionBOB,'137.850000');
+    assert.equal(finance.projectedSalaryBOB,'183.800000');
+    // Un registro presupuestario no reduce el beneficio real otra vez.
+    assert.equal(finance.profitBOB,'459.500000');
+    const tooMuch=await admin(op,salary('cash-would-overspend','120'));
+    assert.equal(tooMuch.status,400);
+    assert.deepEqual(await store.read(),before);
+    assert.equal((await admin(op,salary('cash-exact-remaining','113.80'))).status,200);
+    assert.equal((await admin(path)).data.salaryCashAvailableBs,0);
+  }finally{await app.close();}
+});
+
+test('PostgreSQL conserva el registro, no duplica sueldo previamente pagado y protege el retiro real',async()=>{
+  const db=new PGlite();await db.waitReady;
+  const query=async(sql,args)=>!args&&sql.includes('CREATE TABLE')?{rows:await db.exec(sql)}:db.query(sql,args);
+  const pool={query,connect:async()=>({query,release(){}})};
+  const store=new Store(pool);await store.init();await seedBusiness(store);
+  let app=await boot(store);
+  try{
+    const admin=await app.login('admin',pass);
+    assert.equal((await admin(op,salary('cash-postgres-before-manual','20'))).status,200);
+    const withdrawal=manual('salary','150.50','Sueldo de ejemplo');
+    const row=await admin(path,withdrawal);assert.equal(row.status,200);
+    assert.deepEqual((await admin(path,withdrawal)).data,row.data);
+    assert.equal((await query('SELECT count(*)::int AS n FROM finance_budget_withdrawals')).rows[0].n,1);
+    assert.equal((await query("SELECT count(*)::int AS n FROM audit WHERE action='finance-budget:withdrawal'")).rows[0].n,1);
+    assert.equal((await query("SELECT count(*)::int AS n FROM operations WHERE data->>'type'='salary'")).rows[0].n,1);
+    await app.close();app=await boot(new Store(pool));
+    const reopened=await app.login('admin',pass);
+    const read=await reopened(path);
+    assert.equal(read.status,200);
+    assert.deepEqual(read.data.budget.salary,{allocatedBs:183.8,withdrawnBs:170.5,availableBs:13.3,cashWithdrawnBs:20,manualWithdrawnBs:150.5});
+    const old=await reopened(op,salary('cash-postgres-before-manual','20'));
+    assert.equal(old.status,200);assert.equal(old.data.duplicate,true,'un reintento de un retiro real válido no se vuelve a debitar');
+    assert.equal((await reopened(op,salary('cash-postgres-rejected','15'))).status,400);
+    assert.equal((await query("SELECT count(*)::int AS n FROM operations WHERE data->>'type'='salary'")).rows[0].n,1);
+  }finally{await app.close();await db.close();}
+});
+
+test('Los retiros previos al punto de partida siguen en el historial, fuera del saldo del período',async()=>{
+  const store=new MemoryStore(),app=await boot(store);
+  try{
+    const admin=await app.login('admin',pass);
+    const previous=manual('salary',75,'Retiro de un período anterior');
+    assert.equal((await admin(path,previous)).status,200);
+    await new Promise(resolve=>setTimeout(resolve,5));
+    await seedBusiness(store);
+    const current=manual('salary',15,'Retiro del período actual');
+    assert.equal((await admin(path,current)).status,200);
+    const view=(await admin(path)).data;
+    assert.equal(view.withdrawals.find(x=>x.id===previous.id).countsTowardBudget,false);
+    assert.equal(view.withdrawals.find(x=>x.id===current.id).countsTowardBudget,true);
+    assert.equal(view.budget.salary.withdrawnBs,15);
+    assert.equal(view.budget.salary.availableBs,168.8);
+    assert.equal(view.salaryCashAvailableBs,168.8);
+    assert.equal((await admin('/api/report')).data.finance.salaryAvailableBOB,'168.800000');
+    assert.equal((await admin(op,salary('cash-allowed-current-window',160))).status,200);
+  }finally{await app.close();}
+});

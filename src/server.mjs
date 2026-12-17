@@ -13,6 +13,7 @@ import { createAuth } from './auth.mjs';
 import { Store, today } from './store.mjs';
 import { configure,label } from './config.mjs';
 import { importOffers,MAX_BULK_OFFERS } from './offer-import.mjs';
+import { FINANCE_BUDGET_PATH,financeBudgetApi } from './finance-budget.mjs';
 import { report,csv,userSummaries } from './analytics.mjs';
 import { ADMIN_ID,publicUser,normalizeUsername,checkPassword,hashPassword,verifyPassword } from './users.mjs';
 import { isAdmin,scopeState,canSeeAccount,operationsOf } from './scope.mjs';
@@ -431,6 +432,7 @@ export function makeServer(store,config){
         const b=await body(),s=await store.read(admin?null:me.id),a=s.accounts?.find(a=>a.id===b.id&&!a.archived&&!a.cancelled);
         if(!a||!canSeeAccount(me,a))throw Error('Cuenta no disponible.');return send(200,unseal(a,config.secret));
       }
+      if(p===FINANCE_BUDGET_PATH)return await financeBudgetApi({store,actor:me,method:req.method,body,send,today});
       if(p==='/api/report'&&req.method==='GET'){
         const month=url.searchParams.get('month')||'';if(month&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw Error('Mes inválido.');
         if(!admin){
@@ -440,7 +442,7 @@ export function makeServer(store,config){
         }
         const backup=await store.backup(),rows=backup.operations;
         if(url.searchParams.get('format')==='csv'){res.setHeader('Content-Disposition','attachment; filename="jacare-reporte.csv"');return send(200,csv(rows.filter(o=>!month||o.date.slice(0,7)===month)),'text/csv; charset=utf-8');}
-        return send(200,report(backup.state,rows,month));
+        return send(200,report(backup.state,rows,month,await store.readBudgetSalaryMicros(backup.state.financeBaseline?.date)));
       }
       if(p==='/api/operation'&&mutation){
         if(!admin)return send(403,{error:'Usá Mis ventas para registrar sin mover saldos.'});
