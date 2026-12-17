@@ -13,7 +13,7 @@ async function financeUi(){
   const state={...await new MemoryStore().read(),me:{id:'admin',role:'admin',name:'Piero'}};
   const totals=report(state,[]);totals.finance.projectedExpansionBOB='137.85';
   const context=vm.createContext({document,window,console,Intl,Date,URL,AbortSignal,crypto,FormData,setTimeout:()=>0,clearTimeout(){},setInterval:()=>0,
-    sessionStorage:{getItem:()=>null},fetch:async()=>({ok:false,status:401,json:async()=>({error:'Inicia sesión'})}),fixture:state,totals});
+    sessionStorage:{getItem:()=>null},fetch:async(url)=>url.endsWith('/binance')?({ok:true,status:200,json:async()=>({rate:'11.98',checkedAt:new Date().toISOString(),stale:false})}):({ok:false,status:401,json:async()=>({error:'Inicia sesión'})}),fixture:state,totals});
   const modal=document.querySelector('#modal');modal.showModal=()=>modal.open=true;modal.close=()=>modal.open=false;
   Object.defineProperty(window.HTMLSelectElement.prototype,'value',{configurable:true,
     get(){return [...this.options].find(o=>o.hasAttribute('selected'))?.value??this.options[0]?.value??'';},
@@ -44,21 +44,44 @@ test('Asesoría: retiro de Bs25 deja Bs158,80 del sueldo previsto, y expansión 
   assert.match(form.textContent,/No mueve dinero/);
 });
 
-test('Recargar abre la billetera real del proveedor y muestra costo efectivo incluyendo comisión',async()=>{
+test('Comprar USDT separa banca móvil y Binance, y calcula la tasa de lo pagado',async()=>{
   const {document,context}=await financeUi();
-  vm.runInContext(`state.wallets=[{id:'bank',name:'Banco',currency:'BOB'},{id:'tecno',name:'Tecno',currency:'USDT',providerId:'tech'}];moneyForm('transfer','tecno')`,context);
+  vm.runInContext(`state.wallets=[{id:'bank',name:'Banco',currency:'BOB'},{id:'binance',name:'Binance',currency:'USDT'},{id:'tecno',name:'Tecno',currency:'USDT',providerId:'tech'}];moneyForm('transfer','','buy_usdt')`,context);
   const form=document.querySelector('#money-form');
-  assert.equal(form.dataset.type,'transfer');
-  assert.equal(form.querySelector('[name="destinationId"]').value,'tecno');
-  form.querySelector('[name="sourceId"]').value='bank';
+  assert.equal(form.dataset.intent,'buy_usdt');
+  assert.equal(form.querySelector('[name="destinationId"]').value,'binance');
+  assert.equal(form.querySelector('[name="sourceId"]').value,'bank');
   form.querySelector('[name="sent"]').value='357';
   form.querySelector('[name="received"]').value='30';
-  form.querySelector('[name="fee"]').value='6';
   vm.runInContext('moneyHelp()',context);
-  assert.match(form.querySelector('#money-help').textContent,/12,10 Bs\/USDT/);
+  assert.match(form.querySelector('#money-help').textContent,/11,90 Bs\/USDT/);
   assert.match(form.querySelector('#money-help').textContent,/tasa comercial no cambia/);
 });
 
+test('Recarga sale de Binance, informa la comisión incluida y no toca manual al llegar la referencia',async()=>{
+  const {document,context}=await financeUi();
+  vm.runInContext(`state.providers=[{id:'tech',name:'Tecno',paymentMode:'prepago',walletId:'tecno',chargePolicy:{mode:'prepaid',currency:'USDT'}},{id:'bol',name:'1Bolivias',chargePolicy:{mode:'direct',currency:'BOB'}}];
+    state.wallets=[{id:'bank',name:'Banco',currency:'BOB'},{id:'binance',name:'Binance',currency:'USDT'},{id:'tecno',name:'Tecno',currency:'USDT',providerId:'tech'},
+     {id:'bol-funds',name:'Saldo anterior',currency:'BOB',providerId:'bol'}];moneyForm('transfer','tecno','provider_recharge')`,context);
+  const form=document.querySelector('#money-form');
+  assert.equal(form.dataset.intent,'provider_recharge');
+  assert.equal(form.querySelector('[name="sourceId"]').value,'binance');
+  assert.equal(form.querySelector('[name="destinationId"]').value,'tecno');
+  assert.equal(form.querySelector('[name="fee"]'),null);
+  form.querySelector('[name="sent"]').value='30';
+  form.querySelector('[name="received"]').value='28.5';
+  form.querySelector('[name="rate"]').value='12.69';
+  vm.runInContext("binanceQuote={rate:'11.98',checkedAt:new Date().toISOString(),stale:false};renderMoneyQuote();moneyHelp()",context);
+  assert.match(form.querySelector('#money-help').textContent,/1,50 USDT \(5,00%\)/);
+  assert.match(form.querySelector('#money-quote').textContent,/11,98 Bs\/USDT/);
+  assert.equal(form.querySelector('[name="rate"]').value,'12.69');
+  assert.equal(form.querySelector('[data-action="money-quote-use"]').disabled,false);
+  vm.runInContext('binanceQuote.stale=true;renderMoneyQuote()',context);
+  assert.equal(form.querySelector('[data-action="money-quote-use"]').disabled,true);
+  vm.runInContext("modal.close();$('#modal-body').innerHTML='';moneyForm('transfer','bol-funds','provider_recharge')",context);
+  assert.equal(document.querySelector('#money-form'),null);
+  assert.match(document.querySelector('#toast').textContent,/no se recarga/);
+});
 test('Historial separa costo confirmado de recarga BOB de transferencia entre USDT',async()=>{
   const {context}=await financeUi();
   const result=vm.runInContext(`state.wallets=[{id:'tecno',name:'Tecno',currency:'USDT',providerId:'t'},{id:'sky',name:'Sky',currency:'USDT',providerId:'s'}];

@@ -1,6 +1,7 @@
 import {purchaseInventory,prepareProfileSale,inventoryTotal} from './inventory.mjs';
 import {financialReport} from './finance.mjs';
 import {addSaleAccount} from './account-model.mjs';
+import {validateDirectedTransfer,isDirectPurchaseProvider,directBobPurchaseWallet} from './provider-charge-policy.mjs';
 import {recordComboSale} from './combo-sale.mjs';
 // Motor financiero puro. Seis decimales, aritmética entera y salida serializable.
 // El repositorio debe ejecutarlo dentro de una transacción con bloqueo de filas.
@@ -51,7 +52,15 @@ function text(value, label) {
 // Reintentos con la misma clave no duplican cobros. El servidor añade fecha e ID.
 export function applyOperation(original, command, meta) {
   const key = text(meta.idempotencyKey, 'Clave de operación');
-  const fingerprint = JSON.stringify(command);
+  const directedTransfer=command.type==='transfer'&&command.intent!==undefined;
+  if(directedTransfer&&!['provider_recharge','buy_usdt'].includes(command.intent))throw Error('Tipo de transferencia no admitido.');
+  const includedFee=()=>units(command.fee==null||command.fee===''?'0':command.fee);
+  // Las rutas explícitas son reintentables aunque el navegador reorganice campos o normalice decimales.
+  const fingerprint=JSON.stringify(directedTransfer?{
+    type:'transfer',intent:command.intent,sourceId:command.sourceId,destinationId:command.destinationId,
+    sent:decimal(positive(command.sent)),received:decimal(positive(command.received)),fee:decimal(includedFee()),
+    rate:decimal(positive(command.rate)),commissionNote:String(command.commissionNote||'').slice(0,500),
+  }:command);
   const previous = original.operations.find(op => op.idempotencyKey === key);
   if (previous) {
     if (previous.fingerprint !== fingerprint) throw Error('La clave ya corresponde a otra operación.');
@@ -98,12 +107,16 @@ export function applyOperation(original, command, meta) {
     if(historical){op.recordedAt=op.date;op.date=saleDate+'T12:00:00.000Z';}
     const p = state.providers.find(p => p.id === command.providerId && !p.archived);
     if (!p) throw Error('Distribuidor no disponible.');
-    if (!historical&&!profile&&!['prepago', 'directo_binance'].includes(p.paymentMode)) throw Error('Configura la regla de pago del proveedor.');
-    const source = historical||profile?{currency:command.costCurrency||'USDT'}:wallet(state, p.walletId), destination = pricePending?null:wallet(state, command.destinationId);
+    const directBob=!historical&&!profile&&isDirectPurchaseProvider(p);
+    if (!historical&&!profile&&!directBob&&!['prepago', 'directo_binance'].includes(p.paymentMode)) throw Error('Configura la regla de pago del proveedor.');
+    const source=historical||profile?{currency:command.costCurrency||'USDT'}:
+      directBob?directBobPurchaseWallet(state,p,command.directProviderPayment,command.costCurrency):wallet(state,p.walletId);
+    const destination=pricePending?null:wallet(state,command.destinationId);
+    if(directBob)op.providerPaymentMode='direct_bob';
     if(!historical&&source.id==='loan-petty')throw Error('Pasa primero el dinero de caja chica a Binance.');
     if(historical&&!['BOB','USDT'].includes(source.currency))throw Error('Moneda de compra inválida.');
-    if (!historical && !profile && p.paymentMode === 'prepago' && (!['CREDIT','BOB','USDT'].includes(source.currency) || source.providerId !== p.id)) throw Error('El proveedor requiere su propia cuenta de saldo.');
-    if (!historical && !profile && p.paymentMode === 'directo_binance' && source.currency !== 'USDT') throw Error('El pago directo requiere una billetera USDT.');
+    if (!historical && !profile && !directBob && p.paymentMode === 'prepago' && (!['CREDIT','BOB','USDT'].includes(source.currency) || source.providerId !== p.id)) throw Error('El proveedor requiere su propia cuenta de saldo.');
+    if (!historical && !profile && !directBob && p.paymentMode === 'directo_binance' && source.currency !== 'USDT') throw Error('El pago directo requiere una billetera USDT.');
     if(destination?.id==='loan-petty')throw Error('Repón la caja chica desde Capital, no mediante el cobro de una venta.');
     if (destination&&!['BOB', 'USDT'].includes(destination.currency)) throw Error('El cobro debe recibirse en BOB o USDT.');
     const quantity=Number(command.quantity??1);
@@ -254,6 +267,32 @@ export function applyOperation(original, command, meta) {
     if((state.loans||[]).some(l=>units(l.outstanding)>0n))throw Error('Liquida primero las deudas pendientes para liberar retiros personales.');
     if(amount>units(r.salaryAvailableBOB))throw Error('El retiro supera el sueldo reservado disponible.');
     const basis=debit(w,amount,rate);entry(w,-amount,-basis);op.salaryBOB=decimal(amount);op.note=text(command.note||'Retiro personal','Motivo');
+  } else if (directedTransfer) {
+    const source=wallet(state,command.sourceId),destination=wallet(state,command.destinationId);
+    validateDirectedTransfer(state,command.intent,source,destination);
+    const sent=positive(command.sent),received=positive(command.received),declaredFee=includedFee();
+    let costUSDT,receivedUSDT,feeUSDT=0n,fee=declaredFee;
+    if(command.intent==='provider_recharge'){
+      if(received>sent)throw Error('El importe recibido por el distribuidor no puede superar el total enviado.');
+      fee=sent-received;
+      if(declaredFee>fee)throw Error('La comisión indicada supera la diferencia entre el envío y el importe recibido.');
+      costUSDT=debit(source,sent,rate);
+      receivedUSDT=received;
+      feeUSDT=fee;
+    }else{
+      if(declaredFee>=sent)throw Error('La comisión incluida debe ser menor que el total debitado.');
+      const actualRate=divide(sent*SCALE,received);
+      if(actualRate<=0n)throw Error('Los importes no producen un tipo de cambio válido.');
+      debit(source,sent,actualRate);
+      // La tasa efectiva incluye todos los Bs realmente debitados. No fabrica ganancia por redondeo.
+      costUSDT=receivedUSDT=received;
+      op.rate=op.transferRate=decimal(actualRate);
+    }
+    credit(destination,received,receivedUSDT);
+    entry(source,-sent,-costUSDT);entry(destination,received,receivedUSDT);
+    Object.assign(op,{intent:command.intent,feeIncluded:true,sent:decimal(sent),received:decimal(received),
+      fee:decimal(fee),feeCurrency:source.currency,feeUSDT:decimal(feeUSDT),exchangeDifferenceUSDT:'0.000000',
+      profitUSDT:decimal(receivedUSDT-costUSDT),commissionNote:String(command.commissionNote||'').slice(0,500)});
   } else if (command.type === 'transfer') {
     const source = wallet(state, command.sourceId), destination = wallet(state, command.destinationId);
     if(source.id==='loan-petty'||destination.id==='loan-petty')throw Error('Usa Prestar capital o Devolver capital para mover la caja chica.');

@@ -1,9 +1,10 @@
 import {prepareProfileSale,validDate} from './inventory.mjs';
+import {isDirectPurchaseProvider,directBobPurchaseWallet} from './provider-charge-policy.mjs';
 
 export function recordComboSale(state,command,op,h){
  const {units,decimal,rate,positive,wallet,debit,credit,entry,valueUSDT,divide,text,today}=h;
  const fields=new Set(['type','product','client','destinationId','historical','saleDate','rate','received','fee','items']);
- const itemFields=new Set(['inventoryId','slotNumber','expiresAt','product','providerId','serviceType','cost','costCurrency','costEvidence','costBOB','alreadyPaid']);
+ const itemFields=new Set(['inventoryId','slotNumber','expiresAt','product','providerId','serviceType','cost','costCurrency','costEvidence','costBOB','alreadyPaid','directProviderPayment']);
  if(Object.keys(command).some(k=>!fields.has(k))||Object.keys(command.client||{}).some(k=>!['name','phone'].includes(k)))throw Error('Campos de combo no admitidos.');
  const historical=command.historical===true,saleDate=historical?command.saleDate:today;
  if(!validDate(saleDate)||saleDate>today)throw Error('Fecha de venta inválida.');
@@ -27,13 +28,14 @@ export function recordComboSale(state,command,op,h){
    const p=state.providers.find(p=>p.id===item.providerId&&(!p.archived||profile));
    if(!p)throw Error('Selecciona un proveedor disponible.');
    const previous=item.alreadyPaid!==false;
-   const manualSource=historical||previous||profile;
-   if(!manualSource&&!['prepago','directo_binance'].includes(p.paymentMode))throw Error('Configura el pago del proveedor o indica que la compra ya fue pagada.');
-   const source=manualSource?{currency:item.costCurrency||'USDT'}:wallet(state,p.walletId);
+   const manualSource=historical||previous||profile,directBob=!manualSource&&isDirectPurchaseProvider(p);
+   if(!manualSource&&!directBob&&!['prepago','directo_binance'].includes(p.paymentMode))throw Error('Configura el pago del proveedor o indica que la compra ya fue pagada.');
+   const source=manualSource?{currency:item.costCurrency||'USDT'}:
+    directBob?directBobPurchaseWallet(state,p,item.directProviderPayment,item.costCurrency):wallet(state,p.walletId);
    if(manualSource&&!['BOB','USDT'].includes(source.currency))throw Error('Moneda de compra inválida.');
    if(source.id==='loan-petty')throw Error('Pasa primero el dinero de caja chica a Binance.');
-   if(!manualSource&&p.paymentMode==='prepago'&&(!['BOB','USDT'].includes(source.currency)||source.providerId!==p.id))throw Error('El proveedor requiere su propia cuenta de saldo en BOB o USDT.');
-   if(!manualSource&&p.paymentMode==='directo_binance'&&source.currency!=='USDT')throw Error('El pago directo requiere una billetera USDT.');
+   if(!manualSource&&!directBob&&p.paymentMode==='prepago'&&(!['BOB','USDT'].includes(source.currency)||source.providerId!==p.id))throw Error('El proveedor requiere su propia cuenta de saldo en BOB o USDT.');
+   if(!manualSource&&!directBob&&p.paymentMode==='directo_binance'&&source.currency!=='USDT')throw Error('El pago directo requiere una billetera USDT.');
    const expiry=item.expiresAt||'';
    if(expiry&&(!validDate(expiry)||expiry<saleDate))throw Error('Vencimiento inválido.');
    const amount=positive(item.cost),evidence=source.currency==='BOB'?'confirmed':item.costEvidence||'commercial';
@@ -47,7 +49,7 @@ export function recordComboSale(state,command,op,h){
    costUSDT+=usd; costBOB+=bob; commercialBOB+=commercial;
    return {number:index+1,product:text(item.product,'Producto'),providerId:p.id,serviceType:String(item.serviceType||'').slice(0,100),
     cost:d(amount),costCurrency:source.currency,costUSDT:d(usd),costBOB:d(bob),costEvidence:evidence,purchasedAt:profile?.batch.purchasedAt||saleDate,expiresAt:expiry,
-    ...(profile?{inventoryId:profile.batch.id,slotNumber:profile.slot.number}:{}),alreadyPaid:!!(previous||profile||historical)};
+    ...(profile?{inventoryId:profile.batch.id,slotNumber:profile.slot.number}:{}),...(directBob?{providerPaymentMode:'direct_bob'}:{}),alreadyPaid:!!(previous||profile||historical)};
   }catch(e){throw Error('Cuenta '+(index+1)+': '+e.message);}
  });
  const incomeUSDT=valueUSDT(destination,received,rate),feeUSDT=valueUSDT(destination,fee,rate);

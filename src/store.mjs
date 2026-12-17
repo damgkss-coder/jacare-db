@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { applyOperation,completeHistoricalSalePrice } from './ledger.mjs';
+import {providerWalletPolicyAllowsDebit} from './provider-charge-policy.mjs';
 import { resendResellerSale,isAssignableAccount,assignedAccountConflict,eligibleSupplierWallet } from './reseller-sales.mjs';
 import {budgetEntryInPeriod,repeatBudgetWithdrawal} from './finance-budget.mjs';
 export const seed = JSON.parse(await readFile(new URL('./seed.json',import.meta.url),'utf8'));
@@ -200,7 +201,9 @@ export class Store {
            AS a(id text,"providerId" text,"providerName" text) WHERE a.id=ANY($1::text[]))
         ELSE '[]'::jsonb END AS accounts
       FROM workspace AS w WHERE w.id=1`,[accountIds]);
-    return result||{providers:[],accounts:[]};
+    if(!result)return {providers:[],accounts:[]};
+    return {...result,providers:result.providers.map(p=>({...p,walletCurrency:
+      p.walletCurrency&&providerWalletPolicyAllowsDebit(result.providers,p,p.walletCurrency)?p.walletCurrency:null}))};
   }
   async listAssignableResellerAccounts(){
     const {rows}=await this.pool.query(resellerAccountProjection+
