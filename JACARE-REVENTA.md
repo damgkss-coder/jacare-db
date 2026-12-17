@@ -1,13 +1,13 @@
-# Reventa en Jacaré Central
+# Ventas de revendedores en Jacaré Central
 
-1. En Central, abre **Reventa → Asignar / registrar** y elige un revendedor activo. Indica producto, fecha e importe acordado para Central. El costo del proveedor es privado y se puede completar al confirmar el pago.
-2. Si la cuenta todavía no se ha vendido, deja el cobro al cliente en blanco. En **Mi reventa**, el revendedor verá la asignación y podrá registrar cobro y fecha. Si ya vendió una cuenta y no recibió una asignación, puede reportar la venta. No debe crear un segundo registro si la asignación ya figura.
-3. Para cerrar la venta, en Central pulsa **Confirmar pago** solo cuando hayas recibido el dinero. El revendedor verá el mismo estado.
+1. Como administrador, entra en **Ventas → Ventas de revendedores → Asignar cuenta**. También puedes abrir **Cuentas** y pulsar **Asignar a revendedor** en la ficha exacta. Elige un revendedor activo y fija su **Precio adquirido** en Bs. El costo de compra de la ficha, cuando lo haya, se guarda de forma privada para calcular tu margen.
+2. El revendedor abre **Mis ventas → Cuentas asignadas**. Cuando cobra al cliente, registra el **Precio vendido** y la fecha. No puede cambiar el precio acordado con Central.
+3. Cuando recibas ese importe acordado, abre el mismo registro en Central y pulsa **Confirmar pago**. El revendedor verá que fue confirmado.
 
-Por ejemplo, con costo Bs28, acuerdo Bs30 y cobro al cliente Bs40: Central tiene margen bruto Bs2 y el revendedor Bs10. El margen de Central no se puede calcular si falta el costo. El precio público de Jacaré Shop no interviene.
+Ejemplo: con costo Bs25, precio adquirido Bs27 y precio vendido Bs40, el margen bruto de Central es Bs2 y el del revendedor Bs13. El precio al público de Jacaré Shop es independiente. Si cambias el costo en la ficha después, no se altera el costo ya registrado en esa venta.
 
-**Alcance:** registro y confirmación manual de pagos, sin cobro externo, saldo, movimiento de inventario, asignación de credenciales, ni incorporación al registro contable de Ventas o asesoría financiera. Usa un nombre de producto, no claves de cuentas. Las ventas históricas de otros módulos no se vuelven a copiar.
+Confirmar aquí no ejecuta cobros ni mueve caja. Vincular la ficha no entrega credenciales ni cambia su titular. Los registros de Reventa anteriores siguen disponibles; no se copian a la caja ni al historial habitual. Para respaldar este historial, usa el respaldo completo de PostgreSQL, no el exportador JSON parcial.
 
 ## Prueba antes de publicar
 
-En una instancia aislada, entra como administrador, asigna un Spotify de prueba (30 Bs, costo 28 Bs), luego entra como revendedor, registra 40 Bs y verifica que no veas el costo de Central. Vuelve al administrador, confirma el pago y revisa que ambos usuarios vean el mismo estado. Prueba con un segundo revendedor para verificar que no pueda consultar la operación.
+En una instancia aislada, asigna una ficha de prueba con costo Bs25 y precio adquirido Bs27. Entra con otro rol, registra que el precio vendido fue Bs40 y confirma el pago desde administración. Ambos deben ver el estado confirmado; solo el administrador ve el costo de la ficha. Intenta asignar otra vez esa misma ficha y comprueba que no se duplica.
