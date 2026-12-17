@@ -130,7 +130,7 @@ function resellerSharedRows(){
     <td class="wide"><small>${esc(s.accountEmail||'Sin correo guardado')}</small>
     ${s.hasPassword?button('reseller-detail','Ver contraseña',s.id,`data-reveal="1" ${s.legacy?'data-legacy="1"':''}`):'Sin contraseña guardada'}</td>
     <td><div class="actions">${button('reseller-detail','Ver detalle',s.id,s.legacy?'data-legacy="1"':'')}
-    ${seller?'':button('reseller-cost','Origen y precios',s.id)}</div></td></tr>`).join('')}</tbody></table></div>`;
+    ${seller?'':button('reseller-cost','Origen y precios',s.id)+(resellerProviderWallet(s.providerId)?button('reseller-provider-balance','Actualizar saldo',s.id):'')}</div></td></tr>`).join('')}</tbody></table></div>`;
 }
 let sellerFinanceMonth='',sellerFormClients=[];
 function sellerFinanceView(){
@@ -212,6 +212,39 @@ async function revealResellerSecret(id,legacy=false){
   input.value=data.password;input.type='text';modal.querySelector('[data-action="reseller-secret"]').textContent='Ocultar contraseña';
   clearResellerSecret.timer=setTimeout(clearResellerSecret,30000);
 }
+const supplierCostCurrencies=['BOB','USD','USDT'];
+const costMicro=value=>{
+  const m=/^(\d{1,12})(?:[.,](\d{1,6}))?$/.exec(String(value??'').trim());
+  return m?BigInt(m[1])*1000000n+BigInt((m[2]||'').padEnd(6,'0')):null;
+};
+function supplierCostEquivalent(amount,currency,rate){
+  const a=costMicro(amount);if(a===null)return null;
+  if(currency==='BOB')return Number((a+5000n)/10000n)/100;
+  const r=costMicro(rate);if(!r||!supplierCostCurrencies.includes(currency))return null;
+  return Number((a*r+5000000000n)/10000000000n)/100;
+}
+function updateSupplierCostPreview(){
+  const form=$('#reseller-cost-form'),preview=$('#supplier-cost-preview');if(!form||!preview)return;
+  const code=form.querySelector('[name="supplierCurrency"]').value,foreign=code!=='BOB';
+  const fx=form.querySelector('[name="supplierRate"]'),amount=form.querySelector('[name="supplierAmount"]').value;
+  fx.parentElement.hidden=!foreign;fx.disabled=!foreign;fx.required=foreign&&!!amount;
+  const value=supplierCostEquivalent(amount,code,fx.value);
+  preview.textContent=value===null?'Equivalente en bolivianos: —':'Equivalente en bolivianos: '+resellerBs(value);
+}
+function resellerProviderWallet(id){
+  if(isSeller()||!id||!state)return null;
+  const p=(state.providers||[]).find(x=>x.id===id&&!x.archived);
+  if(!p)return null;
+  const matches=(state.wallets||[]).filter(w=>!w.archived&&w.providerId===p.id);
+  return matches.find(w=>w.id===p.walletId)||(matches.length===1?matches[0]:null);
+}
+function resellerProviderBalance(id){
+  if(isSeller())return;
+  const sale=finishedResellerRows().find(x=>x.id===id);
+  const w=resellerProviderWallet(sale?.providerId);
+  if(!w){toast('No hay un saldo de proveedor identificado para esta venta.');return;}
+  balanceForm(w.id);
+}
 function resellerCostForm(id){
   if(isSeller())return;
   const s=finishedResellerRows().find(x=>x.id===id);if(!s)return;
@@ -220,13 +253,19 @@ function resellerCostForm(id){
   const options=opt('','Sin registrar',s.providerId||'')+
     (s.providerId&&!known?opt(s.providerId,s.providerName||'Distribuidor archivado',s.providerId):'')+
     providers.map(p=>opt(p.id,p.name,s.providerId||'')).join('');
-  const cost=!s.accountId||s.supplierCostBs==null?resellerAmount('supplierCostBs','Mi costo de la cuenta (Bs)',false,true,s.supplierCostBs??''):
-    `<p><b>Mi costo de la cuenta:</b> ${resellerBs(s.supplierCostBs)}</p>`;
-  openModal('Origen y precios privados',`<form id="reseller-cost-form" class="form" data-id="${esc(id)}" data-provider="${esc(s.providerId||'')}" data-cost="${esc(s.supplierCostBs??'')}" data-central-sale="${esc(s.centralSaleBs??'')}">
+  const amount=s.supplierAmount??s.supplierCostBs??'',code=s.supplierCurrency||'BOB';
+  const rate=s.supplierRate??(Number(state.settings?.rate)>0?Number(state.settings.rate):''),editable=!s.accountId||s.supplierCostBs==null;
+  const cost=editable?`<label>Mi costo en moneda original<input name="supplierAmount" inputmode="decimal" maxlength="20" value="${esc(amount)}"></label>
+    ${select('supplierCurrency','Moneda del costo',supplierCostCurrencies.map(c=>opt(c,c==='BOB'?'Bolivianos (Bs)':c,code)).join(''))}
+    <label ${code==='BOB'?'hidden':''}>Tasa aplicada (Bs por unidad)<input name="supplierRate" inputmode="decimal" maxlength="20" value="${esc(rate)}" ${code==='BOB'?'disabled':''}></label>
+    <p class="help full" id="supplier-cost-preview" role="status">Equivalente en bolivianos: ${resellerBs(s.supplierCostBs)}</p>`:
+    `<p><b>Mi costo de la cuenta:</b> ${resellerBs(s.supplierCostBs)}${s.supplierAmount!=null&&code!=='BOB'?`<small>${esc(s.supplierAmount)} ${esc(code)} a Bs ${esc(s.supplierRate)}</small>`:''}</p>`;
+  openModal('Origen y precios privados',`<form id="reseller-cost-form" class="form" data-id="${esc(id)}" data-provider="${esc(s.providerId||'')}" data-supplier-amount="${esc(amount)}" data-supplier-currency="${esc(code)}" data-supplier-rate="${esc(rate)}" data-central-sale="${esc(s.centralSaleBs??'')}">
     <p class="full">${esc(s.product)}. Estos datos son solo de administración.</p>
     ${select('providerId','Distribuidor',options)}${cost}${resellerAmount('centralSaleBs','Lo que le cobré al revendedor (Bs)',false,true,s.centralSaleBs??'')}
-    <p class="help full">${providers.length?'':'No hay distribuidores activos en Central. Podés guardar los precios por separado. '}El vendedor reportó un costo de ${resellerBs(s.wholesaleBs)} y cobró al cliente ${resellerBs(s.retailBs)}. Tus valores no cambian su registro. Si falta la fuente, agrégala en Distribuidores de Central.</p>
+    <p class="help full">${providers.length?'':'No hay distribuidores activos en Central. Podés guardar los precios por separado. '}El vendedor reportó un costo de ${resellerBs(s.wholesaleBs)} y cobró al cliente ${resellerBs(s.retailBs)}. Guardar aquí no descuenta saldo. Si este distribuidor tiene una cuenta de saldo, desde la venta puedes pulsar «Actualizar saldo» e ingresar el total real.</p>
     ${submit('Guardar origen y precios')}</form>`);
+  updateSupplierCostPreview();
 }
 
 const renderResellerRows=()=>resellerSharedRows();
@@ -271,7 +310,7 @@ async function loadSellerPortal(manual=false){
   catch{if(epoch===portalEpoch)portalError='No se pudo sincronizar. Volvé a intentar.';}
   finally{if(epoch===portalEpoch){portalBusy=false;if(page==='portal')renderPortalRows();}}
 }
-document.addEventListener('input',e=>{if(e.target.name==='durationDays'&&e.target.closest('#seller-manual-form'))updateExpiryHint();if(e.target.id==='portal-query'){portalQuery=e.target.value;portalPage=0;renderPortalRows();}});
+document.addEventListener('input',e=>{if(e.target.closest('#reseller-cost-form')&&['supplierAmount','supplierRate'].includes(e.target.name))updateSupplierCostPreview();if(e.target.name==='durationDays'&&e.target.closest('#seller-manual-form'))updateExpiryHint();if(e.target.id==='portal-query'){portalQuery=e.target.value;portalPage=0;renderPortalRows();}});
 document.addEventListener('change',e=>{if(e.target.id==='portal-type'||e.target.id==='portal-stock'){if(e.target.id==='portal-type')portalType=e.target.value;else portalStock=e.target.value;portalPage=0;renderPortalRows();}});
 setInterval(()=>{if(state&&page==='portal'&&!document.hidden)loadSellerPortal();},30000);
 
@@ -682,7 +721,17 @@ document.addEventListener('submit',async e=>{
       if(isSeller())return;
       const data={};
       if(b.providerId!==f.dataset.provider)data.providerId=b.providerId;
-      if(b.supplierCostBs!==undefined&&b.supplierCostBs!==f.dataset.cost)data.supplierCostBs=b.supplierCostBs;
+      if(b.supplierAmount!==undefined){
+        const amount=b.supplierAmount.trim(),code=b.supplierCurrency,rate=b.supplierRate?.trim()||'';
+        if(amount!==f.dataset.supplierAmount||code!==f.dataset.supplierCurrency||(code!=='BOB'&&rate!==f.dataset.supplierRate)){
+          if(!amount)data.supplierCostBs=null;
+          else{
+            if(supplierCostEquivalent(amount,code,rate)===null)throw Error('Revisa el costo y la tasa de cambio.');
+            data.supplierAmount=amount;data.supplierCurrency=code;
+            if(code!=='BOB')data.supplierRate=rate;
+          }
+        }
+      }
       if(b.centralSaleBs!==undefined&&b.centralSaleBs!==f.dataset.centralSale)data.centralSaleBs=b.centralSaleBs;
       if(!Object.keys(data).length){modal.close();return;}
       await api('reseller-sales/'+encodeURIComponent(f.dataset.id),data,'PATCH');
@@ -779,6 +828,7 @@ document.addEventListener('change',async e=>{try{
   if(t.closest('#combo-form'))updateComboItems();
   if(t.name==='accountClient'&&t.closest('#account-form,#combo-form')){const c=(state.clients||[]).find(c=>c.id===t.value);if(c){t.form.elements.clientName.value=c.name;t.form.elements.phone.value=c.phone;}}
   if(t.id==='seller-finance-month'){sellerFinanceMonth=t.value;renderSellerFinance();}
+  if(t.name==='supplierCurrency'&&t.closest('#reseller-cost-form'))updateSupplierCostPreview();
   if(t.closest('#seller-manual-form')){
     if(t.name==='savedClient'&&t.value!==''){
       const c=sellerFormClients[Number(t.value)];
@@ -815,6 +865,7 @@ document.addEventListener('click',async e=>{
       }
     }
     else if(action==='reseller-cost')resellerCostForm(id);
+    else if(action==='reseller-provider-balance')resellerProviderBalance(id);
     else if(action==='reseller-secret'){b.disabled=true;await revealResellerSecret(id,b.dataset.legacy==='1');}
     else if(action==='catalog-run'){
       if(priceRequestBusy)return;
