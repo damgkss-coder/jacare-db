@@ -29,6 +29,7 @@ import { createCatalogSchedulerAuth } from './catalog-scheduler-auth.mjs';
 import {issueTecnoReader,revokeTecnoReader,receiveTecnoReader,tecnoReaderStatus,tecnoReaderAuth} from './tecno-local.mjs';
 import { catalogReview,requestCatalogReview } from './catalog-review.mjs';
 import { sellerPortal } from './seller-portal.mjs';
+import { RESELLER_SALES_PATH,resellerSalePathId,resellerSalesApi } from './reseller-sales.mjs';
 import { runCatalogScheduler } from './catalog-scheduler.mjs';
 import { BROWSER_COLLECTOR_AUDIENCE, validateBrowserBatch, recordBrowserBatch } from './browser-collector.mjs';
 import { catalogObservations } from './offer-availability.mjs';
@@ -302,8 +303,10 @@ export function makeServer(store,config){
         return send(200,{ok:true});
       }
       if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'Solicitud externa bloqueada.'});
-      const mutation=req.method==='POST';
-      if(!['GET','POST'].includes(req.method))return send(405,{error:'Método no permitido.'});
+      const resellerSaleId=resellerSalePathId(p),isResellerSales=p===RESELLER_SALES_PATH||!!resellerSaleId;
+      const patchReseller=req.method==='PATCH'&&!!resellerSaleId;
+      const mutation=req.method==='POST'||patchReseller;
+      if(!patchReseller&&!['GET','POST'].includes(req.method))return send(405,{error:'Método no permitido.'});
       if(mutation&&(req.headers.origin!==config.origin||req.headers['x-jacare-request']!=='1'||!req.headers['content-type']?.startsWith('application/json')))return send(403,{error:'Origen de solicitud no permitido.'});
       async function body(){let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>5_000_000)throw Error('Archivo o solicitud demasiado grande (máximo 5 MB).');chunks.push(chunk);}try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw Error('JSON inválido.');}}
       if(p==='/api/login'&&mutation){
@@ -321,6 +324,7 @@ export function makeServer(store,config){
       if(!me)return send(401,{error:'Inicia sesión para continuar.'});
       const admin=isAdmin(me),forbid=()=>send(403,{error:'Esta acción solo la puede hacer el administrador.'});
       if(p==='/api/logout'&&mutation){res.setHeader('Set-Cookie',auth.logout());return send(200,{ok:true});}
+      if(isResellerSales)return await resellerSalesApi({store,me,method:req.method,id:resellerSaleId,body,send});
       // Los vendedores solo pueden usar estas rutas; el resto es del usuario madre.
       if(!admin&&!['/api/state','/api/report','/api/binance','/api/operation','/api/config','/api/accounts/save','/api/accounts/secret','/api/password','/api/service-portal'].includes(p))return forbid();
       if(p==='/api/hq'){
