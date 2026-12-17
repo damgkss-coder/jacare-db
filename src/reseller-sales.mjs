@@ -30,6 +30,51 @@ function cents(value,label,{optional=false,zero=false}={}){
   if(!zero&&amount===0)invalid(label+': debe ser mayor que cero.');
   return amount;
 }
+const quoteFields=['supplierAmount','supplierCurrency','supplierRate'];
+const hasQuote=body=>quoteFields.some(k=>own(body,k));
+const empty=value=>value==null||value==='';
+const toDecimal=micros=>micros==null?null:micros/1_000_000;
+function supplierMicros(value,label){
+  const m=(typeof value==='number'||typeof value==='string')&&/^(0|[1-9][0-9]{0,6})(?:[.,]([0-9]{1,6}))?$/.exec(String(value).trim());
+  if(!m)invalid(label+': indica un importe con hasta seis decimales.');
+  return BigInt(m[1])*1_000_000n+BigInt((m[2]||'').padEnd(6,'0'));
+}
+function supplierQuotation(body){
+  const currency=body.supplierCurrency;
+  if(!['BOB','USD','USDT'].includes(currency))invalid('Elige BOB, USD o USDT como moneda de compra.');
+  const amount=supplierMicros(body.supplierAmount,'Monto de compra');
+  let rate=null,price;
+  if(currency==='BOB'){
+    if(!empty(body.supplierRate))invalid('Una compra en bolivianos no usa tipo de cambio.');
+    price=(amount+5_000n)/10_000n;
+  }else{
+    rate=supplierMicros(body.supplierRate,'Tipo de cambio en Bs');
+    if(rate===0n)invalid('El tipo de cambio debe ser mayor que cero.');
+    // amount y rate están en millonésimas. Redondear una sola vez a centavos.
+    price=(amount*rate+5_000_000_000n)/10_000_000_000n;
+  }
+  if(price>999_999_999n)invalid('El costo en bolivianos es demasiado alto.');
+  return {supplierCostCents:Number(price),supplierQuote:{currency,amountMicros:Number(amount),rateMicros:rate===null?null:Number(rate)}};
+}
+function sameQuote(a,b){
+  if(!a||!b)return !a&&!b;
+  return a.currency===b.currency&&a.amountMicros===b.amountMicros&&a.rateMicros===b.rateMicros;
+}
+function supplierCostEdit(s,body){
+  const existing=s.supplierQuote??null;
+  let next={supplierCostCents:s.supplierCostCents,supplierQuote:existing};
+  if(hasQuote(body)){
+    if(own(body,'supplierCostBs'))invalid('Envía el monto y moneda de compra, o el costo directo en Bs, no los dos.');
+    next=supplierQuotation(body);
+  }else if(own(body,'supplierCostBs')){
+    const supplierCostCents=cents(body.supplierCostBs,'Costo proveedor',{optional:true,zero:true});
+    next={supplierCostCents,supplierQuote:supplierCostCents===s.supplierCostCents?existing:null};
+  }
+  const unchanged=s.supplierCostCents===next.supplierCostCents&&sameQuote(existing,next.supplierQuote);
+  if(!unchanged&&s.accountId&&s.supplierCostCents!==null)
+    invalid('El costo viene de la ficha de Central y no se puede editar desde esta venta.');
+  return {...next,unchanged};
+}
 function saleDate(date){
   if(typeof date!=='string'||!/^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/.test(date))invalid('Indica una fecha válida.');
   const value=new Date(date+'T00:00:00.000Z');
@@ -72,6 +117,9 @@ export function resellerSaleView(s,admin,context){
       ...(s.accountId?{accountId:s.accountId,accountLabel:s.accountLabel}:{}),
       ...providerAttribution(s,context),
       supplierCostBs:toBs(s.supplierCostCents),
+      supplierAmount:toDecimal(s.supplierQuote?.amountMicros),
+      supplierCurrency:s.supplierQuote?.currency??null,
+      supplierRate:toDecimal(s.supplierQuote?.rateMicros),
       centralSaleBs:toBs(s.centralSaleCents??null),
       adminMarginBs:s.supplierCostCents===null?null:toBs((s.centralSaleCents??s.wholesaleCents)-s.supplierCostCents),
     }:{}),
@@ -214,13 +262,11 @@ export function resendResellerSale(old,next){
 export function amendResellerSale(s,actor,body,now,providersById){
   const admin=isAdmin(actor);
   if(!s||(!admin&&s.resellerId!==actor.id))missing();
-  if(body&&(own(body,'providerId')||own(body,'centralSaleBs')||(own(body,'supplierCostBs')&&!own(body,'status')))){
+  if(body&&(own(body,'providerId')||own(body,'centralSaleBs')||hasQuote(body)||(own(body,'supplierCostBs')&&!own(body,'status')))){
     if(!admin)forbidden();
-    fields(body,['supplierCostBs','providerId','centralSaleBs']);
-    const supplierCostCents=own(body,'supplierCostBs')?cents(body.supplierCostBs,'Costo proveedor',{optional:true,zero:true}):s.supplierCostCents;
+    fields(body,['supplierCostBs','providerId','centralSaleBs',...quoteFields]);
+    const {supplierCostCents,supplierQuote,unchanged}=supplierCostEdit(s,body);
     const centralSaleCents=own(body,'centralSaleBs')?cents(body.centralSaleBs,'Cobro de Central',{optional:true,zero:true}):(s.centralSaleCents??null);
-    if(s.accountId&&s.supplierCostCents!==null&&supplierCostCents!==s.supplierCostCents)
-      invalid('El costo viene de la ficha de Central y no se puede editar desde esta venta.');
     let provider={};
     if(own(body,'providerId')){
       if(typeof body.providerId!=='string'||body.providerId.length>150)invalid('El distribuidor no es válido.');
@@ -228,20 +274,19 @@ export function amendResellerSale(s,actor,body,now,providersById){
       if(providerId&&!isActiveSaleProvider(match))invalid('Elige un distribuidor activo.');
       provider={providerId,providerName:match?.name||''};
     }
-    return supplierCostCents===s.supplierCostCents&&centralSaleCents===(s.centralSaleCents??null)&&Object.keys(provider).every(k=>provider[k]===s[k])?
-      s:{...s,supplierCostCents,centralSaleCents,...provider};
+    return unchanged&&centralSaleCents===(s.centralSaleCents??null)&&Object.keys(provider).every(k=>provider[k]===s[k])?
+      s:{...s,supplierCostCents,supplierQuote,centralSaleCents,...provider};
   }
   if(body?.status==='confirmed'){
     if(!admin)forbidden();
     fields(body,['status','supplierCostBs']);
-    const supplierCostCents=own(body,'supplierCostBs')?cents(body.supplierCostBs,'Costo proveedor',{optional:true,zero:true}):s.supplierCostCents;
-    if(s.accountId&&s.supplierCostCents!==null&&supplierCostCents!==s.supplierCostCents)invalid('El costo viene de la ficha de Central y no se puede editar desde esta venta.');
+    const {supplierCostCents,supplierQuote,unchanged}=supplierCostEdit(s,body);
     if(s.status==='confirmed'){
-      if(supplierCostCents!==s.supplierCostCents)conflict('El cobro ya fue confirmado con otros importes.');
+      if(!unchanged)conflict('El cobro ya fue confirmado con otros importes.');
       return s;
     }
     if(s.status!=='reported')conflict('Primero registra el precio de venta al cliente.');
-    return {...s,supplierCostCents,status:'confirmed',confirmedAt:now,confirmedBy:actor.id};
+    return {...s,supplierCostCents,supplierQuote,status:'confirmed',confirmedAt:now,confirmedBy:actor.id};
   }
   fields(body,['retailBs','date']);
   const retailCents=cents(body.retailBs,'Precio al cliente'),date=own(body,'date')?saleDate(body.date):s.date;

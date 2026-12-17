@@ -35,7 +35,7 @@ const post=(call,url,body)=>call(url,{method:'POST',body});
 const patch=(call,id,body)=>call(path+'/'+id,{method:'PATCH',body});
 const makeSale=(modify={})=>({id:randomUUID(),product:'Spotify 1 mes (ejemplo)',date:'2026-12-16',wholesaleBs:30,...modify});
 const clean=(sale)=>{
-  for(const key of ['supplierCostBs','centralSaleBs','adminMarginBs','supplierCostCents','original','confirmedBy'])assert.equal(Object.hasOwn(sale,key),false,key);
+  for(const key of ['supplierCostBs','supplierAmount','supplierCurrency','supplierRate','centralSaleBs','adminMarginBs','supplierCostCents','original','confirmedBy'])assert.equal(Object.hasOwn(sale,key),false,key);
 };
 
 async function fixture(app){
@@ -480,4 +480,82 @@ test('Cobro real de Central es independiente del costo declarado por el revended
     assert.equal((await patch(admin,input.id,{centralSaleBs:''})).data.sale.centralSaleBs,null);
     assert.deepEqual(await store.read(),before,'no toca saldos, inventario, Shop ni precios públicos');
   }finally{await app.close();}
+});
+
+test('Central convierte USD o USDT en la venta con la tasa guardada; el revendedor no ve el costo',async()=>{
+  const store=new MemoryStore(),app=await boot(store);
+  try{
+    const {admin,me,pat}=await fixture(app);
+    const report=manualSale({wholesaleBs:27,retailBs:40});
+    assert.equal((await post(me,path,report)).status,200);
+    const initial=(await admin(path)).data.sales[0];
+    assert.equal(initial.supplierCurrency,null);assert.equal(initial.supplierAmount,null);assert.equal(initial.supplierRate,null);
+    const dollars={supplierAmount:'2,20',supplierCurrency:'USD',supplierRate:'13',centralSaleBs:'32'};
+    assert.equal((await patch(me,report.id,dollars)).status,403);
+    assert.equal((await post(me,path,{...manualSale(),supplierAmount:2.2,supplierCurrency:'USD',supplierRate:13})).status,400);
+    const snapshot=await store.read();
+    const res=await patch(admin,report.id,dollars);
+    assert.equal(res.status,200);
+    const sale=res.data.sale;
+    assert.equal(sale.supplierAmount,2.2);assert.equal(sale.supplierRate,13);assert.equal(sale.supplierCurrency,'USD');
+    assert.equal(sale.supplierCostBs,28.6);assert.equal(sale.centralSaleBs,32);assert.equal(sale.adminMarginBs,3.4);
+    assert.equal(sale.resellerMarginBs,13);assert.equal(sale.status,'reported');
+    assert.deepEqual(await store.read(),snapshot,'editar el origen no mueve saldos ni inventario');
+    assert.equal((await store.getResellerSale(report.id)).supplierCostCents,2860);
+    const reseller=(await me(path)).data.sales[0];clean(reseller);
+    assert.equal(reseller.resellerMarginBs,13);assert.ok(!Object.hasOwn(reseller,'supplierQuote'));
+
+    await store.change('test-global-rate',null,s=>{s.settings.rate='8.000000';});
+    assert.deepEqual((await admin(path)).data.sales[0],sale,'una tasa global posterior no cambia la compra histórica');
+    const state=await store.read();
+    for(const invalid of [
+      {supplierAmount:'2.20',supplierCurrency:'USD'},
+      {supplierAmount:'2.20',supplierCurrency:'USDT',supplierRate:'0'},
+      {supplierAmount:'2.20',supplierCurrency:'USDT',supplierRate:'-1'},
+      {supplierAmount:'2.2000001',supplierCurrency:'USD',supplierRate:'13'},
+      {supplierAmount:1,supplierCurrency:'EUR',supplierRate:13},
+      {supplierAmount:1,supplierCurrency:'BOB',supplierRate:13},
+      {supplierAmount:1,supplierCurrency:'BOB',supplierCostBs:1},
+    ])assert.equal((await patch(admin,report.id,invalid)).status,400,JSON.stringify(invalid));
+    const roundedDown=await patch(admin,report.id,{supplierAmount:'0.004999',supplierCurrency:'USDT',supplierRate:'1.000190'});
+    assert.equal(roundedDown.data.sale.supplierCostBs,0,'no redondear a micro-Bs antes de calcular centavos');
+    const roundedHalf=await patch(admin,report.id,{supplierAmount:'0.001000',supplierCurrency:'USDT',supplierRate:'5'});
+    assert.equal(roundedHalf.data.sale.supplierCostBs,0.01);
+    const local=await patch(admin,report.id,{supplierAmount:'28.605',supplierCurrency:'BOB',supplierRate:null});
+    assert.equal(local.data.sale.supplierCostBs,28.61);assert.equal(local.data.sale.supplierRate,null);
+    const legacySame=await patch(admin,report.id,{supplierCostBs:'28.61'});
+    assert.equal(legacySame.data.sale.supplierCurrency,'BOB','el formulario antiguo no borra una cotización idéntica');
+    const legacy=await patch(admin,report.id,{supplierCostBs:30});
+    assert.equal(legacy.data.sale.supplierCurrency,null);assert.equal(legacy.data.sale.supplierCostBs,30);
+    assert.equal((await patch(admin,report.id,{supplierCostBs:null})).data.sale.supplierCostBs,null);
+    assert.deepEqual(await store.read(),state);
+
+    await store.change('test-linked',null,s=>{s.accounts=[sourceAccount('fx-locked')];});
+    const link=await post(admin,path,assignment('fx-locked',pat.id));
+    assert.equal(link.status,200);
+    const attempted=await patch(admin,link.data.sale.id,{supplierAmount:2,supplierCurrency:'USD',supplierRate:14});
+    assert.equal(attempted.status,400,'no se cambia el origen de un costo vinculado, aunque los Bs coincidan');
+    assert.equal((await admin(path)).data.sales.find(s=>s.id===link.data.sale.id).supplierCostBs,28);
+  }finally{await app.close();}
+});
+
+test('PostgreSQL: guarda el costo convertido y la tasa fija de cada venta al reiniciar Central',async()=>{
+  const db=new PGlite();await db.waitReady;
+  const query=async(sql,args)=>!args&&sql.includes('CREATE TABLE')?{rows:await db.exec(sql)}:db.query(sql,args);
+  const pool={query,connect:async()=>({query,release(){}})},store=new Store(pool);await store.init();
+  let app=await boot(store);
+  try{
+    const {admin,me}=await fixture(app),sale=manualSale();
+    assert.equal((await post(me,path,sale)).status,200);
+    const set=await patch(admin,sale.id,{supplierAmount:'2.20',supplierCurrency:'USDT',supplierRate:13,centralSaleBs:35});
+    assert.equal(set.status,200);
+    const row=(await query('SELECT data FROM reseller_sales WHERE id=$1',[sale.id])).rows[0].data;
+    assert.equal(row.supplierCostCents,2860);
+    assert.deepEqual(row.supplierQuote,{amountMicros:2200000,currency:'USDT',rateMicros:13000000});
+    assert.equal((await query('SELECT count(*)::int n FROM operations')).rows[0].n,0);
+    await app.close();app=await boot(new Store(pool));
+    const central=await app.session('admin',adminPassword),seller=await app.session('patrick',password);
+    assert.deepEqual((await central(path)).data.sales[0],set.data.sale);
+    clean((await seller(path)).data.sales[0]);
+  }finally{await app.close();await db.close();}
 });

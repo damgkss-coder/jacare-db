@@ -11,6 +11,7 @@ const record={id:crypto.randomUUID(),resellerId:'s1',resellerName:'Patrick',prod
 async function adminUi(){
   const {document,window}=parseHTML(html);
   const state={...await new MemoryStore().read(),me:{id:'admin',name:'Piero',role:'admin'}};
+  Object.defineProperty(window.HTMLElement.prototype,'elements',{configurable:true,get(){return this.tagName==='FORM'?{amount:this.querySelector('[name="amount"]')}:undefined;}});
   const dialog=document.querySelector('#modal');dialog.showModal=()=>dialog.open=true;dialog.close=()=>dialog.open=false;
   const context=vm.createContext({document,window,console,Intl,Date,URL,AbortSignal,crypto,setTimeout:()=>0,clearTimeout(){},setInterval:()=>0,sessionStorage:{getItem:()=>null},fetch:async()=>({ok:true,json:async()=>({})}),stateFixture:state,record:structuredClone(record)});
   vm.runInContext(source,context);
@@ -25,7 +26,7 @@ test('Ventas registradas sin estados: origen solo en Central, márgenes separado
   assert.equal(document.querySelector('.wide b b'),null);
   assert.doesNotMatch(content(),/Pendiente de confirmar|Pago confirmado|Estado/);
   vm.runInContext('resellerCostForm(record.id)',context);
-  assert.equal(document.querySelector('[name="supplierCostBs"]').value,'25');
+  assert.equal(document.querySelector('[name="supplierAmount"]').value,'25');
   assert.equal(document.querySelector('[name="centralSaleBs"]').value,'29');
   assert.equal(document.querySelector('[name="providerId"] option[selected]').value,'priv-q');
   vm.runInContext(`modal.close();$('#modal-body').innerHTML='';state.me={id:'s1',role:'seller',name:'Patrick'};
@@ -97,4 +98,31 @@ test('El historial anterior usa la misma tabla que las ventas nuevas, con contac
   vm.runInContext("resellerDetail('venta-antigua',true)",context);
   assert.equal(document.querySelector('[data-action="reseller-secret"]').dataset.id,'cuenta-anterior');
   assert.equal(document.querySelector('#reseller-secret-value').value,'');
+});
+
+
+test('Costo privado convierte USD 2,20 a Bs28,60 con la tasa aplicada',async()=>{
+  const {context,document}=await adminUi();
+  vm.runInContext("record.supplierAmount=2.2;record.supplierCurrency='USD';record.supplierRate=13;record.supplierCostBs=28.6;resellerCostForm(record.id)",context);
+  assert.equal(document.querySelector('[name="supplierAmount"]').value,'2.2');
+  assert.equal(document.querySelector('[name="supplierCurrency"] option[selected]').value,'USD');
+  assert.equal(document.querySelector('[name="supplierRate"]').value,'13');
+  assert.match(document.querySelector('#supplier-cost-preview').textContent,/28,60 Bs/);
+  assert.equal(vm.runInContext("supplierCostEquivalent('2,20','USD','13')",context),28.6);
+  assert.equal(vm.runInContext("supplierCostEquivalent('2.20','USD','')",context),null);
+  assert.equal(vm.runInContext("supplierCostEquivalent('2.205','BOB','')",context),2.21);
+  assert.doesNotMatch(document.querySelector('#modal-body').textContent,/descontar ahora/i);
+});
+
+test('Actualizar saldo solo abre el saldo del proveedor enlazado y exige el total real',async()=>{
+  const {context,document}=await adminUi();
+  vm.runInContext(`state.providers=[{id:'priv-q',name:'Tecno de prueba',walletId:'q-funds'}];
+    state.wallets=[{id:'q-funds',providerId:'priv-q',name:'Tecno de prueba',balance:'25.840000',currency:'USDT'},{id:'bank',name:'Banco',balance:'100',currency:'BOB'}];
+    render();resellerProviderBalance(record.id)`,context);
+  assert.equal(document.querySelector('#balance-form').dataset.id,'q-funds');
+  assert.match(document.querySelector('#balance-form').textContent,/total que tienes ahora/);
+  assert.ok(document.querySelector('[data-action="reseller-provider-balance"]'));
+  vm.runInContext(`state.me={id:'s1',role:'seller'};render()`,context);
+  assert.equal(document.querySelector('[data-action="reseller-provider-balance"]'),null);
+  assert.equal(vm.runInContext("resellerProviderWallet('priv-q')",context),null);
 });

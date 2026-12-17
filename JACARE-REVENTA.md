@@ -11,3 +11,9 @@ El registro no mueve saldos, no cobra, no envía credenciales ni toca inventario
 ## Probar Central y un revendedor en el mismo navegador
 
 En tu pestaña de administrador, elige **Otra cuenta** para abrir el ingreso en una pestaña nueva sin cerrar Central. Inicia sesión con el usuario de vendedor en esa pestaña. El rol se comprueba en el servidor; una pestaña antigua con una sesión distinta te pedirá volver a entrar antes de guardar. **Salir** cierra la sesión de la cuenta de esa pestaña sin cerrar la otra cuenta. Para entregar un equipo a otra persona, usa perfiles de navegador separados: las pestañas no reemplazan esa separación.
+
+## Costo en moneda original y saldo del distribuidor
+
+En **Origen y precios**, puedes guardar el costo en Bs, USD o USDT. En moneda extranjera, indica la tasa aplicada a esa compra y verifica el importe resultante en Bs antes de guardar. Se conserva la moneda, el importe, la tasa y el equivalente; cambiar después la tasa comercial no recalcula las ventas. Lo cobrado al revendedor sigue en Bs.
+
+Guardar costo no descuenta saldo. Cuando la venta tiene un distribuidor con una billetera propia, **Actualizar saldo** abre su ajuste de Capital: escribe el **total real que queda** en la moneda de esa billetera. No escribas el importe de la compra y no ajustes otra vez un saldo que ya esté al día.
