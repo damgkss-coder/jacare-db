@@ -3,6 +3,7 @@ import {ADMIN_ID} from './users.mjs';
 import {units,decimal} from './ledger.mjs';
 import {createHmac,randomUUID} from 'node:crypto';
 import {seal,unseal} from './accounts.mjs';
+import {providerWalletPolicyAllowsDebit} from './provider-charge-policy.mjs';
 
 export const RESELLER_SALES_PATH='/api/reseller-sales';
 const uuidPattern='[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
@@ -86,9 +87,10 @@ const toBs=amount=>amount===null?null:amount/100;
 
 const isActiveSaleProvider=p=>!!p&&p.archived!==true&&!!p.id&&!!p.name;
 export function eligibleSupplierWallet(state,p){
-  return isActiveSaleProvider(p)&&p.paymentMode==='prepago'&&p.walletId&&p.walletId!=='loan-petty'?
+  const wallet=isActiveSaleProvider(p)&&p.paymentMode==='prepago'&&p.walletId&&p.walletId!=='loan-petty'?
     (state.wallets||[]).find(w=>w.id===p.walletId&&w.providerId===p.id&&!w.archived&&!w.migratedTo&&
       ['BOB','USDT'].includes(w.currency))||null:null;
+  return wallet&&providerWalletPolicyAllowsDebit(state.providers,p,wallet.currency)?wallet:null;
 }
 function supplierSettlementView(s){
   return s?{mode:s.mode,amount:toDecimal(s.amountMicros),currency:s.currency,walletId:s.walletId,postedAt:s.postedAt}:null;

@@ -29,6 +29,7 @@ import { catalogError, integrationFor, providerBalance, publicConnections, recor
 import { createCatalogSchedulerAuth } from './catalog-scheduler-auth.mjs';
 import {issueTecnoReader,revokeTecnoReader,receiveTecnoReader,tecnoReaderStatus,tecnoReaderAuth} from './tecno-local.mjs';
 import { catalogReview,requestCatalogReview } from './catalog-review.mjs';
+import {providerChargePolicies} from './provider-charge-policy.mjs';
 import { sellerPortal } from './seller-portal.mjs';
 import { RESELLER_SALES_PATH,resellerSalePathId,resellerSaleSecretPathId,resellerSalesApi } from './reseller-sales.mjs';
 import { runCatalogScheduler } from './catalog-scheduler.mjs';
@@ -41,7 +42,7 @@ import { shopShowcase,quoteLines,sanitizePromo } from './shop-showcase.mjs';
 import { STREAMZONE_ROUTE,checkStreamzoneWebhook,connectStreamzone,probeStreamzoneCatalog,createStreamzoneRefresh,streamzoneWebhookUrl } from './streamzone.mjs';
 import { makeShopDrafts,saveShopListing,shopAdminView,validateRestoredShop } from './shop-admin.mjs';
 const shopFiles=new Map([['/shop',['shop/index.html','text/html; charset=utf-8']],['/shop/',['shop/index.html','text/html; charset=utf-8']],['/shop/shop.js',['shop/shop.js','text/javascript; charset=utf-8']],['/shop/shop.css',['shop/shop.css','text/css; charset=utf-8']]]);
-const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/shop-admin.js',['shop-admin.js','text/javascript; charset=utf-8']],['/account-messages.js',['account-messages.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/logo.png',['logo.png','image/png']]]);
+const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/shop-admin.js',['shop-admin.js','text/javascript; charset=utf-8']],['/account-messages.js',['account-messages.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/logo.png',['logo.png','image/png']],['/jacare-central.svg',['jacare-central.svg','image/svg+xml']]]);
 files.set('/gemini-chat.js',['gemini-chat.js','text/javascript; charset=utf-8']);
 files.set('/gemini-chat.css',['gemini-chat.css','text/css; charset=utf-8']);
 files.set('/hq',['hq.html','text/html; charset=utf-8']);
@@ -375,7 +376,9 @@ export function makeServer(store,config){
         const canbosoConfigured=admin&&!!(config.canbosoApiKey||integrationConfigs.canboso?.secret),canbosoUpdatedAt=integrationConfigs.canboso?.updatedAt||null;
         const genericProviders=admin?Object.values(integrationConfigs.providers||{}).map(x=>({id:x.id,name:x.name,baseUrl:x.baseUrl,authMode:x.authMode,productPath:x.productPath,balancePath:x.balancePath,updatedAt:x.updatedAt,configured:!!x.secret})):[];
         if(s.settings?.integrations)delete s.settings.integrations;
-        const providerView=publicConnections(s.providers,integrationConfigs,config,admin);
+        const charging=admin?providerChargePolicies(s.providers):new Map();
+        const providerView=publicConnections(s.providers,integrationConfigs,config,admin)
+          .map(provider=>admin?{...provider,chargePolicy:charging.get(provider.id)??null}:provider);
         if(admin){
           const providersById=new Map(s.providers.map(provider=>[provider.id,provider]));
           s.offers=projectOfferAvailability(s.offers||[],s.providers,providerView)

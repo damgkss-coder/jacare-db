@@ -14,9 +14,12 @@ test('el panel se llama Jacare Central y la tienda conserva Jacare Shop', async 
     assert.equal(response.status,200);
     return response.text();
   };
-  const [panel,app,shop]=await Promise.all(['/','/app.js','/shop'].map(fetchText));
+  const [panel,app,shop,logo]=await Promise.all(['/','/app.js','/shop','/jacare-central.svg'].map(fetchText));
+  assert.match(panel,/rel="icon" href="\/jacare-central.svg"/);
+  assert.match(logo,/<svg[\s\S]*Jacaré Central/);
+  assert.doesNotMatch(shop,/jacare-central.svg/);
   assert.match(panel,/<title>Jacare Central · Panel administrativo<\/title>/);
-  assert.match(app,/JACARE CENTRAL<small>PANEL ADMINISTRATIVO/);
+  assert.match(app,/JACARÉ CENTRAL<small>PANEL ADMINISTRATIVO/);
   assert.match(shop,/<title>JACARE SHOP/);
   assert.doesNotMatch(shop,/Jacare Central/i);
 });
