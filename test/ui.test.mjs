@@ -13,7 +13,7 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   vm.runInContext(fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/,'')+';globalThis.ready=reload();',context);
   await context.ready;
   for(const p of ['overview','sales','accounts','capital','finance','providers','users','settings']){
-    vm.runInContext(`page='${p}';render();`,context);assert.equal(document.querySelectorAll('nav button').length,9);assert.ok(document.querySelector('h1'));
+    vm.runInContext(`page='${p}';render();`,context);assert.equal(document.querySelectorAll('nav button').length,10);assert.ok(document.querySelector('h1'));
     if(p==='providers')assert.equal(document.querySelectorAll('tbody tr').length,177);
   }
   vm.runInContext(`
@@ -114,9 +114,9 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   vm.runInContext(`importForm();`,context);assert.ok(document.querySelector('#import-form textarea'));vm.runInContext(`modal.close();page='settings';render();`,context);assert.ok(document.querySelector('[data-action="tg-setup"]'));
   // Vendedor: menú reducido, sin acciones de capital ni de anulación, y resumen propio.
   vm.runInContext(`state.me={id:'u1',name:'Ana',role:'seller'};summary={seller:true,mine:{sales:2,incomeUSDT:'10.000000',costUSDT:'7.000000',profitUSDT:'3.000000',profitBOB:'39.000000',lastSaleAt:null}};page='overview';render();`,context);
-  assert.equal(document.querySelectorAll('nav button').length,4);assert.ok(!document.querySelector('nav').textContent.includes('Usuarios'));assert.ok(!document.querySelector('nav').textContent.includes('Capital'));
+  assert.equal(document.querySelectorAll('nav button').length,5);assert.ok(!document.querySelector('nav').textContent.includes('Usuarios'));assert.ok(!document.querySelector('nav').textContent.includes('Capital'));
   assert.ok(document.querySelector('main').textContent.includes('Tus ventas'));assert.equal(document.querySelector('#ai-toggle').hidden,true);
-  assert.deepEqual([...document.querySelectorAll('nav button')].map(n=>n.textContent),['Mi resumen','Mis ventas','Mis cuentas','Portal de servicios']);
+  assert.deepEqual([...document.querySelectorAll('nav button')].map(n=>n.textContent),['Mi resumen','Mis ventas','Mi reventa','Mis cuentas','Portal de servicios']);
   assert.match(document.querySelector('.brand').textContent,/JACARE «Ana»/);
   vm.runInContext(`portalData={updatedAt:new Date().toISOString(),rows:[
     {product:'Netflix Perfil',type:'Perfil',price:null,status:'available',quantity:2},

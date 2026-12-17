@@ -37,3 +37,12 @@ CREATE TABLE IF NOT EXISTS operations_archive (
   created_at TIMESTAMPTZ NOT NULL,
   data JSONB NOT NULL
 );
+-- Las liquidaciones de revendedores son independientes de los movimientos de caja e inventario.
+CREATE TABLE IF NOT EXISTS reseller_sales (
+  id TEXT PRIMARY KEY,
+  reseller_id TEXT NOT NULL REFERENCES users(id),
+  created_at TIMESTAMPTZ NOT NULL,
+  data JSONB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS reseller_sales_created_idx ON reseller_sales (created_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS reseller_sales_owner_idx ON reseller_sales (reseller_id,created_at DESC,id DESC);

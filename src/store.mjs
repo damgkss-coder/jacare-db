@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { applyOperation,completeHistoricalSalePrice } from './ledger.mjs';
+import { resendResellerSale } from './reseller-sales.mjs';
 export const seed = JSON.parse(await readFile(new URL('./seed.json',import.meta.url),'utf8'));
 export const today = () => new Intl.DateTimeFormat('en-CA',{timeZone:'America/La_Paz',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 // Estado tras restablecer: saldos en cero y sin movimientos; clientes, cuentas y catálogo intactos.
@@ -119,6 +120,41 @@ export class Store {
       return {ok:true,duplicate:result.duplicate,id};
     },actor);
   }
+  async listResellerSales(owner=null){
+    const sql='SELECT data FROM reseller_sales'+(owner===null?'':' WHERE reseller_id=$1')+' ORDER BY created_at DESC,id DESC';
+    const {rows}=await this.pool.query(sql,owner===null?[]:[owner]);
+    return rows.map(row=>row.data);
+  }
+  async createResellerSale(sale){
+    const c=await this.pool.connect();
+    try{
+      await c.query('BEGIN');
+      const inserted=await c.query('INSERT INTO reseller_sales(id,reseller_id,created_at,data) VALUES($1,$2,$3,$4) ON CONFLICT(id) DO NOTHING RETURNING data',[sale.id,sale.resellerId,sale.createdAt,sale]);
+      const record=inserted.rows[0]?.data;
+      let result;
+      if(record){
+        await c.query('INSERT INTO audit(action,details) VALUES($1,$2)',['reseller-sale:'+sale.status,{id:sale.id,by:sale.createdBy}]);
+        result=record;
+      }else{
+        const {rows:[existing]}=await c.query('SELECT data FROM reseller_sales WHERE id=$1',[sale.id]);
+        result=resendResellerSale(existing.data,sale);
+      }
+      await c.query('COMMIT');return result;
+    }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+  }
+  async changeResellerSale(id,actor,fn){
+    const c=await this.pool.connect();
+    try{
+      await c.query('BEGIN');
+      const {rows:[r]}=await c.query('SELECT data FROM reseller_sales WHERE id=$1 FOR UPDATE',[id]);
+      const next=fn(r?.data);
+      if(next!==r?.data){
+        await c.query('UPDATE reseller_sales SET data=$2 WHERE id=$1',[id,next]);
+        await c.query('INSERT INTO audit(action,details) VALUES($1,$2)',['reseller-sale:'+next.status,{id,by:actor.id}]);
+      }
+      await c.query('COMMIT');return next;
+    }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+  }
   async allOperations(){return (await this.pool.query('SELECT data FROM operations ORDER BY created_at,id')).rows.map(r=>r.data);}
   async listUsers(){return (await this.pool.query('SELECT data FROM users ORDER BY created_at,id')).rows.map(r=>r.data);}
   async getUser(id){return (await this.pool.query('SELECT data FROM users WHERE id=$1',[id])).rows[0]?.data||null;}
@@ -154,7 +190,7 @@ export class Store {
 }
 // Solo para pruebas/vista previa. Nunca se selecciona automáticamente en producción.
 export class MemoryStore {
-  constructor(){this.users=new Map();this.archive=[];this.state=structuredClone(seed);this.state.operations=[];this.state.revision=0;this.tail=Promise.resolve();this.usage=0;}
+  constructor(){this.users=new Map();this.resellerSales=new Map();this.archive=[];this.state=structuredClone(seed);this.state.operations=[];this.state.revision=0;this.tail=Promise.resolve();this.usage=0;}
   async init(){}
   async read(userId=null){
     const s=structuredClone(this.state);
@@ -182,6 +218,20 @@ export class MemoryStore {
     const i=s.operations.findIndex(o=>o.id===id),result=completeHistoricalSalePrice(s.operations[i],price,new Date().toISOString());
     s.operations[i]=result.operation;return {ok:true,duplicate:result.duplicate,id};
   },actor);}
+  async listResellerSales(owner=null){
+    return structuredClone([...this.resellerSales.values()].filter(s=>owner===null||s.resellerId===owner)
+      .sort((a,b)=>b.createdAt.localeCompare(a.createdAt)||b.id.localeCompare(a.id)));
+  }
+  async createResellerSale(sale){
+    const old=this.resellerSales.get(sale.id);
+    if(old)return structuredClone(resendResellerSale(old,sale));
+    this.resellerSales.set(sale.id,structuredClone(sale));return structuredClone(sale);
+  }
+  async changeResellerSale(id,actor,fn){
+    const old=this.resellerSales.get(id),next=fn(old);
+    if(next!==old)this.resellerSales.set(id,structuredClone(next));
+    return structuredClone(next);
+  }
   async allOperations(){return structuredClone(this.state.operations);}
   async reserveAI(limit){return ++this.usage<=limit;}
   async listUsers(){return [...this.users.values()].map(u=>structuredClone(u));}
