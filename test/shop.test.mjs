@@ -81,7 +81,9 @@ test('PostgreSQL: selecciona solo listados e inventario sin exigir historial de 
     await db.exec('CREATE TABLE workspace(id integer, data jsonb)');
     await db.query('INSERT INTO workspace (id,data) VALUES (1,$1)',[{shop:{listings,privateNotes:'hidden'},inventory,clients:[{private:'hidden'}]}]);
     const store=new Store(db);
-    assert.deepEqual(await store.readShopCatalog(),{listings,inventory});
+    const projected=await store.readShopCatalog();
+    assert.deepEqual(publicShopCatalog(projected,'2026-12-03'),publicShopCatalog({listings,inventory},'2026-12-03'));
+    assert.doesNotMatch(JSON.stringify(projected),/SECRET_COST|CONFIDENTIAL_SALE_ID|SYNTHETIC_NON_PUBLIC|privateNotes|internal-provider/);
   }finally{await db.close();}
 });
 
