@@ -73,7 +73,7 @@ async function reload(){[state,summary]=await Promise.all([api('state'),api('rep
 function render(){
   hideAccountSecrets();
   if(!state)return login();
-  app.innerHTML=`<header><div class="topbar"><div class="brand">${centralMark()}<div>${isSeller()?'JACARE «'+esc(state.me.name)+'»<small>PANEL DE VENTAS</small>':'JACARE CENTRAL<small>PANEL ADMINISTRATIVO</small>'}</div></div><div class="top-actions">${state.me?`<span class="pill">${esc(state.me.name)}${isSeller()?'':' · administrador'}</span>`:''}<span class="pill">Tasa comercial: 1 USDT = ${money(state.settings.rate)} Bs</span>${button(page==='portal'?'portal-refresh':resellerViewActive()?'reseller-refresh':'refresh','↻ Actualizar')}${isSeller()?button('my-password','Mi contraseña'):''}${button('another-account','Otra cuenta')} ${button('logout','Salir')}</div></div><nav aria-label="Navegación principal">${Object.entries(navNames()).map(([id,name])=>button('nav',name,id,`class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}`)).join('')}</nav></header><main>${state.demo?'<div class="notice warning">DEMO TEMPORAL · Los datos se borran al reiniciar. No registres información real. Gemini está desactivado.</div>':''}${({overview,sales,accountsView,capitalView,finance,providersView,prices:priceCatalogView,portal:sellerPortalView,usersView,settings})[({accounts:'accountsView',capital:'capitalView',providers:'providersView',users:'usersView'}[page]||page)]()}</main>`;
+  app.innerHTML=`<header><div class="topbar"><div class="brand">${centralMark()}<div>${isSeller()?'JACARE «'+esc(state.me.name)+'»<small>PANEL DE VENTAS</small>':'JACARE CENTRAL<small>PANEL ADMINISTRATIVO</small>'}</div></div><div class="top-actions">${state.me?`<span class="pill">${esc(state.me.name)}${isSeller()?'':' · administrador'}</span>`:''}<span class="pill">Tasa comercial: 1 USDT = ${money(state.settings.rate)} Bs</span>${button(page==='portal'?'portal-refresh':resellerViewActive()?'reseller-refresh':'refresh','↻ Actualizar')}${isSeller()?button('my-password','Mi contraseña'):''}${button('logout','Salir')}</div></div><nav aria-label="Navegación principal">${Object.entries(navNames()).map(([id,name])=>button('nav',name,id,`class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}`)).join('')}</nav></header><main>${state.demo?'<div class="notice warning">DEMO TEMPORAL · Los datos se borran al reiniciar. No registres información real. Gemini está desactivado.</div>':''}${({overview,sales,accountsView,capitalView,finance,providersView,prices:priceCatalogView,portal:sellerPortalView,usersView,settings})[({accounts:'accountsView',capital:'capitalView',providers:'providersView',users:'usersView'}[page]||page)]()}</main>`;
   if(page==='prices'&&!isSeller()){syncReviewClock();renderPriceRows();if(!priceReview&&!priceReviewBusy)refreshPriceCatalog();}
   if(page==='portal'&&isSeller()){renderPortalRows();if(!portalData&&!portalBusy)loadSellerPortal();}
   if(resellerViewActive()){renderResellerRows();renderSellerFinance();if(!resellerData&&!resellerBusy&&!resellerError)loadResellerSales();}
@@ -130,7 +130,7 @@ function resellerSharedRows(){
     <td class="wide"><small>${esc(s.accountEmail||'Sin correo guardado')}</small>
     ${s.hasPassword?button('reseller-detail','Ver contraseña',s.id,`data-reveal="1" ${s.legacy?'data-legacy="1"':''}`):'Sin contraseña guardada'}</td>
     <td><div class="actions">${button('reseller-detail','Ver detalle',s.id,s.legacy?'data-legacy="1"':'')}
-    ${seller?'':button('reseller-cost','Origen y precios',s.id)+(resellerProviderWallet(s.providerId)?button('reseller-provider-balance','Actualizar saldo',s.id):'')}</div></td></tr>`).join('')}</tbody></table></div>`;
+    ${seller?'':button('reseller-cost','Origen y precios',s.id)}</div></td></tr>`).join('')}</tbody></table></div>`;
 }
 let sellerFinanceMonth='',sellerFormClients=[];
 function sellerFinanceView(){
@@ -231,19 +231,29 @@ function updateSupplierCostPreview(){
   const value=supplierCostEquivalent(amount,code,fx.value);
   preview.textContent=value===null?'Equivalente en bolivianos: —':'Equivalente en bolivianos: '+resellerBs(value);
 }
-function resellerProviderWallet(id){
-  if(isSeller()||!id||!state)return null;
-  const p=(state.providers||[]).find(x=>x.id===id&&!x.archived);
-  if(!p)return null;
-  const matches=(state.wallets||[]).filter(w=>!w.archived&&w.providerId===p.id);
-  return matches.find(w=>w.id===p.walletId)||(matches.length===1?matches[0]:null);
+const nativeAmount=n=>new Intl.NumberFormat('es-BO',{maximumFractionDigits:6}).format(Number(String(n).replace(',','.')));
+function supplierSettlementParts(form){
+  const select=form.querySelector('[name="providerId"]'),id=select?.value??form.dataset.provider;
+  const provider=(resellerData?.providers||[]).find(p=>p.id===id);
+  const walletCurrency=provider?.walletCurrency;
+  const code=form.querySelector('[name="supplierCurrency"]')?.value??form.dataset.supplierCurrency;
+  const amount=form.querySelector('[name="supplierAmount"]')?.value??form.dataset.supplierAmount;
+  const settle=form.querySelector('[name="settlementChoice"]')?.value||'';
+  return {id,walletCurrency,code,amount,settle,cost:costMicro(amount),same:walletCurrency===code};
 }
-function resellerProviderBalance(id){
-  if(isSeller())return;
-  const sale=finishedResellerRows().find(x=>x.id===id);
-  const w=resellerProviderWallet(sale?.providerId);
-  if(!w){toast('No hay un saldo de proveedor identificado para esta venta.');return;}
-  balanceForm(w.id);
+function updateSupplierSettlement(){
+  const f=$('#reseller-cost-form'),notice=$('#supplier-settlement-preview');if(!f||!notice)return;
+  const p=supplierSettlementParts(f),input=f.querySelector('[name="walletAmount"]');
+  const debit=p.settle==='debit'&&!!p.id&&p.cost>0n;
+  const needsNative=debit&&!!p.walletCurrency&&!p.same;
+  input.disabled=!needsNative;input.required=needsNative;input.parentElement.hidden=!needsNative;
+  f.querySelector('#supplier-wallet-currency').textContent=p.walletCurrency||'';
+  if(p.settle==='already_reflected'){notice.textContent='La compra ya está reflejada en Capital. No se descontará otra vez.';return;}
+  if(p.settle!=='debit'){notice.textContent='No se modificará el saldo de esta venta.';return;}
+  if(!p.id||!(p.cost>0n)){notice.textContent='Al guardar el distribuidor y un costo mayor que cero, se puede descontar la compra del saldo.';return;}
+  if(!p.walletCurrency){notice.textContent='Este proveedor no tiene una billetera propia compatible en Capital. Para guardar solo los datos, elige «No descontar por ahora».';return;}
+  if(needsNative&&!(costMicro(input.value)>0n)){notice.textContent='Indica el importe real en '+p.walletCurrency+'; no se supone que una unidad de '+p.code+' valga lo mismo en la billetera.';return;}
+  notice.textContent='Al guardar se descontarán '+nativeAmount(p.same?p.amount:input.value)+' '+p.walletCurrency+' del saldo de este distribuidor en Capital, una sola vez.';
 }
 function resellerCostForm(id){
   if(isSeller())return;
@@ -254,7 +264,15 @@ function resellerCostForm(id){
     (s.providerId&&!known?opt(s.providerId,s.providerName||'Distribuidor archivado',s.providerId):'')+
     providers.map(p=>opt(p.id,p.name,s.providerId||'')).join('');
   const amount=s.supplierAmount??s.supplierCostBs??'',code=s.supplierCurrency||'BOB';
-  const rate=s.supplierRate??(Number(state.settings?.rate)>0?Number(state.settings.rate):''),editable=!s.accountId||s.supplierCostBs==null;
+  const rate=s.supplierRate??(Number(state.settings?.rate)>0?Number(state.settings.rate):'');
+  const posted=s.supplierSettlement,editable=!posted&&(!s.accountId||s.supplierCostBs==null);
+  const recordedDay=s.createdAt?new Intl.DateTimeFormat('en-CA',{timeZone:'America/La_Paz',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(s.createdAt)):null;
+  const startChoice=s.supplierSettlementSuggested&&(!recordedDay||s.date>=recordedDay)?'debit':'';
+  const settlement=posted?`<p class="notice full">${posted.mode==='debit'?'Descuento registrado en Capital: '+nativeAmount(posted.amount)+' '+esc(posted.currency)+'.':'La compra ya estaba reflejada en Capital.'} No se volverá a descontar.</p>`:
+    `${select('settlementChoice','Saldo del distribuidor',opt('debit','Descontar al guardar',startChoice)+
+      opt('already_reflected','Ya está descontado en Capital',startChoice)+opt('','No descontar por ahora',startChoice))}
+    <label hidden>Importe real que salió de la billetera (<span id="supplier-wallet-currency"></span>)<input name="walletAmount" inputmode="decimal" maxlength="20" disabled></label>
+    <p class="help full" id="supplier-settlement-preview" role="status"></p>`;
   const cost=editable?`<label>Mi costo en moneda original<input name="supplierAmount" inputmode="decimal" maxlength="20" value="${esc(amount)}"></label>
     ${select('supplierCurrency','Moneda del costo',supplierCostCurrencies.map(c=>opt(c,c==='BOB'?'Bolivianos (Bs)':c,code)).join(''))}
     <label ${code==='BOB'?'hidden':''}>Tasa aplicada (Bs por unidad)<input name="supplierRate" inputmode="decimal" maxlength="20" value="${esc(rate)}" ${code==='BOB'?'disabled':''}></label>
@@ -262,10 +280,11 @@ function resellerCostForm(id){
     `<p><b>Mi costo de la cuenta:</b> ${resellerBs(s.supplierCostBs)}${s.supplierAmount!=null&&code!=='BOB'?`<small>${esc(s.supplierAmount)} ${esc(code)} a Bs ${esc(s.supplierRate)}</small>`:''}</p>`;
   openModal('Origen y precios privados',`<form id="reseller-cost-form" class="form" data-id="${esc(id)}" data-provider="${esc(s.providerId||'')}" data-supplier-amount="${esc(amount)}" data-supplier-currency="${esc(code)}" data-supplier-rate="${esc(rate)}" data-central-sale="${esc(s.centralSaleBs??'')}">
     <p class="full">${esc(s.product)}. Estos datos son solo de administración.</p>
-    ${select('providerId','Distribuidor',options)}${cost}${resellerAmount('centralSaleBs','Lo que le cobré al revendedor (Bs)',false,true,s.centralSaleBs??'')}
-    <p class="help full">${providers.length?'':'No hay distribuidores activos en Central. Podés guardar los precios por separado. '}El vendedor reportó un costo de ${resellerBs(s.wholesaleBs)} y cobró al cliente ${resellerBs(s.retailBs)}. Guardar aquí no descuenta saldo. Si este distribuidor tiene una cuenta de saldo, desde la venta puedes pulsar «Actualizar saldo» e ingresar el total real.</p>
+    ${posted?`<p><b>Distribuidor:</b> ${esc(s.providerName||'Sin registrar')}</p>`:select('providerId','Distribuidor',options)}
+    ${cost}${resellerAmount('centralSaleBs','Lo que le cobré al revendedor (Bs)',false,true,s.centralSaleBs??'')}${settlement}
+    <p class="help full">${providers.length?'':'No hay distribuidores activos en Central. Podés guardar los precios por separado. '}El vendedor reportó un costo de ${resellerBs(s.wholesaleBs)} y cobró al cliente ${resellerBs(s.retailBs)}. El descuento se registra en Capital; no hace un pago externo al distribuidor.</p>
     ${submit('Guardar origen y precios')}</form>`);
-  updateSupplierCostPreview();
+  updateSupplierCostPreview();updateSupplierSettlement();
 }
 
 const renderResellerRows=()=>resellerSharedRows();
@@ -310,7 +329,7 @@ async function loadSellerPortal(manual=false){
   catch{if(epoch===portalEpoch)portalError='No se pudo sincronizar. Volvé a intentar.';}
   finally{if(epoch===portalEpoch){portalBusy=false;if(page==='portal')renderPortalRows();}}
 }
-document.addEventListener('input',e=>{if(e.target.closest('#reseller-cost-form')&&['supplierAmount','supplierRate'].includes(e.target.name))updateSupplierCostPreview();if(e.target.name==='durationDays'&&e.target.closest('#seller-manual-form'))updateExpiryHint();if(e.target.id==='portal-query'){portalQuery=e.target.value;portalPage=0;renderPortalRows();}});
+document.addEventListener('input',e=>{if(e.target.closest('#reseller-cost-form')&&['supplierAmount','supplierRate','walletAmount'].includes(e.target.name)){updateSupplierCostPreview();updateSupplierSettlement();}if(e.target.name==='durationDays'&&e.target.closest('#seller-manual-form'))updateExpiryHint();if(e.target.id==='portal-query'){portalQuery=e.target.value;portalPage=0;renderPortalRows();}});
 document.addEventListener('change',e=>{if(e.target.id==='portal-type'||e.target.id==='portal-stock'){if(e.target.id==='portal-type')portalType=e.target.value;else portalStock=e.target.value;portalPage=0;renderPortalRows();}});
 setInterval(()=>{if(state&&page==='portal'&&!document.hidden)loadSellerPortal();},30000);
 
@@ -356,7 +375,7 @@ function userForm(id=''){
   const u=id?usersData.users.find(x=>x.id===id):null;
   openModal(u?'Editar usuario':'Nuevo usuario',`<form id="user-form" data-id="${esc(id)}" class="form">${field('name','Nombre',u?.name||'','text',true)}${u?`<label>Usuario<input value="${esc(u.username)}" disabled></label>`:field('username','Usuario (letras, números, punto o guion)','','text',true)}<label>${u?'Nueva contraseña (déjala vacía para no cambiarla)':'Contraseña (mínimo 10 caracteres)'}<input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="256" ${u?'':'required'}></label>${submit('Guardar usuario')}</form>`);
 }
-function capitalView(){return head('Tu dinero, en un solo lugar.','Escribe el saldo actual de cada cuenta. Los cambios no cuentan como ganancias.',button('loan_receive','＋ Registrar préstamo')+button('new-wallet','＋ Añadir método'))+`<div class="actions gap">${button('transfer','Transferir entre cuentas')}${button('deposit','Añadir capital')}${button('withdrawal','Retirar capital')}${button('loan_draw','Prestar capital')}${button('loan_repay','Devolver capital')}</div><div class="three gap">${activeWallets().map(w=>`<section class="card"><div class="card-label">${esc(w.name)}</div><div class="value">${money(w.balance)}</div><small>${w.currency==='CREDIT'?'Saldo antiguo · pendiente de actualizar':currency(w.currency)}</small><p class="help">${w.currency==='CREDIT'?'Introduce el dinero que tienes ahora para actualizar esta cuenta.':(w.providerId?'Dinero en distribuidor':'Banco / billetera')}</p><div class="actions">${w.id==='loan-petty'?button('loan_receive','Cargar préstamo')+button('loan_draw','Prestar capital'):button('set-balance','Establecer saldo',w.id,'class="primary"')+button('archive-wallet','Archivar',w.id)}</div></section>`).join('')}</div>${capitalLoans()}<section class="panel gap"><h2>Historial de capital</h2><p class="help">Establecer saldo reemplaza el importe actual. Para mover dinero entre tus cuentas usa Transferir: así no lo cuentas dos veces.</p><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Movimiento</th><th>Detalle</th><th></th></tr></thead><tbody>${state.operations.filter(o=>o.type!=='sale').slice(0,150).map(o=>`<tr><td>${date(o.date)}</td><td>${esc({set_balance:'Saldo establecido',deposit:'Aporte',withdrawal:'Retiro',transfer:'Transferencia',reversal:'Anulación',loan_receive:'Préstamo recibido',loan_repay:'Devolución de préstamo',loan_draw:'Préstamo al negocio',loan_refill:'Reposición a caja chica',inventory_purchase:'Compra de cuenta completa',salary:'Retiro personal'}[o.type])}</td><td>${o.entries.map(e=>esc(wallet(e.walletId)?.name)+': '+esc(e.delta)+' '+currency(e.currency)).join('<br>')}<small>${esc(o.note||o.commissionNote||'')}</small></td><td>${!['reversal','set_balance','loan_receive','loan_repay','loan_draw','loan_refill','salary'].includes(o.type)&&!isReversed(o.id)?button('reverse','Anular',o.id):''}</td></tr>`).join('')}</tbody></table></div></section>`;}
+function capitalView(){return head('Tu dinero, en un solo lugar.','Escribe el saldo actual de cada cuenta. Los cambios no cuentan como ganancias.',button('loan_receive','＋ Registrar préstamo')+button('new-wallet','＋ Añadir método'))+`<div class="actions gap">${button('transfer','Transferir entre cuentas')}${button('deposit','Añadir capital')}${button('withdrawal','Retirar capital')}${button('loan_draw','Prestar capital')}${button('loan_repay','Devolver capital')}</div><div class="three gap">${activeWallets().map(w=>`<section class="card"><div class="card-label">${esc(w.name)}</div><div class="value">${money(w.balance)}</div><small>${w.currency==='CREDIT'?'Saldo antiguo · pendiente de actualizar':currency(w.currency)}</small><p class="help">${w.currency==='CREDIT'?'Introduce el dinero que tienes ahora para actualizar esta cuenta.':(w.providerId?'Dinero en distribuidor':'Banco / billetera')}</p><div class="actions">${w.id==='loan-petty'?button('loan_receive','Cargar préstamo')+button('loan_draw','Prestar capital'):button('set-balance','Establecer saldo',w.id,'class="primary"')+button('archive-wallet','Archivar',w.id)}</div></section>`).join('')}</div>${capitalLoans()}<section class="panel gap"><h2>Historial de capital</h2><p class="help">Establecer saldo reemplaza el importe actual. Para mover dinero entre tus cuentas usa Transferir: así no lo cuentas dos veces.</p><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Movimiento</th><th>Detalle</th><th></th></tr></thead><tbody>${state.operations.filter(o=>o.type!=='sale').slice(0,150).map(o=>`<tr><td>${date(o.date)}</td><td>${esc({set_balance:'Saldo establecido',deposit:'Aporte',withdrawal:'Retiro',transfer:'Transferencia',reversal:'Anulación',loan_receive:'Préstamo recibido',loan_repay:'Devolución de préstamo',loan_draw:'Préstamo al negocio',loan_refill:'Reposición a caja chica',inventory_purchase:'Compra de cuenta completa',supplier_payment:'Pago a distribuidor · venta de revendedor',salary:'Retiro personal'}[o.type])}</td><td>${o.entries.map(e=>esc(wallet(e.walletId)?.name)+': '+esc(e.delta)+' '+currency(e.currency)).join('<br>')}<small>${esc(o.note||o.commissionNote||'')}</small></td><td>${!['reversal','set_balance','loan_receive','loan_repay','loan_draw','loan_refill','salary','supplier_payment'].includes(o.type)&&!isReversed(o.id)?button('reverse','Anular',o.id):''}</td></tr>`).join('')}</tbody></table></div></section>`;}
 function observationsHTML(){
  const rows=activeProviders().filter(p=>!providerFilter||p.id===providerFilter).flatMap(p=>(p.scan?.candidates||[]).map((c,index)=>({...c,provider:p,index}))).filter(c=>(c.product+' '+c.variant+' '+c.provider.name).toLowerCase().includes(search.toLowerCase()));
  if(!rows.length)return '';
@@ -720,7 +739,7 @@ document.addEventListener('submit',async e=>{
     else if(f.id==='reseller-cost-form'){
       if(isSeller())return;
       const data={};
-      if(b.providerId!==f.dataset.provider)data.providerId=b.providerId;
+      if(b.providerId!==undefined&&b.providerId!==f.dataset.provider)data.providerId=b.providerId;
       if(b.supplierAmount!==undefined){
         const amount=b.supplierAmount.trim(),code=b.supplierCurrency,rate=b.supplierRate?.trim()||'';
         if(amount!==f.dataset.supplierAmount||code!==f.dataset.supplierCurrency||(code!=='BOB'&&rate!==f.dataset.supplierRate)){
@@ -733,10 +752,26 @@ document.addEventListener('submit',async e=>{
         }
       }
       if(b.centralSaleBs!==undefined&&b.centralSaleBs!==f.dataset.centralSale)data.centralSaleBs=b.centralSaleBs;
+      if(b.settlementChoice){
+        const parts=supplierSettlementParts(f);
+        if(parts.id&&parts.cost>0n){
+          if(parts.settle==='debit'){
+            if(!parts.walletCurrency)throw Error('Este distribuidor no tiene una billetera compatible. Elige No descontar por ahora para guardar el costo.');
+            if(!parts.same){
+              if(!(costMicro(b.walletAmount)>0n))throw Error('Escribe cuánto salió de la billetera en '+parts.walletCurrency+'.');
+              data.walletAmount=b.walletAmount.trim();
+            }
+          }
+          data.settlementAction=parts.settle;
+        }else if(parts.settle==='already_reflected')throw Error('Indica el distribuidor y el costo de la compra.');
+      }
       if(!Object.keys(data).length){modal.close();return;}
-      await api('reseller-sales/'+encodeURIComponent(f.dataset.id),data,'PATCH');
+      const result=await api('reseller-sales/'+encodeURIComponent(f.dataset.id),data,'PATCH');
       if(!state)return;
-      modal.close();await loadResellerSales();toast('Origen y precios guardados.');
+      modal.close();
+      if(data.settlementAction==='debit')await reload();
+      await loadResellerSales();
+      toast(data.settlementAction==='debit'&&result.sale?.supplierSettlement?.mode==='debit'?'Guardado. Descuento registrado en Capital.':'Origen y precios guardados.');
     }
     else if(f.id==='streamzone-integration-form'){const r=await api('integrations/streamzone/setup',b);f.reset();await reload();toast('StreamZone conectado: '+r.count+' productos en observaciones.');}
     else if(f.id==='generic-integration-form'){const r=await api('integrations/generic/save',b);f.reset();await reload();toast('Conexión de '+r.name+' guardada cifrada. Ya puedes probarla o sincronizar.');}
@@ -828,7 +863,7 @@ document.addEventListener('change',async e=>{try{
   if(t.closest('#combo-form'))updateComboItems();
   if(t.name==='accountClient'&&t.closest('#account-form,#combo-form')){const c=(state.clients||[]).find(c=>c.id===t.value);if(c){t.form.elements.clientName.value=c.name;t.form.elements.phone.value=c.phone;}}
   if(t.id==='seller-finance-month'){sellerFinanceMonth=t.value;renderSellerFinance();}
-  if(t.name==='supplierCurrency'&&t.closest('#reseller-cost-form'))updateSupplierCostPreview();
+  if(t.closest('#reseller-cost-form')&&['supplierCurrency','providerId','settlementChoice'].includes(t.name)){updateSupplierCostPreview();updateSupplierSettlement();}
   if(t.closest('#seller-manual-form')){
     if(t.name==='savedClient'&&t.value!==''){
       const c=sellerFormClients[Number(t.value)];
@@ -865,7 +900,6 @@ document.addEventListener('click',async e=>{
       }
     }
     else if(action==='reseller-cost')resellerCostForm(id);
-    else if(action==='reseller-provider-balance')resellerProviderBalance(id);
     else if(action==='reseller-secret'){b.disabled=true;await revealResellerSecret(id,b.dataset.legacy==='1');}
     else if(action==='catalog-run'){
       if(priceRequestBusy)return;
@@ -936,7 +970,6 @@ document.addEventListener('click',async e=>{
     else if(action==='start-finance-baseline'){if(state.financeBaseline){toast('La asesoría ya tiene punto de inicio.');return;}if(confirm('Esto marca tus saldos y deudas actuales como punto de partida. Las ventas anteriores se conservan, pero dejarán de formar parte del nuevo reparto. ¿Iniciar la asesoría desde hoy?'))await saveOperation({type:'finance_baseline',rate:state.settings.rate});}
     else if(action==='loan_refill'){ const l=(state.loans||[]).find(l=>l.pool&&Number(l.outstanding)>0&&(!id||l.id===id));if(!l){toast('No tienes un préstamo activo de caja chica para reponer.');return;}financeForm('loan_repay',l.id);const f=$('#finance-form');f.elements.returnTo.value='pool';loanFormPreview();}
     else if(action==='refresh')await reload();
-    else if(action==='another-account')window.open('/?otra-cuenta=1','_blank','noopener,noreferrer');
     else if(action==='logout'){await api('logout',{});keepAccountScope();state=null;modal.close();login();}
     else if(action==='complete-sale-price'){
       const sale=state.operations.find(o=>o.id===id&&o.pricePending&&!isReversed(o.id));

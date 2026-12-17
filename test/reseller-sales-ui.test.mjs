@@ -114,15 +114,31 @@ test('Costo privado convierte USD 2,20 a Bs28,60 con la tasa aplicada',async()=>
   assert.doesNotMatch(document.querySelector('#modal-body').textContent,/descontar ahora/i);
 });
 
-test('Actualizar saldo solo abre el saldo del proveedor enlazado y exige el total real',async()=>{
+test('Al guardar, una compra nueva propone descuento y pide importe real si las monedas no coinciden',async()=>{
   const {context,document}=await adminUi();
-  vm.runInContext(`state.providers=[{id:'priv-q',name:'Tecno de prueba',walletId:'q-funds'}];
-    state.wallets=[{id:'q-funds',providerId:'priv-q',name:'Tecno de prueba',balance:'25.840000',currency:'USDT'},{id:'bank',name:'Banco',balance:'100',currency:'BOB'}];
-    render();resellerProviderBalance(record.id)`,context);
-  assert.equal(document.querySelector('#balance-form').dataset.id,'q-funds');
-  assert.match(document.querySelector('#balance-form').textContent,/total que tienes ahora/);
-  assert.ok(document.querySelector('[data-action="reseller-provider-balance"]'));
-  vm.runInContext(`state.me={id:'s1',role:'seller'};render()`,context);
+  vm.runInContext(`record.supplierSettlementSuggested=true;record.supplierCurrency='USD';record.supplierAmount=2.2;record.supplierRate=13;
+    resellerData.providers[0].walletCurrency='USDT';resellerCostForm(record.id)`,context);
+  assert.equal(document.querySelector('[name="settlementChoice"] option[selected]').value,'debit');
+  assert.equal(document.querySelector('[name="walletAmount"]').required,true);
+  assert.match(document.querySelector('#supplier-settlement-preview').textContent,/importe real en USDT/);
+  document.querySelector('[name="walletAmount"]').value='2,20';
+  vm.runInContext('updateSupplierSettlement()',context);
+  assert.match(document.querySelector('#supplier-settlement-preview').textContent,/2,2 USDT.*una sola vez/);
   assert.equal(document.querySelector('[data-action="reseller-provider-balance"]'),null);
-  assert.equal(vm.runInContext("resellerProviderWallet('priv-q')",context),null);
+  assert.equal(document.querySelector('[data-action="another-account"]'),null);
+});
+
+test('Ventas anteriores no descuentan por defecto y una compra contabilizada bloquea editar su origen',async()=>{
+  const {context,document}=await adminUi();
+  vm.runInContext('resellerCostForm(record.id)',context);
+  assert.equal(document.querySelector('[name="settlementChoice"] option[selected]').value,'');
+  assert.match(document.querySelector('#supplier-settlement-preview').textContent,/No se modificará/);
+  vm.runInContext("record.supplierSettlementSuggested=true;record.createdAt='2026-12-17T01:00:00Z';record.date='2026-12-15';resellerCostForm(record.id)",context);
+  assert.equal(document.querySelector('[name="settlementChoice"] option[selected]').value,'');
+  vm.runInContext(`record.supplierSettlement={mode:'debit',amount:2.2,currency:'USDT'};resellerCostForm(record.id)`,context);
+  assert.equal(document.querySelector('[name="providerId"]'),null);
+  assert.equal(document.querySelector('[name="supplierAmount"]'),null);
+  assert.equal(document.querySelector('[name="settlementChoice"]'),null);
+  assert.ok(document.querySelector('[name="centralSaleBs"]'));
+  assert.match(document.querySelector('#modal').textContent,/No se volverá a descontar/);
 });

@@ -153,7 +153,7 @@ export function applyOperation(original, command, meta) {
     if(profile){profile.slot.saleId=op.id;profile.slot.clientName=op.client.name;profile.slot.expiresAt=op.expiresAt;}
   } else if (command.type === 'reversal') {
     const target=state.operations.find(o=>o.id===command.targetId);
-    if(!target||['reversal','set_balance','loan_receive','loan_repay','loan_draw','loan_refill','salary'].includes(target.type))throw Error('No se puede anular ese movimiento.');
+    if(!target||['reversal','set_balance','loan_receive','loan_repay','loan_draw','loan_refill','salary','supplier_payment'].includes(target.type))throw Error('No se puede anular ese movimiento.');
     if(state.operations.some(o=>o.reverses===target.id))throw Error('El movimiento ya fue anulado.');
     if(target.type==='inventory_purchase'){
       const batch=state.inventory?.find(b=>b.id===target.id);if(!batch||batch.slots.some(s=>s.saleId))throw Error('Primero anula las ventas vinculadas a esta cuenta completa.');batch.cancelled=true;

@@ -1,7 +1,7 @@
 import {isAdmin} from './scope.mjs';
 import {ADMIN_ID} from './users.mjs';
-import {units} from './ledger.mjs';
-import {createHmac} from 'node:crypto';
+import {units,decimal} from './ledger.mjs';
+import {createHmac,randomUUID} from 'node:crypto';
 import {seal,unseal} from './accounts.mjs';
 
 export const RESELLER_SALES_PATH='/api/reseller-sales';
@@ -71,6 +71,7 @@ function supplierCostEdit(s,body){
     next={supplierCostCents,supplierQuote:supplierCostCents===s.supplierCostCents?existing:null};
   }
   const unchanged=s.supplierCostCents===next.supplierCostCents&&sameQuote(existing,next.supplierQuote);
+  if(!unchanged&&s.supplierSettlement)conflict('El costo ya quedó conciliado con el distribuidor.');
   if(!unchanged&&s.accountId&&s.supplierCostCents!==null)
     invalid('El costo viene de la ficha de Central y no se puede editar desde esta venta.');
   return {...next,unchanged};
@@ -84,6 +85,14 @@ function saleDate(date){
 const toBs=amount=>amount===null?null:amount/100;
 
 const isActiveSaleProvider=p=>!!p&&p.archived!==true&&!!p.id&&!!p.name;
+export function eligibleSupplierWallet(state,p){
+  return isActiveSaleProvider(p)&&p.paymentMode==='prepago'&&p.walletId&&p.walletId!=='loan-petty'?
+    (state.wallets||[]).find(w=>w.id===p.walletId&&w.providerId===p.id&&!w.archived&&!w.migratedTo&&
+      ['BOB','USDT'].includes(w.currency))||null:null;
+}
+function supplierSettlementView(s){
+  return s?{mode:s.mode,amount:toDecimal(s.amountMicros),currency:s.currency,walletId:s.walletId,postedAt:s.postedAt}:null;
+}
 function providerAttribution(s,context){
   const hasSnapshot=own(s,'providerId')||own(s,'providerName');
   const account=!hasSnapshot&&s.accountId?context?.accountsById.get(s.accountId):null;
@@ -117,6 +126,8 @@ export function resellerSaleView(s,admin,context){
       ...(s.accountId?{accountId:s.accountId,accountLabel:s.accountLabel}:{}),
       ...providerAttribution(s,context),
       supplierCostBs:toBs(s.supplierCostCents),
+      supplierSettlement:supplierSettlementView(s.supplierSettlement),
+      supplierSettlementSuggested:s.supplierSettlementSuggested===true,
       supplierAmount:toDecimal(s.supplierQuote?.amountMicros),
       supplierCurrency:s.supplierQuote?.currency??null,
       supplierRate:toDecimal(s.supplierQuote?.rateMicros),
@@ -199,7 +210,7 @@ async function createManualResellerSale(store,body,actor,secret){
     record.clientPhone=client.phone||'';
   }
   return store.createResellerSale({
-    ...makeResellerSale(record,actor,actor,new Date().toISOString()),original,...(sealed?{sealed}:{}),
+    ...makeResellerSale(record,actor,actor,new Date().toISOString()),original,supplierSettlementSuggested:true,...(sealed?{sealed}:{}),
   });
 }
 export function resellerAssignmentInput(body,actor){
@@ -271,8 +282,12 @@ export function amendResellerSale(s,actor,body,now,providersById){
     if(own(body,'providerId')){
       if(typeof body.providerId!=='string'||body.providerId.length>150)invalid('El distribuidor no es válido.');
       const providerId=body.providerId.trim(),match=providersById?.get(providerId);
-      if(providerId&&!isActiveSaleProvider(match))invalid('Elige un distribuidor activo.');
-      provider={providerId,providerName:match?.name||''};
+      if(s.supplierSettlement){
+        if(providerId!==s.providerId)conflict('El distribuidor ya quedó conciliado con esta venta.');
+      }else{
+        if(providerId&&providerId!==s.providerId&&!isActiveSaleProvider(match))invalid('Elige un distribuidor activo.');
+        provider={providerId,providerName:match?.name||((providerId&&providerId===s.providerId)?s.providerName||'':'')};
+      }
     }
     return unchanged&&centralSaleCents===(s.centralSaleCents??null)&&Object.keys(provider).every(k=>provider[k]===s[k])?
       s:{...s,supplierCostCents,supplierQuote,centralSaleCents,...provider};
@@ -297,6 +312,63 @@ export function amendResellerSale(s,actor,body,now,providersById){
   return {...s,retailCents,date,status:'reported',reportedAt:now,reportedBy:actor.id};
 }
 
+export function settleResellerSupplier(s,state,actor,body,postedAt){
+  if(!isAdmin(actor))forbidden();
+  if(!s)missing();
+  const {settlementAction:mode,walletAmount,...edit}=body;
+  if(mode!=='debit'&&mode!=='already_reflected')invalid('Selecciona cómo quedó pagado el distribuidor.');
+  fields(edit,['providerId','supplierCostBs','centralSaleBs',...quoteFields]);
+  const hasWalletAmount=!empty(walletAmount);
+  if(mode==='already_reflected'&&hasWalletAmount)invalid('No indiques un débito si el pago ya está reflejado.');
+  const providersById=new Map((state.providers||[]).map(p=>[p.id,p]));
+  let sale=Object.keys(edit).length?amendResellerSale(s,actor,edit,postedAt,providersById):s;
+  // El marcador conserva la liquidación incluso si se archiva el libro o cambia la billetera.
+  const previous=s.supplierSettlement;
+  if(previous){
+    if(previous.mode!==mode||(hasWalletAmount&&supplierMicros(walletAmount,'Débito real')!==BigInt(previous.amountMicros)))
+      conflict('El pago de esta venta ya quedó registrado y no se puede repetir ni cambiar.');
+    return {sale,journal:null};
+  }
+  const account=!own(sale,'providerId')&&!own(sale,'providerName')&&sale.accountId?
+    (state.accounts||[]).find(a=>a.id===sale.accountId):null;
+  const id=sale.providerId||account?.providerId,provider=providersById.get(id);
+  if(!id)invalid('Selecciona el distribuidor de esta compra.');
+  if(sale.supplierCostCents==null)invalid('Guarda el monto y la moneda de la compra antes de registrar el pago.');
+  const quote=sale.supplierQuote||{currency:'BOB',amountMicros:sale.supplierCostCents*10_000,rateMicros:null};
+  const sourceAmount=BigInt(quote.amountMicros);
+  const providerName=sale.providerName||account?.providerName||provider?.name||'';
+  if(mode==='already_reflected')return {
+    sale:{...sale,providerId:id,providerName,supplierSettlement:{mode,amountMicros:Number(sourceAmount),currency:quote.currency,walletId:null,postedAt}},
+    journal:null,
+  };
+  const wallet=eligibleSupplierWallet(state,provider);
+  if(!wallet)invalid('El distribuidor necesita una billetera prepaga activa propia en Bs o USDT.');
+  let amount=sourceAmount;
+  if(wallet.currency!==quote.currency){
+    if(!hasWalletAmount)invalid('Indica el importe real descontado en '+wallet.currency+'; la moneda de compra es '+quote.currency+'.');
+    amount=supplierMicros(walletAmount,'Débito real');
+  }else if(hasWalletAmount&&supplierMicros(walletAmount,'Débito real')!==amount){
+    invalid('El débito debe coincidir con el monto de compra en '+wallet.currency+'.');
+  }
+  if(amount<=0n)invalid('El débito debe ser mayor que cero.');
+  const balance=units(wallet.balance);
+  if(amount>balance)conflict('Saldo insuficiente en la billetera del distribuidor. No se guardó ningún cambio.');
+  const rate=units(state.settings?.rate);
+  if(rate<=0n)invalid('Configura la tasa contable de Central.');
+  const amountUSDT=wallet.currency==='USDT'?amount:(amount*1_000_000n+rate/2n)/rate;
+  const operationId=randomUUID(),settlement={mode,amountMicros:Number(amount),currency:wallet.currency,walletId:wallet.id,postedAt,operationId};
+  const journal={
+    id:operationId,type:'supplier_payment',date:postedAt,idempotencyKey:'reseller-supplier-payment:'+sale.id,
+    fingerprint:JSON.stringify({resellerSaleId:sale.id,providerId:id,walletId:wallet.id,amount:decimal(amount)}),
+    resellerSaleId:sale.id,providerId:id,rate:decimal(rate),userId:actor.id,userName:actor.name,
+    entries:[{walletId:wallet.id,currency:wallet.currency,delta:decimal(-amount),valueUSDT:decimal(-amountUSDT)}],
+    profitUSDT:'0.000000',profitBOB:'0.000000',note:'Pago interno a distribuidor vinculado a reventa',
+  };
+  sale={...sale,providerId:id,providerName,supplierSettlement:settlement};
+  wallet.balance=decimal(balance-amount);
+  return {sale,journal};
+}
+
 export async function resellerSalesApi({store,me,method,id,secretId,secret,body,send}){
   const admin=isAdmin(me);
   if(!admin&&!isActiveReseller(me))return send(403,{error:'Acceso restringido a revendedores activos.'});
@@ -318,7 +390,7 @@ export async function resellerSalesApi({store,me,method,id,secretId,secret,body,
         sales:records.map(record=>resellerSaleView(record,admin,context)),
         ...(admin?{resellers:users.filter(isActiveReseller).map(({id,username,name})=>({id,username,displayName:name})),
           eligibleAccounts:accounts.map(assignableAccountView),
-          providers:context.providers.filter(isActiveSaleProvider).map(({id,name})=>({id,name}))}:{}),
+          providers:context.providers.filter(isActiveSaleProvider).map(({id,name,walletCurrency})=>({id,name,walletCurrency:walletCurrency??null}))}:{}),
       });
     }
     if(method==='POST'&&!id){
@@ -341,6 +413,11 @@ export async function resellerSalesApi({store,me,method,id,secretId,secret,body,
     }
     if(method==='PATCH'&&id){
       const input=await body();
+      if(input&&own(input,'settlementAction')){
+        if(!admin)forbidden();
+        const sale=await store.settleResellerSale(id,me,(s,state)=>settleResellerSupplier(s,state,me,input,new Date().toISOString()));
+        return send(200,{sale:await viewOneSale(store,sale,admin)});
+      }
       const context=admin&&input&&own(input,'providerId')?providerContext(await store.readResellerSaleSuppliers([])):undefined;
       const sale=await store.changeResellerSale(id,me,s=>amendResellerSale(s,me,input,new Date().toISOString(),context?.providersById));
       return send(200,{sale:await viewOneSale(store,sale,admin)});
