@@ -38,7 +38,25 @@ function saleDate(date){
 }
 const toBs=amount=>amount===null?null:amount/100;
 
-export function resellerSaleView(s,admin){
+const isActiveSaleProvider=p=>!!p&&p.archived!==true&&!!p.id&&!!p.name;
+function providerAttribution(s,context){
+  const hasSnapshot=own(s,'providerId')||own(s,'providerName');
+  const account=!hasSnapshot&&s.accountId?context?.accountsById.get(s.accountId):null;
+  const source=hasSnapshot?s:account;
+  const providerId=source?.providerId||'';
+  return {providerId,providerName:source?.providerName||context?.providersById.get(providerId)?.name||''};
+}
+function providerContext({providers,accounts}){
+  return {providers,providersById:new Map(providers.map(p=>[p.id,p])),accountsById:new Map(accounts.map(a=>[a.id,a]))};
+}
+async function viewOneSale(store,s,admin){
+  // No se consulta la ficha de Central para un vendedor, ni se devuelven sus datos.
+  const needsAccount=s.accountId&&!own(s,'providerId')&&!own(s,'providerName');
+  const context=admin&&(needsAccount||(s.providerId&&!s.providerName))?
+    providerContext(await store.readResellerSaleSuppliers(needsAccount?[s.accountId]:[])):undefined;
+  return resellerSaleView(s,admin,context);
+}
+export function resellerSaleView(s,admin,context){
   return {
     id:s.id,resellerId:s.resellerId,resellerName:s.resellerName,product:s.product,date:s.date,
     wholesaleBs:toBs(s.wholesaleCents),retailBs:toBs(s.retailCents),
@@ -52,8 +70,10 @@ export function resellerSaleView(s,admin){
     }:{}),
     ...(admin?{
       ...(s.accountId?{accountId:s.accountId,accountLabel:s.accountLabel}:{}),
+      ...providerAttribution(s,context),
       supplierCostBs:toBs(s.supplierCostCents),
-      adminMarginBs:s.supplierCostCents===null?null:toBs(s.wholesaleCents-s.supplierCostCents),
+      centralSaleBs:toBs(s.centralSaleCents??null),
+      adminMarginBs:s.supplierCostCents===null?null:toBs((s.centralSaleCents??s.wholesaleCents)-s.supplierCostCents),
     }:{}),
   };
 }
@@ -173,7 +193,8 @@ export function makeResellerAssignment(input,account,reseller,actor,day,now){
   if(!isAssignableAccount(account,day))invalid('Esa cuenta no está disponible para asignarla. Actualiza la lista.');
   return {...makeResellerSale({...input,retailCents:null,product:account.product.trim(),
     supplierCostCents:accountCostCents(account)},reseller,actor,now),
-    accountLabel:assignableAccountView(account).label,original:{...input}};
+    accountLabel:assignableAccountView(account).label,original:{...input},
+    ...(account.providerId||account.providerName?{providerId:account.providerId||'',providerName:account.providerName||''}:{})};
 }
 export const assignedAccountConflict=()=>conflict('Esa cuenta ya fue asignada. Actualiza la lista.');
 export function makeResellerSale(input,reseller,actor,now){
@@ -190,16 +211,25 @@ export function resendResellerSale(old,next){
   }
   return old;
 }
-export function amendResellerSale(s,actor,body,now){
+export function amendResellerSale(s,actor,body,now,providersById){
   const admin=isAdmin(actor);
   if(!s||(!admin&&s.resellerId!==actor.id))missing();
-  if(body&&own(body,'supplierCostBs')&&!own(body,'status')){
+  if(body&&(own(body,'providerId')||own(body,'centralSaleBs')||(own(body,'supplierCostBs')&&!own(body,'status')))){
     if(!admin)forbidden();
-    fields(body,['supplierCostBs']);
-    const supplierCostCents=cents(body.supplierCostBs,'Costo proveedor',{optional:true,zero:true});
+    fields(body,['supplierCostBs','providerId','centralSaleBs']);
+    const supplierCostCents=own(body,'supplierCostBs')?cents(body.supplierCostBs,'Costo proveedor',{optional:true,zero:true}):s.supplierCostCents;
+    const centralSaleCents=own(body,'centralSaleBs')?cents(body.centralSaleBs,'Cobro de Central',{optional:true,zero:true}):(s.centralSaleCents??null);
     if(s.accountId&&s.supplierCostCents!==null&&supplierCostCents!==s.supplierCostCents)
       invalid('El costo viene de la ficha de Central y no se puede editar desde esta venta.');
-    return supplierCostCents===s.supplierCostCents?s:{...s,supplierCostCents};
+    let provider={};
+    if(own(body,'providerId')){
+      if(typeof body.providerId!=='string'||body.providerId.length>150)invalid('El distribuidor no es válido.');
+      const providerId=body.providerId.trim(),match=providersById?.get(providerId);
+      if(providerId&&!isActiveSaleProvider(match))invalid('Elige un distribuidor activo.');
+      provider={providerId,providerName:match?.name||''};
+    }
+    return supplierCostCents===s.supplierCostCents&&centralSaleCents===(s.centralSaleCents??null)&&Object.keys(provider).every(k=>provider[k]===s[k])?
+      s:{...s,supplierCostCents,centralSaleCents,...provider};
   }
   if(body?.status==='confirmed'){
     if(!admin)forbidden();
@@ -237,10 +267,13 @@ export async function resellerSalesApi({store,me,method,id,secretId,secret,body,
     if(method==='GET'&&!id){
       const [records,users,accounts]=await Promise.all([store.listResellerSales(admin?null:me.id),
         admin?store.listUsers():[],admin?store.listAssignableResellerAccounts():[]]);
+      const context=admin?providerContext(await store.readResellerSaleSuppliers(records
+        .filter(r=>r.accountId&&!own(r,'providerId')&&!own(r,'providerName')).map(r=>r.accountId))):undefined;
       return send(200,{
-        sales:records.map(record=>resellerSaleView(record,admin)),
+        sales:records.map(record=>resellerSaleView(record,admin,context)),
         ...(admin?{resellers:users.filter(isActiveReseller).map(({id,username,name})=>({id,username,displayName:name})),
-          eligibleAccounts:accounts.map(assignableAccountView)}:{}),
+          eligibleAccounts:accounts.map(assignableAccountView),
+          providers:context.providers.filter(isActiveSaleProvider).map(({id,name})=>({id,name}))}:{}),
       });
     }
     if(method==='POST'&&!id){
@@ -248,23 +281,24 @@ export async function resellerSalesApi({store,me,method,id,secretId,secret,body,
       if(payload&&own(payload,'accountId')){
         const input=resellerAssignmentInput(payload,me);
         const sale=await store.assignResellerSale(input,me,makeResellerAssignment);
-        return send(200,{sale:resellerSaleView(sale,admin)});
+        return send(200,{sale:await viewOneSale(store,sale,admin)});
       }
       if(manualPayload(payload)){
         const sale=await createManualResellerSale(store,payload,me,secret);
-        return send(200,{sale:resellerSaleView(sale,admin)});
+        return send(200,{sale:await viewOneSale(store,sale,admin)});
       }
       const input=resellerSaleInput(payload,me);
       // Los formularios antiguos pueden repetir una operación ya realizada, pero ya no crearla.
       const stored=await store.getResellerSale(input.id);
       if(!stored){if(!admin)forbidden();invalid('Selecciona una cuenta existente de Central para asignarla.');}
       const sale=resendResellerSale(stored,{createdBy:me.id,original:input});
-      return send(200,{sale:resellerSaleView(sale,admin)});
+      return send(200,{sale:await viewOneSale(store,sale,admin)});
     }
     if(method==='PATCH'&&id){
       const input=await body();
-      const sale=await store.changeResellerSale(id,me,s=>amendResellerSale(s,me,input,new Date().toISOString()));
-      return send(200,{sale:resellerSaleView(sale,admin)});
+      const context=admin&&input&&own(input,'providerId')?providerContext(await store.readResellerSaleSuppliers([])):undefined;
+      const sale=await store.changeResellerSale(id,me,s=>amendResellerSale(s,me,input,new Date().toISOString(),context?.providersById));
+      return send(200,{sale:await viewOneSale(store,sale,admin)});
     }
     return send(405,{error:'Método no permitido.'});
   }catch(e){
