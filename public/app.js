@@ -38,7 +38,7 @@ async function api(path,data,method=data===undefined?'GET':'POST'){
   let response;try{response=await fetch('/api/'+path,{method,headers:data===undefined?{}:{'Content-Type':'application/json','X-Jacare-Request':'1'},body:data===undefined?undefined:JSON.stringify(data),signal:AbortSignal.timeout(45000)});}catch{throw Error('No se pudo conectar. Si estabas guardando una venta, reintenta el mismo formulario para evitar duplicados.');}
   const result=await response.json();if(!response.ok){if(response.status===401&&path!=='login'){state=null;login();}throw Error(result.error||'No se pudo completar la solicitud.');}return result;
 }
-function login(){resellerEpoch++;resellerData=null;resellerBusy=false;resellerError='';resellerFilter='';salesView='standard';sellerFinanceMonth='';clearResellerSecret();portalVisibleRows=[];portalData=null;portalEpoch++;portalBusy=false;portalError='';portalQuery='';portalType='';portalStock='';portalPage=0;priceReview=null;priceRunId=null;priceReviewEpoch++;hideAccountSecrets();if(modal.open)modal.close();app.innerHTML=`<section class="panel login">${centralMark()}<h1>Jacare Central</h1><p class="help">Panel privado de cuentas, ventas y distribuidores.</p><form id="login-form"><label>Usuario<input name="username" autocomplete="username" required maxlength="60"></label><label>Contraseña<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label><button class="primary">Entrar al panel</button><p id="login-error" class="error login-status" role="alert"></p></form></section>`;$('#ai-toggle').hidden=true;$('#ai-panel').hidden=true;window.jacareChat?.setSession(null);}
+function login(){resellerEpoch++;resellerData=null;resellerBusy=false;resellerError='';salesView='standard';sellerFinanceMonth='';clearResellerSecret();portalVisibleRows=[];portalData=null;portalEpoch++;portalBusy=false;portalError='';portalQuery='';portalType='';portalStock='';portalPage=0;priceReview=null;priceRunId=null;priceReviewEpoch++;hideAccountSecrets();if(modal.open)modal.close();app.innerHTML=`<section class="panel login">${centralMark()}<h1>Jacare Central</h1><p class="help">Panel privado de cuentas, ventas y distribuidores.</p><form id="login-form"><label>Usuario<input name="username" autocomplete="username" required maxlength="60"></label><label>Contraseña<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label><button class="primary">Entrar al panel</button><p id="login-error" class="error login-status" role="alert"></p></form></section>`;$('#ai-toggle').hidden=true;$('#ai-panel').hidden=true;window.jacareChat?.setSession(null);}
 async function loadUsers(){usersData=await api('users'+(reportMonth?'?month='+reportMonth:''));}
 async function reload(){[state,summary]=await Promise.all([api('state'),api('report'+(reportMonth?'?month='+reportMonth:''))]);if(!Object.keys(navNames()).includes(page))page='overview';if(page==='users'&&!isSeller())await loadUsers();render();if(!binanceQuote)refreshBinance();}
 function render(){
@@ -51,35 +51,57 @@ function render(){
   $('#ai-toggle').hidden=isSeller();
   window.jacareChat?.setSession(isSeller()?null:state.me?.id, payload=>api('chat',payload));
 }
-let resellerData=null,resellerBusy=false,resellerEpoch=0,resellerError='',resellerFilter='',salesView='standard';
+let resellerData=null,resellerBusy=false,resellerEpoch=0,resellerError='',salesView='standard';
 const onAssignedSales=()=>page==='sales'&&(isSeller()||salesView==='assigned');
 const salesSwitcher=()=>`<div class="actions gap" aria-label="Vistas de ventas">${button('sales-view','Registro habitual','standard',`aria-pressed="${!onAssignedSales()}" class="${onAssignedSales()?"":"primary"}"`)}${button('sales-view','Revendedores','assigned',`aria-pressed="${onAssignedSales()}" class="${onAssignedSales()?"primary":""}"`)}</div>`;
-const resellerLabels={assigned:'Pendiente de registrar precio',reported:'Pendiente de confirmar',confirmed:'Pago confirmado'};
 const resellerBs=value=>value==null?'—':money(value)+' Bs';
 function resellerSalesView(){
-  return head(isSeller()?'Mis ventas':'Ventas de revendedores',isSeller()?'Registra tus ventas sin tocar saldos.':'Consulta las ventas del equipo, registra tu costo privado o asigna una cuenta.',
-    isSeller()?button('seller-manual','＋ Registrar venta','','class="primary"'):button('reseller-new','＋ Asignar cuenta','','class="primary"'))+(isSeller()?'':salesSwitcher())
-    +`<section class="panel"><div class="filters"><label>Estado<select id="reseller-filter">${opt('','Todos',resellerFilter)}${Object.entries(resellerLabels).map(([k,v])=>opt(k,v,resellerFilter)).join('')}</select></label></div>
-    <p id="reseller-status" class="help" role="status"></p><div id="reseller-rows"></div>
-    <p class="help">El precio público de Shop es independiente. Este registro no mueve saldos ni entrega accesos.</p></section>`+(isSeller()?sellerLegacySales():'');
+  return head(isSeller()?'Mis ventas':'Ventas de revendedores',isSeller()?'Registra la venta después de cobrar al cliente.':'Consulta las ventas registradas y anota el origen y tu costo interno.',
+    isSeller()?button('seller-manual','＋ Registrar venta','','class="primary"'):'')+(isSeller()?'':salesSwitcher())
+    +`<section class="panel"><p id="reseller-status" class="help" role="status"></p><div id="reseller-rows"></div></section>`;
 }
 const sellerFinanceActive=()=>page==='finance'&&isSeller();
 const resellerViewActive=()=>onAssignedSales()||sellerFinanceActive();
 const resellerPhoneCountries=[['591','Bolivia +591'],['51','Perú +51'],['54','Argentina +54'],['55','Brasil +55'],['56','Chile +56'],['57','Colombia +57'],['52','México +52'],['34','España +34'],['1','EE. UU. / Canadá +1'],['other','Otro / número completo']];
 const resellerTypes=['Individual','Perfil','Cuenta completa','Activación en tu cuenta','Otro'];
 const sellLink=phone=>/^\+[1-9]\d{6,14}$/.test(phone||'')?`<a href="https://wa.me/${phone.slice(1)}" target="_blank" rel="noopener noreferrer">Abrir WhatsApp</a>`:'';
+function resellerLegacyRows(){
+  const byOperation=new Map();
+  for(const a of state.accounts||[]){
+    if(a.saleId&&!a.cancelled&&!a.archived&&!byOperation.has(a.saleId))byOperation.set(a.saleId,a);
+  }
+  return (state.operations||[]).filter(o=>o.type==='sale'&&!isReversed(o.id)).map(o=>{
+    const a=byOperation.get(o.id);
+    return {id:o.id,legacy:true,product:o.product,clientName:o.client?.name,clientPhone:o.client?.phone,date:o.saleDate||o.date,
+      expiresAt:o.expiresAt,serviceType:o.serviceType,retailBs:o.pricePending?null:(o.incomeBOB??((o.receivedCurrency||'BOB')==='BOB'?o.received:null)),
+      wholesaleBs:o.costBOB??(o.costCurrency==='BOB'?o.cost:null),resellerMarginBs:o.pricePending?null:o.profitBOB,
+      accountEmail:a?.username,hasPassword:!!a?.hasPassword&&a.ownerId===state.me?.id,legacyAccountId:a?.id};
+  });
+}
+function finishedResellerRows(){
+  return (resellerData?.sales||[]).filter(s=>s.retailBs!=null);
+}
 function resellerSharedRows(){
   const target=$('#reseller-rows'),status=$('#reseller-status');if(!target||!status)return;
   status.textContent=resellerError||(resellerBusy?'Consultando Central…':'');
-  if(!resellerData){target.innerHTML='';return;}
-  const seller=isSeller(),rows=resellerData.sales.filter(s=>!resellerFilter||s.status===resellerFilter);
-  if(!rows.length){target.innerHTML=empty('No hay ventas con este estado.');return;}
-  target.innerHTML=`<div class="table-wrap"><table><thead><tr><th>Producto / cliente</th>${seller?'':'<th>Revendedor</th>'}<th>Fecha / vencimiento</th><th>Costo del revendedor</th><th>Precio cobrado</th><th>${seller?'Mi ganancia bruta':'Ganancia del revendedor'}</th>${seller?'':'<th>Mi costo / ganancia bruta</th>'}<th>Estado</th><th>Acciones</th></tr></thead><tbody>${rows.map(s=>`<tr><td class="wide"><b>${esc(s.product)}</b>${s.clientName?`<small>${esc(s.clientName)}</small>`:''}${!seller&&s.accountLabel?`<small>${esc(s.accountLabel)}</small>`:''}</td>${seller?'':`<td>${esc(s.resellerName)}</td>`}<td>${date(s.date)}<small>${s.expiresAt?'Vence: '+date(s.expiresAt):'Sin vencimiento guardado'}</small></td><td>${resellerBs(s.wholesaleBs)}</td><td>${resellerBs(s.retailBs)}</td><td>${resellerBs(s.resellerMarginBs)}</td>${seller?'':`<td>${resellerBs(s.supplierCostBs)} / ${resellerBs(s.adminMarginBs)}</td>`}<td><span class="tag">${esc(s.manual&&s.status==='reported'?'Registrada':resellerLabels[s.status]||s.status)}</span></td><td><div class="actions">${button('reseller-detail','Ver detalle',s.id)}${s.status==='assigned'&&seller?button('reseller-price','Registrar precio vendido',s.id):s.status==='reported'&&!seller?button('reseller-confirm','Confirmar pago',s.id):''}${!seller&&s.supplierCostBs==null?button('reseller-cost','Registrar mi costo',s.id):''}</div></td></tr>`).join('')}</tbody></table></div>`;
-}
-function sellerLegacySales(){
-  const rows=(state.operations||[]).filter(x=>x.type==='sale');
-  if(!rows.length)return '';
-  return `<details class="panel gap"><summary>Ventas del registro anterior (${rows.length})</summary><div class="table-wrap"><table><thead><tr><th>Producto y cliente</th><th>Fecha</th><th>Vencimiento</th><th>Cobrado</th><th>WhatsApp</th></tr></thead><tbody>${rows.map(s=>`<tr><td><b>${esc(s.product)}</b><small>${esc(s.client?.name||'')}</small></td><td>${date(s.saleDate||s.date)}</td><td>${s.expiresAt?date(s.expiresAt):'—'}</td><td>${s.pricePending?'Precio pendiente':money(s.received)+' '+currency(s.receivedCurrency||'BOB')}</td><td>${sellLink(s.client?.phone)||'—'}</td></tr>`).join('')}</tbody></table></div></details>`;
+  const seller=isSeller();
+  const rows=[...finishedResellerRows(),...(seller?resellerLegacyRows():[])].sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+  if(!rows.length){target.innerHTML=(!resellerData&&resellerBusy)?'':empty('Todavía no hay ventas registradas.');return;}
+  target.innerHTML=`<div class="table-wrap"><table><thead><tr><th>Producto / cliente</th>${seller?'':'<th>Revendedor</th><th>Distribuidor</th>'}
+    <th>Fecha / vencimiento</th><th>${seller?'Cobro':'Él cobró al cliente'}</th><th>${seller?'Mi costo':'Costo que él registró'}</th><th>Ganancia del vendedor</th>
+    ${seller?'':'<th>Mi costo / mi venta al revendedor</th><th>Mi ganancia bruta</th>'}<th>Contacto</th><th>Correo / contraseña del servicio</th><th>Detalle</th></tr></thead><tbody>${rows.map(s=>`
+    <tr><td class="wide"><b>${esc(s.product)}</b><small>${esc(s.clientName||'Sin cliente')}</small>
+    ${!seller&&s.accountLabel?`<small>${esc(s.accountLabel)}</small>`:''}</td>
+    ${seller?'':`<td>${esc(s.resellerName)}</td><td>${esc(s.providerName||'Sin registrar')}</td>`}
+    <td>${s.date?date(s.date):'—'}<small>${s.expiresAt?'Vence: '+date(s.expiresAt):'Sin vencimiento'}</small></td>
+    <td>${resellerBs(s.retailBs)}</td><td>${resellerBs(s.wholesaleBs)}</td><td>${resellerBs(s.resellerMarginBs)}</td>
+    ${seller?'':`<td><small>Mi costo: ${resellerBs(s.supplierCostBs)}</small><small>Mi precio: ${resellerBs(s.centralSaleBs)}</small></td>
+    <td>${resellerBs(s.adminMarginBs)}${s.centralSaleBs==null&&s.adminMarginBs!=null?'<small>Según el costo declarado</small>':''}</td>`}
+    <td>${s.clientPhone?`<small>${esc(s.clientPhone)}</small>${sellLink(s.clientPhone)}`:'—'}</td>
+    <td class="wide"><small>${esc(s.accountEmail||'Sin correo guardado')}</small>
+    ${s.hasPassword?button('reseller-detail','Ver contraseña',s.id,`data-reveal="1" ${s.legacy?'data-legacy="1"':''}`):'Sin contraseña guardada'}</td>
+    <td><div class="actions">${button('reseller-detail','Ver detalle',s.id,s.legacy?'data-legacy="1"':'')}
+    ${seller?'':button('reseller-cost','Origen y precios',s.id)}</div></td></tr>`).join('')}</tbody></table></div>`;
 }
 let sellerFinanceMonth='',sellerFormClients=[];
 function sellerFinanceView(){
@@ -133,17 +155,17 @@ function updateExpiryHint(){
   const b=f.querySelector('[data-action="seller-expiry-use"]');b.hidden=!due;b.dataset.due=due;
   $('#seller-expiry-hint').textContent=due?'Referencia: '+date(due)+'. Podés ingresar otra fecha.':'Indica la duración para ver una fecha de referencia.';
 }
-function resellerDetail(id){
-  const s=resellerData?.sales.find(x=>x.id===id);if(!s)return;
+function resellerDetail(id,legacy=false){
+  const s=legacy?(isSeller()?resellerLegacyRows().find(x=>x.id===id):null):finishedResellerRows().find(x=>x.id===id);if(!s)return;
   openModal('Detalle de la venta',`<div class="form"><p><b>Producto</b><br>${esc(s.product)}${s.serviceType?' · '+esc(s.serviceType):''}</p>
-    ${isSeller()?'':`<p><b>Revendedor</b><br>${esc(s.resellerName)}</p>`}
+    ${isSeller()?'':`<p><b>Revendedor</b><br>${esc(s.resellerName)}</p><p><b>Distribuidor</b><br>${esc(s.providerName||'Sin registrar')}</p>`}
     <p><b>Cliente</b><br>${esc(s.clientName||'No registrado')}</p>
     <p><b>WhatsApp</b><br>${esc(s.clientPhone||'No registrado')}${s.clientPhone?' · '+sellLink(s.clientPhone):''}</p>
     <p><b>Fecha de venta</b><br>${date(s.date)}</p><p><b>Vencimiento</b><br>${s.expiresAt?date(s.expiresAt):'No registrado'}${s.durationDays?' · '+esc(s.durationDays)+' días':''}</p>
     <p><b>Costo para el revendedor</b><br>${resellerBs(s.wholesaleBs)}</p><p><b>Precio cobrado</b><br>${resellerBs(s.retailBs)}</p>
-    ${isSeller()?'':`<p><b>Mi costo privado</b><br>${resellerBs(s.supplierCostBs)}</p><p><b>Mi ganancia bruta</b><br>${resellerBs(s.adminMarginBs)}</p>`}
+    ${isSeller()?'':`<p><b>Mi costo privado</b><br>${resellerBs(s.supplierCostBs)}</p><p><b>Lo que le cobré al revendedor</b><br>${resellerBs(s.centralSaleBs)}</p><p><b>Mi ganancia bruta</b><br>${resellerBs(s.adminMarginBs)}${s.centralSaleBs==null&&s.adminMarginBs!=null?'<small>Según el costo declarado</small>':''}</p>`}
     <p><b>Correo del servicio</b><br>${esc(s.accountEmail||'No registrado')}</p>
-    ${s.hasPassword?`<label>Contraseña del servicio<input id="reseller-secret-value" type="password" value="" placeholder="Oculta" readonly autocomplete="off">${button('reseller-secret','Mostrar contraseña',s.id)}</label>`:''}
+    ${s.hasPassword?`<label>Contraseña del servicio<input id="reseller-secret-value" type="password" value="" placeholder="Oculta" readonly autocomplete="off">${button('reseller-secret','Mostrar contraseña',s.legacy?s.legacyAccountId:s.id,s.legacy?'data-legacy="1"':'')}</label>`:''}
   </div>`);
 }
 function clearResellerSecret(){
@@ -152,19 +174,30 @@ function clearResellerSecret(){
   if(el){el.type='password';el.value='';}
   if(b)b.textContent='Mostrar contraseña';
 }
-async function revealResellerSecret(id){
+async function revealResellerSecret(id,legacy=false){
   const input=$('#reseller-secret-value');if(!input)return;
   if(input.value){clearResellerSecret();return;}
   const epoch=messageEpoch;
-  const data=await api('reseller-sales/'+encodeURIComponent(id)+'/secret',{});
+  const data=legacy?await api('accounts/secret',{id}):await api('reseller-sales/'+encodeURIComponent(id)+'/secret',{});
   if(epoch!==messageEpoch||!modal.open||document.hidden||$('#reseller-secret-value')!==input)return;
   input.value=data.password;input.type='text';modal.querySelector('[data-action="reseller-secret"]').textContent='Ocultar contraseña';
   clearResellerSecret.timer=setTimeout(clearResellerSecret,30000);
 }
 function resellerCostForm(id){
   if(isSeller())return;
-  const s=resellerData?.sales.find(x=>x.id===id);if(!s||s.supplierCostBs!=null)return;
-  openModal('Registrar mi costo privado',`<form id="reseller-cost-form" class="form" data-id="${esc(id)}"><p class="full">${esc(s.product)} · No confirma el pago ni mueve saldos.</p>${resellerAmount('supplierCostBs','Mi costo de la cuenta (Bs)',true)}${submit('Guardar costo')}</form>`);
+  const s=finishedResellerRows().find(x=>x.id===id);if(!s)return;
+  const providers=resellerData?.providers||[];
+  const known=providers.some(p=>p.id===s.providerId);
+  const options=opt('','Sin registrar',s.providerId||'')+
+    (s.providerId&&!known?opt(s.providerId,s.providerName||'Distribuidor archivado',s.providerId):'')+
+    providers.map(p=>opt(p.id,p.name,s.providerId||'')).join('');
+  const cost=!s.accountId||s.supplierCostBs==null?resellerAmount('supplierCostBs','Mi costo de la cuenta (Bs)',false,true,s.supplierCostBs??''):
+    `<p><b>Mi costo de la cuenta:</b> ${resellerBs(s.supplierCostBs)}</p>`;
+  openModal('Origen y precios privados',`<form id="reseller-cost-form" class="form" data-id="${esc(id)}" data-provider="${esc(s.providerId||'')}" data-cost="${esc(s.supplierCostBs??'')}" data-central-sale="${esc(s.centralSaleBs??'')}">
+    <p class="full">${esc(s.product)}. Estos datos son solo de administración.</p>
+    ${select('providerId','Distribuidor',options)}${cost}${resellerAmount('centralSaleBs','Lo que le cobré al revendedor (Bs)',false,true,s.centralSaleBs??'')}
+    <p class="help full">El vendedor reportó un costo de ${resellerBs(s.wholesaleBs)} y cobró al cliente ${resellerBs(s.retailBs)}. Tus valores no cambian su registro. Si falta la fuente, agrégala en Distribuidores de Central.</p>
+    ${submit('Guardar origen y precios')}</form>`);
 }
 
 const renderResellerRows=()=>resellerSharedRows();
@@ -176,38 +209,7 @@ async function loadResellerSales(){
   }catch(err){if(epoch===resellerEpoch)resellerError=err.message;}
   finally{if(epoch===resellerEpoch){resellerBusy=false;renderResellerRows();renderSellerFinance();}}
 }
-const resellerAmount=(name,label,required,allowZero=false)=>`<label>${label}<input type="number" name="${name}" min="${allowZero||name==='supplierCostBs'?'0':'0.01'}" step="0.01" max="9999999.99" inputmode="decimal" ${required?'required':''}></label>`;
-function resellerAccountCost(){
-  const form=$('#reseller-new-form'),preview=$('#reseller-account-cost');if(!form||!preview)return;
-  const selected=resellerData?.eligibleAccounts?.find(a=>a.id===form.querySelector('[name="accountId"]').value);
-  preview.textContent=selected?(selected.supplierCostBs==null?'Costo proveedor: no registrado en Bs. Podés completarlo al confirmar el pago.':'Tu costo privado: '+resellerBs(selected.supplierCostBs)):'Selecciona una ficha existente.';
-}
-function resellerForm(accountId=''){
-  if(isSeller())return;
-  if(resellerBusy){toast('Espera a que cargue la lista.');return;}
-  if(resellerError){toast(resellerError);return;}
-  const options=resellerData?.resellers||[],accounts=resellerData?.eligibleAccounts||[];
-  if(!options.length){toast('No hay revendedores activos. Crea uno en Usuarios.');return;}
-  if(!accounts.length){toast('No hay cuentas disponibles para asignar. Registra una ficha en Cuentas.');return;}
-  if(accountId&&!accounts.some(a=>a.id===accountId)){toast('Esta cuenta no está disponible para asignarla.');return;}
-  const accountOptions=opt('','Seleccionar cuenta',accountId)+accounts.map(a=>opt(a.id,a.label||a.product,accountId)).join('');
-  openModal('Asignar una cuenta al revendedor',`<form id="reseller-new-form" class="form" data-id="${crypto.randomUUID()}">
-    ${select('resellerId','Revendedor',options.map(u=>opt(u.id,u.displayName||u.name||u.username,'')).join(''))}
-    <label>Cuenta de Central<select name="accountId" required>${accountOptions}</select></label>
-    <p class="help full" id="reseller-account-cost" role="status"></p>
-    ${field('date','Fecha de asignación',today(),'date',true)}
-    ${resellerAmount('wholesaleBs','Precio adquirido por el revendedor (Bs)',true)}
-    <p class="help full">El revendedor puede completar cuánto cobró directamente en Mis ventas. Este paso es opcional y no comparte credenciales.</p>${submit('Asignar cuenta')}</form>`);
-  resellerAccountCost();
-}
-function resellerUpdateForm(id,confirmPayment){
-  const sale=resellerData?.sales.find(item=>item.id===id);if(!sale)return;
-  const message=`<p class="full"><b>${esc(sale.product)}</b> · Importe para Central: ${resellerBs(sale.wholesaleBs)}</p>`;
-  if(confirmPayment&&!isSeller()&&sale.status==='reported')
-    openModal('Confirmar pago del revendedor',`<form id="reseller-confirm-form" class="form" data-id="${esc(id)}">${message}<p class="notice full">Confirma solo si ya recibiste el dinero de ${esc(sale.resellerName)}. No se realizará ningún cobro ni transferencia.</p>${sale.supplierCostBs==null?resellerAmount('supplierCostBs','Tu costo de proveedor (Bs, privado)',false):''}${submit('Sí, recibí el pago')}</form>`);
-  else if(!confirmPayment&&isSeller()&&sale.status==='assigned')
-    openModal('Registrar precio vendido',`<form id="reseller-price-form" class="form" data-id="${esc(id)}">${message}${resellerAmount('retailBs','Precio vendido (Bs)',true)}${field('date','Fecha de la venta',today(),'date',true)}${submit('Reportar venta')}</form>`);
-}
+const resellerAmount=(name,label,required,allowZero=false,value='')=>`<label>${label}<input type="number" name="${name}" min="${allowZero||name==='supplierCostBs'?'0':'0.01'}" step="0.01" max="9999999.99" inputmode="decimal" value="${esc(value)}" ${required?'required':''}></label>`;
 let portalVisibleRows=[],portalData=null,portalBusy=false,portalError='',portalEpoch=0,portalQuery='',portalType='',portalStock='',portalPage=0;
 const PORTAL_PAGE_SIZE=36;
 const portalTypes=['Cuenta completa','Perfil','Activación en tu cuenta','Correo asignado','Sin especificar'];
@@ -643,14 +645,16 @@ document.addEventListener('submit',async e=>{
       if(!state)return;
       modal.close();await loadResellerSales();toast('Venta guardada. No se movieron saldos.');
     }
-    else if(['reseller-new-form','reseller-price-form','reseller-confirm-form','reseller-cost-form'].includes(f.id)){
-      const id=f.dataset.id;
-      if(f.id==='reseller-new-form'){
-        const data={id,accountId:b.accountId,resellerId:b.resellerId,date:b.date,wholesaleBs:b.wholesaleBs};
-        await api('reseller-sales',data);
-      }else await api('reseller-sales/'+encodeURIComponent(id),f.id==='reseller-price-form'?{retailBs:b.retailBs,date:b.date}:f.id==='reseller-cost-form'?{supplierCostBs:b.supplierCostBs}:{status:'confirmed',...(b.supplierCostBs?{supplierCostBs:b.supplierCostBs}:{})},'PATCH');
+    else if(f.id==='reseller-cost-form'){
+      if(isSeller())return;
+      const data={};
+      if(b.providerId!==f.dataset.provider)data.providerId=b.providerId;
+      if(b.supplierCostBs!==undefined&&b.supplierCostBs!==f.dataset.cost)data.supplierCostBs=b.supplierCostBs;
+      if(b.centralSaleBs!==undefined&&b.centralSaleBs!==f.dataset.centralSale)data.centralSaleBs=b.centralSaleBs;
+      if(!Object.keys(data).length){modal.close();return;}
+      await api('reseller-sales/'+encodeURIComponent(f.dataset.id),data,'PATCH');
       if(!state)return;
-      modal.close();await loadResellerSales();toast(f.id==='reseller-confirm-form'?'Pago confirmado.':'Registro guardado.');
+      modal.close();await loadResellerSales();toast('Origen y precios guardados.');
     }
     else if(f.id==='streamzone-integration-form'){const r=await api('integrations/streamzone/setup',b);f.reset();await reload();toast('StreamZone conectado: '+r.count+' productos en observaciones.');}
     else if(f.id==='generic-integration-form'){const r=await api('integrations/generic/save',b);f.reset();await reload();toast('Conexión de '+r.name+' guardada cifrada. Ya puedes probarla o sincronizar.');}
@@ -749,8 +753,6 @@ document.addEventListener('change',async e=>{try{
     }
     if(t.name==='date'||t.name==='durationDays')updateExpiryHint();
   }
-  if(t.name==='accountId'&&t.closest('#reseller-new-form'))resellerAccountCost();
-  if(t.id==='reseller-filter'){resellerFilter=t.value;renderResellerRows();}
   if(t.id==='sale-user'){saleUser=t.value;render();}
   if(t.id==='import-file'&&t.files[0]){const f=t.files[0];if(f.size>300000)return toast('El archivo es muy grande (máximo 300 KB).');const box=document.querySelector('#import-form textarea');if(box)box.value=(await f.text()).slice(0,20000);}
   if(t.id==='report-month'){reportMonth=t.value;await reload();}
@@ -771,17 +773,16 @@ document.addEventListener('click',async e=>{
     else if(action==='reseller-refresh')await loadResellerSales();
     else if(action==='seller-manual')saleForm();
     else if(action==='seller-expiry-use'){const f=b.closest('form');if(isSeller()&&f?.id==='seller-manual-form'&&b.dataset.due)f.querySelector('[name="expiresAt"]').value=b.dataset.due;}
-    else if(action==='reseller-detail')resellerDetail(id);
-    else if(action==='reseller-cost')resellerCostForm(id);
-    else if(action==='reseller-secret'){b.disabled=true;await revealResellerSecret(id);}
-    else if(action==='reseller-new')resellerForm();
-    else if(action==='account-assign-reseller'){
-      if(isSeller())return;
-      page='sales';salesView='assigned';resellerData=null;resellerError='';resellerBusy=true;
-      render();window.scrollTo(0,0);await loadResellerSales();
-      if(state&&onAssignedSales()&&!isSeller())resellerForm(id);
+    else if(action==='reseller-detail'){
+      const legacy=b.dataset.legacy==='1';
+      resellerDetail(id,legacy);
+      if(b.dataset.reveal==='1'){
+        const reveal=modal.querySelector('[data-action="reseller-secret"]');
+        if(reveal)await revealResellerSecret(reveal.dataset.id,legacy);
+      }
     }
-    else if(action==='reseller-price'||action==='reseller-confirm')resellerUpdateForm(id,action==='reseller-confirm');
+    else if(action==='reseller-cost')resellerCostForm(id);
+    else if(action==='reseller-secret'){b.disabled=true;await revealResellerSecret(id,b.dataset.legacy==='1');}
     else if(action==='catalog-run'){
       if(priceRequestBusy)return;
       priceRequestBusy=true;b.disabled=true;
@@ -1052,7 +1053,7 @@ function comboCommand(f,b){
   historical:b.historyMode==='history',saleDate:b.saleDate,rate:state.settings.rate,received:b.received,fee:'0',items};
 }
 function accountTable(rows){
- return `<div class="table-wrap"><table class="accounts-table"><thead><tr><th>Días</th><th>Producto / cliente</th><th>Usuario</th><th>Contraseña</th><th>Compra / vencimiento</th><th>Costo de compra</th><th>Acciones</th></tr></thead><tbody>${comboAccountRows(rows).map(({a,group})=>`${group?`<tr class="combo-group"><td colspan="7"><b>Combo: ${esc(a.comboName)}</b><small>${esc(a.client?.name||'Sin cliente')} · ${date(a.purchasedAt)}</small></td></tr>`:''}<tr><td>${dayBadge(a)}</td><td class="wide"><b>${esc(a.product)}</b><small>${esc(a.client?.name||'Sin cliente')} · ${esc(a.code)}</small><small>${esc(a.accountType)}${a.historical?' · Histórica':''}${a.cancelled?' · Venta anulada':''}</small>${isSeller()?'':`<small>Proveedor: ${esc(accountProviderName(a)||'Sin registrar')}</small>`}</td><td class="wide">${esc(a.username||'Pendiente')}</td><td><div class="password-cell"><input id="secret-${esc(a.id)}" type="password" readonly autocomplete="off" aria-label="Contraseña de ${esc(a.product)}" placeholder="${a.hasPassword?'••••••••':'Sin guardar'}">${button('account-eye','👁',a.id,`aria-label="Mostrar contraseña" aria-pressed="false" ${!a.hasPassword||a.cancelled||a.archived?'disabled':''}`)}</div></td><td>${date(a.purchasedAt)}<small>${a.expiresAt?date(a.expiresAt):'Sin vencimiento'}</small></td><td>${money(a.cost)} ${currency(a.currency)}${a.currency!=='BOB'?`<small>(${money(a.costBOB)} Bs)</small>`:''}</td><td><div class="actions">${!a.archived&&!a.cancelled?button('account-edit','Editar',a.id)+button('account-whatsapp','WhatsApp ▾',a.id,'class="whatsapp-button"')+(isSeller()?'':button('account-assign-reseller','Asignar a revendedor',a.id)):''}${button('account-archive',a.archived?'Restaurar':'Archivar',a.id)}</div></td></tr>`).join('')}</tbody></table></div>`;
+ return `<div class="table-wrap"><table class="accounts-table"><thead><tr><th>Días</th><th>Producto / cliente</th><th>Usuario</th><th>Contraseña</th><th>Compra / vencimiento</th><th>Costo de compra</th><th>Acciones</th></tr></thead><tbody>${comboAccountRows(rows).map(({a,group})=>`${group?`<tr class="combo-group"><td colspan="7"><b>Combo: ${esc(a.comboName)}</b><small>${esc(a.client?.name||'Sin cliente')} · ${date(a.purchasedAt)}</small></td></tr>`:''}<tr><td>${dayBadge(a)}</td><td class="wide"><b>${esc(a.product)}</b><small>${esc(a.client?.name||'Sin cliente')} · ${esc(a.code)}</small><small>${esc(a.accountType)}${a.historical?' · Histórica':''}${a.cancelled?' · Venta anulada':''}</small>${isSeller()?'':`<small>Proveedor: ${esc(accountProviderName(a)||'Sin registrar')}</small>`}</td><td class="wide">${esc(a.username||'Pendiente')}</td><td><div class="password-cell"><input id="secret-${esc(a.id)}" type="password" readonly autocomplete="off" aria-label="Contraseña de ${esc(a.product)}" placeholder="${a.hasPassword?'••••••••':'Sin guardar'}">${button('account-eye','👁',a.id,`aria-label="Mostrar contraseña" aria-pressed="false" ${!a.hasPassword||a.cancelled||a.archived?'disabled':''}`)}</div></td><td>${date(a.purchasedAt)}<small>${a.expiresAt?date(a.expiresAt):'Sin vencimiento'}</small></td><td>${money(a.cost)} ${currency(a.currency)}${a.currency!=='BOB'?`<small>(${money(a.costBOB)} Bs)</small>`:''}</td><td><div class="actions">${!a.archived&&!a.cancelled?button('account-edit','Editar',a.id)+button('account-whatsapp','WhatsApp ▾',a.id,'class="whatsapp-button"'):''}${button('account-archive',a.archived?'Restaurar':'Archivar',a.id)}</div></td></tr>`).join('')}</tbody></table></div>`;
 }
 function accountsByClient(rows){
  const groups=new Map();

@@ -14,7 +14,7 @@ export function resetCapitalState(s){
 const resellerAccountProjection=`SELECT a.* FROM workspace AS w CROSS JOIN LATERAL jsonb_to_recordset(
   CASE jsonb_typeof(w.data->'accounts') WHEN 'array' THEN w.data->'accounts' ELSE '[]'::jsonb END) AS
   a(id text,product text,code text,"accountType" text,"ownerId" text,archived boolean,cancelled boolean,
-    "expiresAt" text,"costBOB" text,cost text,currency text,rate text) WHERE w.id=1`;
+    "expiresAt" text,"costBOB" text,cost text,currency text,rate text,"providerId" text,"providerName" text) WHERE w.id=1`;
 export class Store {
   constructor(pool) { this.pool=pool; }
   async init() {
@@ -130,6 +130,20 @@ export class Store {
     const {rows}=await this.pool.query(sql,owner===null?[]:[owner]);
     return rows.map(row=>row.data);
   }
+  async readResellerSaleSuppliers(accountIds=[]){
+    const {rows:[result]}=await this.pool.query(`
+      SELECT
+        (SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY p.name,p.id),'[]'::jsonb)
+         FROM jsonb_to_recordset(CASE jsonb_typeof(w.data->'providers') WHEN 'array' THEN w.data->'providers' ELSE '[]'::jsonb END)
+         AS p(id text,name text,archived boolean)) AS providers,
+        CASE WHEN cardinality($1::text[])>0 THEN
+          (SELECT COALESCE(jsonb_agg(to_jsonb(a)),'[]'::jsonb)
+           FROM jsonb_to_recordset(CASE jsonb_typeof(w.data->'accounts') WHEN 'array' THEN w.data->'accounts' ELSE '[]'::jsonb END)
+           AS a(id text,"providerId" text,"providerName" text) WHERE a.id=ANY($1::text[]))
+        ELSE '[]'::jsonb END AS accounts
+      FROM workspace AS w WHERE w.id=1`,[accountIds]);
+    return result||{providers:[],accounts:[]};
+  }
   async listAssignableResellerAccounts(){
     const {rows}=await this.pool.query(resellerAccountProjection+
       ' AND NOT EXISTS (SELECT 1 FROM reseller_sales AS s WHERE s.account_id=a.id) ORDER BY a.product,a.code,a.id');
@@ -195,7 +209,11 @@ export class Store {
       const next=fn(r?.data);
       if(next!==r?.data){
         await c.query('UPDATE reseller_sales SET data=$2 WHERE id=$1',[id,next]);
-        await c.query('INSERT INTO audit(action,details) VALUES($1,$2)',[next.status===r.data.status?'reseller-sale:cost':'reseller-sale:'+next.status,{id,by:actor.id}]);
+        const providerChanged=next.providerId!==r.data.providerId||next.providerName!==r.data.providerName;
+        const centralSaleChanged=(next.centralSaleCents??null)!==(r.data.centralSaleCents??null);
+        const action=next.status!==r.data.status?'reseller-sale:'+next.status
+          :providerChanged?'reseller-sale:provider':centralSaleChanged?'reseller-sale:central-price':'reseller-sale:cost';
+        await c.query('INSERT INTO audit(action,details) VALUES($1,$2)',[action,{id,by:actor.id}]);
       }
       await c.query('COMMIT');return next;
     }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
@@ -266,6 +284,14 @@ export class MemoryStore {
   async listResellerSales(owner=null){
     return structuredClone([...this.resellerSales.values()].filter(s=>owner===null||s.resellerId===owner)
       .map(({sealed,original,...s})=>({...s,hasPassword:!!sealed})).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)||b.id.localeCompare(a.id)));
+  }
+  async readResellerSaleSuppliers(accountIds=[]){
+    const ids=new Set(accountIds);
+    return {
+      providers:(this.state.providers||[]).map(({id,name,archived})=>({id,name,archived}))
+        .sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id)),
+      accounts:(this.state.accounts||[]).filter(a=>ids.has(a.id)).map(({id,providerId,providerName})=>({id,providerId,providerName})),
+    };
   }
   async listAssignableResellerAccounts(){
     const taken=new Set([...this.resellerSales.values()].map(s=>s.accountId).filter(Boolean)),day=today();

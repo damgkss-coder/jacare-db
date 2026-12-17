@@ -35,7 +35,7 @@ const post=(call,url,body)=>call(url,{method:'POST',body});
 const patch=(call,id,body)=>call(path+'/'+id,{method:'PATCH',body});
 const makeSale=(modify={})=>({id:randomUUID(),product:'Spotify 1 mes (ejemplo)',date:'2026-12-16',wholesaleBs:30,...modify});
 const clean=(sale)=>{
-  for(const key of ['supplierCostBs','adminMarginBs','supplierCostCents','original','confirmedBy'])assert.equal(Object.hasOwn(sale,key),false,key);
+  for(const key of ['supplierCostBs','centralSaleBs','adminMarginBs','supplierCostCents','original','confirmedBy'])assert.equal(Object.hasOwn(sale,key),false,key);
 };
 
 async function fixture(app){
@@ -378,5 +378,106 @@ test('El estado de un revendedor omite distribuidores, inventario, saldos y refe
     assert.equal(view.operations[0].comboItems[0].product,'Componente histórico');
     assert.doesNotMatch(JSON.stringify(view),/private-vendor|Private Vendor|private-wallet|Private Balance|private-offer|private-inventory|9999\.99|private-fingerprint|private-key/);
     assert.match(JSON.stringify((await admin('/api/state')).data),/Private Vendor/);
+  }finally{await app.close();}
+});
+
+test('Central puede fijar, cambiar y quitar un distribuidor sin informar al revendedor ni confirmar un pago',async()=>{
+  const store=new MemoryStore(),app=await boot(store);
+  try{
+    const {admin,me,other}=await fixture(app);
+    await store.change('provider-fixture',null,s=>s.providers.push(
+      {id:'auth-supplier-a',name:'Proveedor Privado A',url:'https://private.example',credentials:'secret-A',walletId:'supplier-wallet'},
+      {id:'auth-supplier-b',name:'Proveedor Privado B'},
+      {id:'auth-retired',name:'Proveedor Retirado',archived:true},
+    ));
+    const input=manualSale();
+    const rep=await post(me,path,input);assert.equal(rep.status,200);
+    for(const name of ['providerId','providerName'])assert.equal(Object.hasOwn(rep.data.sale,name),false);
+    const adminView=(await admin(path)).data;
+    assert.deepEqual(adminView.providers.find(p=>p.id==='auth-supplier-a'),{id:'auth-supplier-a',name:'Proveedor Privado A'});
+    assert.ok(!adminView.providers.some(p=>p.id==='auth-retired'));
+    assert.doesNotMatch(JSON.stringify(adminView.providers),/private\.example|secret-A|supplier-wallet/);
+    assert.equal(adminView.sales[0].providerId,'');assert.equal(adminView.sales[0].providerName,'');
+    assert.equal((await patch(me,input.id,{providerId:'auth-supplier-a'})).status,403);
+    assert.equal((await patch(other,input.id,{providerId:'auth-supplier-a'})).status,404);
+    assert.equal((await post(me,path,{...input,providerId:'auth-supplier-a'})).status,400);
+    assert.equal((await patch(admin,input.id,{providerId:'auth-retired'})).status,400);
+    assert.equal((await patch(admin,input.id,{providerId:'missing-provider'})).status,400);
+    const snapshot=await store.read();
+    const got=await patch(admin,input.id,{providerId:'auth-supplier-a',supplierCostBs:'28,00'});
+    assert.equal(got.status,200);assert.equal(got.data.sale.providerId,'auth-supplier-a');
+    assert.equal(got.data.sale.providerName,'Proveedor Privado A');assert.equal(got.data.sale.adminMarginBs,2);
+    assert.equal(got.data.sale.status,'reported');assert.equal(got.data.sale.confirmedAt,null);
+    const seller=(await me(path)).data;
+    assert.equal(Object.hasOwn(seller,'providers'),false);
+    assert.doesNotMatch(JSON.stringify(seller),/providerId|providerName|auth-supplier|Proveedor Privado|supplierCostBs|adminMarginBs/);
+    const edited=await patch(admin,input.id,{providerId:'auth-supplier-b'});
+    assert.equal(edited.data.sale.providerName,'Proveedor Privado B');assert.equal(edited.data.sale.supplierCostBs,28);
+    const cleared=await patch(admin,input.id,{providerId:''});
+    assert.equal(cleared.data.sale.providerId,'');assert.equal(cleared.data.sale.providerName,'');
+    assert.equal((await admin(path)).data.sales[0].adminMarginBs,2);
+    assert.deepEqual(await store.read(),snapshot,'ningún cambio de saldos, ficha, catálogo ni inventario');
+  }finally{await app.close();}
+});
+
+test('PostgreSQL: origen histórico se lee de la ficha sin mostrar credenciales y la atribución persiste',async()=>{
+  const db=new PGlite();await db.waitReady;
+  const query=async(sql,args)=>!args&&sql.includes('CREATE TABLE')?{rows:await db.exec(sql)}:db.query(sql,args);
+  const pool={query,connect:async()=>({query,release(){}})},store=new Store(pool);await store.init();
+  let app=await boot(store);
+  try{
+    const {admin,me,pat}=await fixture(app);
+    await store.change('provider-fixture',null,s=>{
+      s.providers.push({id:'linked-source-vendor',name:'Origen privado'});
+      s.accounts=[sourceAccount('linked-source',{providerId:'linked-source-vendor',providerName:'Origen privado'})];
+    });
+    const input=assignment('linked-source',pat.id);
+    const created=await post(admin,path,input);
+    assert.equal(created.status,200);assert.equal(created.data.sale.providerName,'Origen privado');
+    // Simula una fila de la versión previa, antes de persistir un origen en la liquidación.
+    await query("UPDATE reseller_sales SET data=data-'providerId'-'providerName' WHERE id=$1",[input.id]);
+    const old=(await admin(path)).data.sales[0];
+    assert.equal(old.providerId,'linked-source-vendor');assert.equal(old.providerName,'Origen privado');
+    assert.doesNotMatch(JSON.stringify(old),/private-user|private-password|Private Customer/);
+    assert.doesNotMatch(JSON.stringify((await me(path)).data),/linked-source-vendor|Origen privado/);
+    assert.equal((await patch(admin,input.id,{providerId:'',supplierCostBs:28})).status,200);
+    assert.equal((await admin(path)).data.sales[0].providerName,'','quitar marca conserva vacío aunque la ficha tenga origen');
+    assert.equal((await patch(admin,input.id,{providerId:'linked-source-vendor',supplierCostBs:15})).status,400);
+    const changed=await patch(admin,input.id,{providerId:'linked-source-vendor'});
+    assert.equal(changed.status,200);assert.equal(changed.data.sale.supplierCostBs,28);
+    await store.change('provider-archive',null,s=>{s.providers.find(x=>x.id==='linked-source-vendor').archived=true;});
+    await app.close();app=await boot(new Store(pool));
+    const reentered=await app.session('admin',adminPassword),stored=(await reentered(path)).data;
+    assert.equal(stored.sales[0].providerName,'Origen privado');assert.equal(stored.sales[0].status,'assigned');
+    assert.equal(stored.providers.some(x=>x.id==='linked-source-vendor'),false);
+    assert.equal((await query("SELECT count(*)::int n FROM audit WHERE action='reseller-sale:provider'")).rows[0].n,2);
+  }finally{await app.close();await db.close();}
+});
+
+test('Cobro real de Central es independiente del costo declarado por el revendedor y del precio público',async()=>{
+  const store=new MemoryStore(),app=await boot(store);
+  try{
+    const {admin,me,other}=await fixture(app);
+    await store.change('provider-fixture',null,s=>s.providers.push({id:'auth-private-price',name:'Proveedor interno'}));
+    const input=manualSale({wholesaleBs:27,retailBs:40});
+    assert.equal((await post(me,path,input)).data.sale.resellerMarginBs,13);
+    assert.equal((await admin(path)).data.sales[0].centralSaleBs,null);
+    assert.equal((await patch(me,input.id,{centralSaleBs:29})).status,403);
+    assert.equal((await patch(other,input.id,{centralSaleBs:29})).status,404);
+    assert.equal((await patch(admin,input.id,{centralSaleBs:29.001})).status,400);
+    const before=await store.read();
+    const change={providerId:'auth-private-price',supplierCostBs:25,centralSaleBs:'29.00'};
+    const set=await patch(admin,input.id,change);
+    assert.equal(set.status,200);assert.equal(set.data.sale.centralSaleBs,29);assert.equal(set.data.sale.adminMarginBs,4);
+    assert.equal(set.data.sale.wholesaleBs,27);assert.equal(set.data.sale.status,'reported');
+    assert.equal((await admin(path)).data.sales[0].centralSaleBs,29);
+    const sale=(await me(path)).data.sales[0];
+    clean(sale);assert.equal(sale.resellerMarginBs,13);assert.equal(sale.wholesaleBs,27);
+    assert.deepEqual((await patch(admin,input.id,change)).data,set.data);
+    assert.equal((await patch(admin,input.id,{centralSaleBs:0})).data.sale.adminMarginBs,-25);
+    const cleared=await patch(admin,input.id,{centralSaleBs:null});
+    assert.equal(cleared.data.sale.centralSaleBs,null);assert.equal(cleared.data.sale.adminMarginBs,2);
+    assert.equal((await patch(admin,input.id,{centralSaleBs:''})).data.sale.centralSaleBs,null);
+    assert.deepEqual(await store.read(),before,'no toca saldos, inventario, Shop ni precios públicos');
   }finally{await app.close();}
 });
