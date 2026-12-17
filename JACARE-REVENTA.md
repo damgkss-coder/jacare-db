@@ -7,3 +7,7 @@ En **Mis ventas** figuran las ventas registradas, incluido el historial del form
 **Administración:** abre **Ventas → Revendedores**. Con **Origen y precios**, selecciona el distribuidor real, registra tu costo interno y lo que le cobraste al vendedor. Su precio al cliente y el costo que declaró quedan visibles por separado; tus valores no cambian su registro. Si no ingresas tu precio, el margen que se muestra se calcula según el costo declarado. Una venta manual sin proveedor identificado aparece como «Sin registrar» hasta que administración lo añada. Los datos del distribuidor y el costo interno no se comparten con el vendedor ni con Shop.
 
 El registro no mueve saldos, no cobra, no envía credenciales ni toca inventario. Los registros históricos y las asignaciones no vendidas se conservan en la base; estas últimas no figuran como ventas. El respaldo completo es el de PostgreSQL.
+
+## Probar Central y un revendedor en el mismo navegador
+
+En tu pestaña de administrador, elige **Otra cuenta** para abrir el ingreso en una pestaña nueva sin cerrar Central. Inicia sesión con el usuario de vendedor en esa pestaña. El rol se comprueba en el servidor; una pestaña antigua con una sesión distinta te pedirá volver a entrar antes de guardar. **Salir** cierra la sesión de la cuenta de esa pestaña sin cerrar la otra cuenta. Para entregar un equipo a otra persona, usa perfiles de navegador separados: las pestañas no reemplazan esa separación.
