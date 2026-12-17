@@ -1,4 +1,6 @@
 import {isAdmin} from './scope.mjs';
+import {ADMIN_ID} from './users.mjs';
+import {units} from './ledger.mjs';
 
 export const RESELLER_SALES_PATH='/api/reseller-sales';
 const uuidPattern='[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
@@ -39,6 +41,7 @@ export function resellerSaleView(s,admin){
     resellerMarginBs:s.retailCents===null?null:toBs(s.retailCents-s.wholesaleCents),
     status:s.status,createdAt:s.createdAt,confirmedAt:s.confirmedAt,
     ...(admin?{
+      ...(s.accountId?{accountId:s.accountId,accountLabel:s.accountLabel}:{}),
       supplierCostBs:toBs(s.supplierCostCents),
       adminMarginBs:s.supplierCostCents===null?null:toBs(s.wholesaleCents-s.supplierCostCents),
     }:{}),
@@ -61,6 +64,48 @@ export function resellerSaleInput(body,actor){
     supplierCostCents:admin?cents(body.supplierCostBs,'Costo proveedor',{optional:true,zero:true}):null,
   };
 }
+export function resellerAssignmentInput(body,actor){
+  if(!isAdmin(actor))forbidden();
+  fields(body,['id','resellerId','accountId','date','wholesaleBs']);
+  if(typeof body.id!=='string'||!validId.test(body.id))invalid('No se pudo identificar el formulario. Vuelve a abrirlo.');
+  if(typeof body.accountId!=='string'||!/^[a-zA-Z0-9_-]{1,200}$/.test(body.accountId))invalid('Selecciona una cuenta de Central.');
+  if(typeof body.resellerId!=='string'||!body.resellerId||body.resellerId.length>80)invalid('Selecciona un revendedor activo.');
+  return {id:body.id.toLowerCase(),resellerId:body.resellerId,accountId:body.accountId,date:saleDate(body.date),
+    wholesaleCents:cents(body.wholesaleBs,'Monto para Central')};
+}
+export function isAssignableAccount(a,day){
+  return !!a&&(a.ownerId==null||a.ownerId===''||a.ownerId===ADMIN_ID)&&
+    a.archived!==true&&a.cancelled!==true&&(!a.expiresAt||a.expiresAt>=day)&&
+    typeof a.id==='string'&&/^[a-zA-Z0-9_-]{1,200}$/.test(a.id)&&
+    typeof a.product==='string'&&!!a.product.trim();
+}
+function accountCostCents(account){
+  const micro=value=>{try{return units(value);}catch{return null;}};
+  let bob=micro(account.costBOB);
+  if(bob===null){
+    const cost=micro(account.cost),rate=micro(account.rate);
+    if(cost===null)return null;
+    if(account.currency==='BOB')bob=cost;
+    if(account.currency==='USDT'&&rate!==null&&rate>0n)bob=(cost*rate+500000n)/1000000n;
+  }
+  if(bob===null)return null;
+  const cent=(bob+5000n)/10000n;
+  return cent>999999999n?null:Number(cent);
+}
+export function assignableAccountView(a){
+  const product=a.product.trim();
+  const code=typeof a.code==='string'&&/^P-[A-Z0-9]{1,24}(?:-[0-9]{1,2})?$/.test(a.code)?a.code:a.id;
+  const accountType=typeof a.accountType==='string'?a.accountType.trim().slice(0,150):'';
+  return {id:a.id,product,label:[product,code,accountType,a.expiresAt?'Vence '+a.expiresAt:''].filter(Boolean).join(' · '),
+    supplierCostBs:toBs(accountCostCents(a))};
+}
+export function makeResellerAssignment(input,account,reseller,actor,day,now){
+  if(!isAssignableAccount(account,day))invalid('Esa cuenta no está disponible para asignarla. Actualiza la lista.');
+  return {...makeResellerSale({...input,retailCents:null,product:account.product.trim(),
+    supplierCostCents:accountCostCents(account)},reseller,actor,now),
+    accountLabel:assignableAccountView(account).label,original:{...input}};
+}
+export const assignedAccountConflict=()=>conflict('Esa cuenta ya fue asignada. Actualiza la lista.');
 export function makeResellerSale(input,reseller,actor,now){
   if(!isActiveReseller(reseller))invalid('Selecciona un revendedor activo.');
   return {
@@ -69,7 +114,8 @@ export function makeResellerSale(input,reseller,actor,now){
   };
 }
 export function resendResellerSale(old,next){
-  if(old.createdBy!==next.createdBy||Object.keys(next.original).some(k=>old.original[k]!==next.original[k])){
+  if(old.createdBy!==next.createdBy||Object.keys(old.original).length!==Object.keys(next.original).length||
+     Object.keys(next.original).some(k=>old.original[k]!==next.original[k])){
     conflict('Ese identificador ya se usó para otro registro. Actualiza la lista.');
   }
   return old;
@@ -81,6 +127,7 @@ export function amendResellerSale(s,actor,body,now){
     if(!admin)forbidden();
     fields(body,['status','supplierCostBs']);
     const supplierCostCents=own(body,'supplierCostBs')?cents(body.supplierCostBs,'Costo proveedor',{optional:true,zero:true}):s.supplierCostCents;
+    if(s.accountId&&s.supplierCostCents!==null&&supplierCostCents!==s.supplierCostCents)invalid('El costo viene de la ficha de Central y no se puede editar desde esta venta.');
     if(s.status==='confirmed'){
       if(supplierCostCents!==s.supplierCostCents)conflict('El cobro ya fue confirmado con otros importes.');
       return s;
@@ -102,16 +149,26 @@ export async function resellerSalesApi({store,me,method,id,body,send}){
   if(!admin&&!isActiveReseller(me))return send(403,{error:'Acceso restringido a revendedores activos.'});
   try{
     if(method==='GET'&&!id){
-      const [records,users]=await Promise.all([store.listResellerSales(admin?null:me.id),admin?store.listUsers():[]]);
+      const [records,users,accounts]=await Promise.all([store.listResellerSales(admin?null:me.id),
+        admin?store.listUsers():[],admin?store.listAssignableResellerAccounts():[]]);
       return send(200,{
         sales:records.map(record=>resellerSaleView(record,admin)),
-        ...(admin?{resellers:users.filter(isActiveReseller).map(({id,username,name})=>({id,username,displayName:name}))}:{}),
+        ...(admin?{resellers:users.filter(isActiveReseller).map(({id,username,name})=>({id,username,displayName:name})),
+          eligibleAccounts:accounts.map(assignableAccountView)}:{}),
       });
     }
     if(method==='POST'&&!id){
-      const input=resellerSaleInput(await body(),me);
-      const reseller=admin?await store.getUser(input.resellerId):me;
-      const sale=await store.createResellerSale(makeResellerSale(input,reseller,me,new Date().toISOString()));
+      const payload=await body();
+      if(payload&&own(payload,'accountId')){
+        const input=resellerAssignmentInput(payload,me);
+        const sale=await store.assignResellerSale(input,me,makeResellerAssignment);
+        return send(200,{sale:resellerSaleView(sale,admin)});
+      }
+      const input=resellerSaleInput(payload,me);
+      // Los formularios antiguos pueden repetir una operación ya realizada, pero ya no crearla.
+      const stored=await store.getResellerSale(input.id);
+      if(!stored){if(!admin)forbidden();invalid('Selecciona una cuenta existente de Central para asignarla.');}
+      const sale=resendResellerSale(stored,{createdBy:me.id,original:input});
       return send(200,{sale:resellerSaleView(sale,admin)});
     }
     if(method==='PATCH'&&id){

@@ -46,3 +46,7 @@ CREATE TABLE IF NOT EXISTS reseller_sales (
 );
 CREATE INDEX IF NOT EXISTS reseller_sales_created_idx ON reseller_sales (created_at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS reseller_sales_owner_idx ON reseller_sales (reseller_id,created_at DESC,id DESC);
+
+-- Los registros legados conservan NULL; una ficha existente solo puede asignarse una vez.
+ALTER TABLE reseller_sales ADD COLUMN IF NOT EXISTS account_id TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS reseller_sales_account_idx ON reseller_sales (account_id) WHERE account_id IS NOT NULL;

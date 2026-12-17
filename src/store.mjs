@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { applyOperation,completeHistoricalSalePrice } from './ledger.mjs';
-import { resendResellerSale } from './reseller-sales.mjs';
+import { resendResellerSale,isAssignableAccount,assignedAccountConflict } from './reseller-sales.mjs';
 export const seed = JSON.parse(await readFile(new URL('./seed.json',import.meta.url),'utf8'));
 export const today = () => new Intl.DateTimeFormat('en-CA',{timeZone:'America/La_Paz',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 // Estado tras restablecer: saldos en cero y sin movimientos; clientes, cuentas y catálogo intactos.
@@ -10,6 +10,11 @@ export function resetCapitalState(s){
   s.loans=[];s.inventory=[];s.financeBaseline=null;
   if(Array.isArray(s.settings?.rateHistory))s.settings.rateHistory=s.settings.rateHistory.slice(-1);
 }
+// Proyección explícita: el selector no lee secretos, usuario de acceso ni información de clientes.
+const resellerAccountProjection=`SELECT a.* FROM workspace AS w CROSS JOIN LATERAL jsonb_to_recordset(
+  CASE jsonb_typeof(w.data->'accounts') WHEN 'array' THEN w.data->'accounts' ELSE '[]'::jsonb END) AS
+  a(id text,product text,code text,"accountType" text,"ownerId" text,archived boolean,cancelled boolean,
+    "expiresAt" text,"costBOB" text,cost text,currency text,rate text) WHERE w.id=1`;
 export class Store {
   constructor(pool) { this.pool=pool; }
   async init() {
@@ -125,6 +130,40 @@ export class Store {
     const {rows}=await this.pool.query(sql,owner===null?[]:[owner]);
     return rows.map(row=>row.data);
   }
+  async listAssignableResellerAccounts(){
+    const {rows}=await this.pool.query(resellerAccountProjection+
+      ' AND NOT EXISTS (SELECT 1 FROM reseller_sales AS s WHERE s.account_id=a.id) ORDER BY a.product,a.code,a.id');
+    const day=today();
+    return rows.filter(a=>isAssignableAccount(a,day));
+  }
+  async assignResellerSale(input,actor,make){
+    const c=await this.pool.connect();
+    const requested={createdBy:actor.id,original:input};
+    try{
+      await c.query('BEGIN');
+      // Serializa con los cambios a las fichas y vuelve a derivar el costo al confirmar la asignación.
+      await c.query('SELECT id FROM workspace WHERE id=1 FOR UPDATE');
+      const findSale=async()=> (await c.query('SELECT data FROM reseller_sales WHERE id=$1',[input.id])).rows[0]?.data;
+      const old=await findSale();
+      if(old){const result=resendResellerSale(old,requested);await c.query('COMMIT');return result;}
+      const {rows:[account]}=await c.query(resellerAccountProjection+' AND a.id=$1',[input.accountId]);
+      const {rows:[reseller]}=await c.query('SELECT data FROM users WHERE id=$1 FOR SHARE',[input.resellerId]);
+      const sale=make(input,account,reseller?.data,actor,today(),new Date().toISOString());
+      const {rows:[record]}=await c.query(
+        'INSERT INTO reseller_sales(id,reseller_id,account_id,created_at,data) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING data',
+        [sale.id,sale.resellerId,sale.accountId,sale.createdAt,sale]);
+      if(!record){
+        const existing=await findSale();
+        const result=existing?resendResellerSale(existing,requested):assignedAccountConflict();
+        await c.query('COMMIT');return result;
+      }
+      await c.query('INSERT INTO audit(action,details) VALUES($1,$2)',['reseller-sale:assigned',{id:sale.id,by:sale.createdBy}]);
+      await c.query('COMMIT');return record.data;
+    }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+  }
+  async getResellerSale(id){
+    return (await this.pool.query('SELECT data FROM reseller_sales WHERE id=$1',[id])).rows[0]?.data||null;
+  }
   async createResellerSale(sale){
     const c=await this.pool.connect();
     try{
@@ -222,6 +261,23 @@ export class MemoryStore {
     return structuredClone([...this.resellerSales.values()].filter(s=>owner===null||s.resellerId===owner)
       .sort((a,b)=>b.createdAt.localeCompare(a.createdAt)||b.id.localeCompare(a.id)));
   }
+  async listAssignableResellerAccounts(){
+    const taken=new Set([...this.resellerSales.values()].map(s=>s.accountId).filter(Boolean)),day=today();
+    return structuredClone((this.state.accounts||[]).filter(a=>isAssignableAccount(a,day)&&!taken.has(a.id))
+      .sort((a,b)=>a.product.localeCompare(b.product)||a.id.localeCompare(b.id)));
+  }
+  async assignResellerSale(input,actor,make){
+    const run=this.tail.then(()=>{
+      const old=this.resellerSales.get(input.id);
+      if(old)return structuredClone(resendResellerSale(old,{createdBy:actor.id,original:input}));
+      const sale=make(input,(this.state.accounts||[]).find(a=>a.id===input.accountId),
+        this.users.get(input.resellerId),actor,today(),new Date().toISOString());
+      if([...this.resellerSales.values()].some(s=>s.accountId===input.accountId))assignedAccountConflict();
+      this.resellerSales.set(sale.id,structuredClone(sale));return structuredClone(sale);
+    });
+    this.tail=run.catch(()=>{});return run;
+  }
+  async getResellerSale(id){return structuredClone(this.resellerSales.get(id)||null);}
   async createResellerSale(sale){
     const old=this.resellerSales.get(sale.id);
     if(old)return structuredClone(resendResellerSale(old,sale));
