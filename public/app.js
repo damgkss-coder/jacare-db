@@ -34,9 +34,38 @@ const centralMark=()=>`<span class="central-mark" aria-hidden="true"><svg viewBo
 const head=(title,sub,action='')=>`<div class="page-head"><div><div class="eyebrow">JACARE CENTRAL / ${navNames()[page]||''}</div><h1>${title}</h1><p class="muted">${sub}</p></div>${action}</div>`;
 const empty=text=>`<div class="empty">${text}</div>`;
 function toast(message){$('#toast').textContent=message;$('#toast').hidden=false;clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('#toast').hidden=true,6500);}
+const accountSessionKey='jacare.account-session.v1';
+const otherAccountPage=()=>/(?:^|[?&])otra-cuenta(?:=[^&]*)?(?:&|$)/.test(window.location?.search||'');
+const validAccountScope=id=>typeof id==='string'&&/^(?:admin|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(id);
+let accountScope='';
+try{const id=sessionStorage.getItem(accountSessionKey);if(validAccountScope(id))accountScope=id;}catch{}
+function keepAccountScope(id=''){
+  accountScope=validAccountScope(id)?id:'';
+  try{if(accountScope)sessionStorage.setItem(accountSessionKey,accountScope);else sessionStorage.removeItem(accountSessionKey);}catch{}
+}
+function accountHeaders(path,data){
+  const headers=data===undefined?{}:{'Content-Type':'application/json','X-Jacare-Request':'1'};
+  if(path==='login')headers['X-Jacare-Session']='login';
+  else{
+    if(accountScope)headers['X-Jacare-Session']=accountScope;
+    if(validAccountScope(state?.me?.id))headers['X-Jacare-Actor']=state.me.id;
+  }
+  return headers;
+}
 async function api(path,data,method=data===undefined?'GET':'POST'){
-  let response;try{response=await fetch('/api/'+path,{method,headers:data===undefined?{}:{'Content-Type':'application/json','X-Jacare-Request':'1'},body:data===undefined?undefined:JSON.stringify(data),signal:AbortSignal.timeout(45000)});}catch{throw Error('No se pudo conectar. Si estabas guardando una venta, reintenta el mismo formulario para evitar duplicados.');}
-  const result=await response.json();if(!response.ok){if(response.status===401&&path!=='login'){state=null;login();}throw Error(result.error||'No se pudo completar la solicitud.');}return result;
+  let response;try{response=await fetch('/api/'+path,{method,headers:accountHeaders(path,data),body:data===undefined?undefined:JSON.stringify(data),signal:AbortSignal.timeout(45000)});}catch{throw Error('No se pudo conectar. Si estabas guardando una venta, reintenta el mismo formulario para evitar duplicados.');}
+  const result=await response.json();
+  if(!response.ok){
+    if(path!=='login'&&(response.status===401||result.code==='session_changed')){
+      const changed=result.code==='session_changed';
+      if(!changed)keepAccountScope();
+      state=null;login();
+      if(changed){const message='La sesión cambió. Volvé a iniciar sesión con la cuenta correcta en esta pestaña.';$('#login-error').textContent=message;throw Error(message);}
+    }
+    throw Error(result.error||'No se pudo completar la solicitud.');
+  }
+  if(path==='login')keepAccountScope(result.user?.id);
+  return result;
 }
 function login(){resellerEpoch++;resellerData=null;resellerBusy=false;resellerError='';salesView='standard';sellerFinanceMonth='';clearResellerSecret();portalVisibleRows=[];portalData=null;portalEpoch++;portalBusy=false;portalError='';portalQuery='';portalType='';portalStock='';portalPage=0;priceReview=null;priceRunId=null;priceReviewEpoch++;hideAccountSecrets();if(modal.open)modal.close();app.innerHTML=`<section class="panel login">${centralMark()}<h1>Jacare Central</h1><p class="help">Panel privado de cuentas, ventas y distribuidores.</p><form id="login-form"><label>Usuario<input name="username" autocomplete="username" required maxlength="60"></label><label>Contraseña<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label><button class="primary">Entrar al panel</button><p id="login-error" class="error login-status" role="alert"></p></form></section>`;$('#ai-toggle').hidden=true;$('#ai-panel').hidden=true;window.jacareChat?.setSession(null);}
 async function loadUsers(){usersData=await api('users'+(reportMonth?'?month='+reportMonth:''));}
@@ -44,7 +73,7 @@ async function reload(){[state,summary]=await Promise.all([api('state'),api('rep
 function render(){
   hideAccountSecrets();
   if(!state)return login();
-  app.innerHTML=`<header><div class="topbar"><div class="brand">${centralMark()}<div>${isSeller()?'JACARE «'+esc(state.me.name)+'»<small>PANEL DE VENTAS</small>':'JACARE CENTRAL<small>PANEL ADMINISTRATIVO</small>'}</div></div><div class="top-actions">${state.me?`<span class="pill">${esc(state.me.name)}${isSeller()?'':' · administrador'}</span>`:''}<span class="pill">Tasa comercial: 1 USDT = ${money(state.settings.rate)} Bs</span>${button(page==='portal'?'portal-refresh':resellerViewActive()?'reseller-refresh':'refresh','↻ Actualizar')}${isSeller()?button('my-password','Mi contraseña'):''}${button('logout','Salir')}</div></div><nav aria-label="Navegación principal">${Object.entries(navNames()).map(([id,name])=>button('nav',name,id,`class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}`)).join('')}</nav></header><main>${state.demo?'<div class="notice warning">DEMO TEMPORAL · Los datos se borran al reiniciar. No registres información real. Gemini está desactivado.</div>':''}${({overview,sales,accountsView,capitalView,finance,providersView,prices:priceCatalogView,portal:sellerPortalView,usersView,settings})[({accounts:'accountsView',capital:'capitalView',providers:'providersView',users:'usersView'}[page]||page)]()}</main>`;
+  app.innerHTML=`<header><div class="topbar"><div class="brand">${centralMark()}<div>${isSeller()?'JACARE «'+esc(state.me.name)+'»<small>PANEL DE VENTAS</small>':'JACARE CENTRAL<small>PANEL ADMINISTRATIVO</small>'}</div></div><div class="top-actions">${state.me?`<span class="pill">${esc(state.me.name)}${isSeller()?'':' · administrador'}</span>`:''}<span class="pill">Tasa comercial: 1 USDT = ${money(state.settings.rate)} Bs</span>${button(page==='portal'?'portal-refresh':resellerViewActive()?'reseller-refresh':'refresh','↻ Actualizar')}${isSeller()?button('my-password','Mi contraseña'):''}${button('another-account','Otra cuenta')} ${button('logout','Salir')}</div></div><nav aria-label="Navegación principal">${Object.entries(navNames()).map(([id,name])=>button('nav',name,id,`class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}`)).join('')}</nav></header><main>${state.demo?'<div class="notice warning">DEMO TEMPORAL · Los datos se borran al reiniciar. No registres información real. Gemini está desactivado.</div>':''}${({overview,sales,accountsView,capitalView,finance,providersView,prices:priceCatalogView,portal:sellerPortalView,usersView,settings})[({accounts:'accountsView',capital:'capitalView',providers:'providersView',users:'usersView'}[page]||page)]()}</main>`;
   if(page==='prices'&&!isSeller()){syncReviewClock();renderPriceRows();if(!priceReview&&!priceReviewBusy)refreshPriceCatalog();}
   if(page==='portal'&&isSeller()){renderPortalRows();if(!portalData&&!portalBusy)loadSellerPortal();}
   if(resellerViewActive()){renderResellerRows();renderSellerFinance();if(!resellerData&&!resellerBusy&&!resellerError)loadResellerSales();}
@@ -196,7 +225,7 @@ function resellerCostForm(id){
   openModal('Origen y precios privados',`<form id="reseller-cost-form" class="form" data-id="${esc(id)}" data-provider="${esc(s.providerId||'')}" data-cost="${esc(s.supplierCostBs??'')}" data-central-sale="${esc(s.centralSaleBs??'')}">
     <p class="full">${esc(s.product)}. Estos datos son solo de administración.</p>
     ${select('providerId','Distribuidor',options)}${cost}${resellerAmount('centralSaleBs','Lo que le cobré al revendedor (Bs)',false,true,s.centralSaleBs??'')}
-    <p class="help full">El vendedor reportó un costo de ${resellerBs(s.wholesaleBs)} y cobró al cliente ${resellerBs(s.retailBs)}. Tus valores no cambian su registro. Si falta la fuente, agrégala en Distribuidores de Central.</p>
+    <p class="help full">${providers.length?'':'No hay distribuidores activos en Central. Podés guardar los precios por separado. '}El vendedor reportó un costo de ${resellerBs(s.wholesaleBs)} y cobró al cliente ${resellerBs(s.retailBs)}. Tus valores no cambian su registro. Si falta la fuente, agrégala en Distribuidores de Central.</p>
     ${submit('Guardar origen y precios')}</form>`);
 }
 
@@ -635,7 +664,11 @@ document.addEventListener('submit',async e=>{
   const error=f.querySelector('.error');if(error)error.textContent='';
   try{
     const b=Object.fromEntries(new FormData(f));
-    if(f.id==='login-form'){await api('login',{username:b.username,password:b.password});await reload();}
+    if(f.id==='login-form'){
+      await api('login',{username:b.username,password:b.password});
+      if(otherAccountPage())window.history?.replaceState(null,'','/');
+      await reload();
+    }
     else if(f.id==='seller-manual-form'){
       if(!isSeller())return;
       const {date,product,clientName,serviceType,wholesaleBs,retailBs}=b;
@@ -851,7 +884,9 @@ document.addEventListener('click',async e=>{
     else if(action==='form-eye'){const el=b.closest('form').elements[b.dataset.field];el.type=el.type==='password'?'text':'password';b.textContent=el.type==='text'?'Ocultar':'👁 Mostrar';}
     else if(action==='start-finance-baseline'){if(state.financeBaseline){toast('La asesoría ya tiene punto de inicio.');return;}if(confirm('Esto marca tus saldos y deudas actuales como punto de partida. Las ventas anteriores se conservan, pero dejarán de formar parte del nuevo reparto. ¿Iniciar la asesoría desde hoy?'))await saveOperation({type:'finance_baseline',rate:state.settings.rate});}
     else if(action==='loan_refill'){ const l=(state.loans||[]).find(l=>l.pool&&Number(l.outstanding)>0&&(!id||l.id===id));if(!l){toast('No tienes un préstamo activo de caja chica para reponer.');return;}financeForm('loan_repay',l.id);const f=$('#finance-form');f.elements.returnTo.value='pool';loanFormPreview();}
-    else if(action==='refresh')await reload();else if(action==='logout'){await api('logout',{});state=null;modal.close();login();}
+    else if(action==='refresh')await reload();
+    else if(action==='another-account')window.open('/?otra-cuenta=1','_blank','noopener,noreferrer');
+    else if(action==='logout'){await api('logout',{});keepAccountScope();state=null;modal.close();login();}
     else if(action==='complete-sale-price'){
       const sale=state.operations.find(o=>o.id===id&&o.pricePending&&!isReversed(o.id));
       if(sale)openModal('Completar precio de venta',`<form id="complete-sale-price-form" data-id="${esc(id)}" class="form"><p class="full">${esc(sale.product)} · ${date(sale.date)}. No se moverán saldos.</p>${amount('unitPrice','Precio cobrado por unidad')}${select('currency','Moneda del cobro',opt('BOB','Bolivianos','BOB')+opt('USDT','USDT','BOB'))}${submit('Guardar precio')}</form>`);
@@ -909,8 +944,8 @@ document.addEventListener('click',async e=>{
     else if(action==='whatsapp'){const linked=(state.accounts||[]).filter(a=>a.saleId===id&&!a.archived&&!a.cancelled);const a=linked[0];if(linked.length>1)openModal('Cuentas del combo',`<div class="actions">${linked.map(x=>button('account-whatsapp',esc(x.product),x.id)).join('')}</div>`);else if(a)whatsappMenu(a.id);else toast('Abre Cuentas y pulsa Incorporar ventas anteriores para preparar la entrega.');}
   }catch(err){toast(err.message);}finally{b.disabled=false;}
 });
-async function download(url,name){const r=await fetch(url);if(!r.ok)throw Error('No se pudo descargar; comprueba tu sesión.');const blob=await r.blob(),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
-reload().catch(err=>{login();if(!err.message.includes('Inicia sesión'))$('#login-error').textContent=err.message;});
+async function download(url,name){const r=await fetch(url,{headers:accountHeaders(url)});if(!r.ok)throw Error('No se pudo descargar; comprueba tu sesión.');const blob=await r.blob(),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
+Promise.resolve().then(()=>otherAccountPage()?login():reload()).catch(err=>{login();if(!err.message.includes('Inicia sesión'))$('#login-error').textContent=err.message;});
 
 // Edición explícita de saldo: se registra la diferencia sin alterar ganancias.
 function balanceForm(id){const w=wallet(id);if(!w)return;openModal('Establecer saldo · '+w.name,`<form id="balance-form" class="form" data-id="${esc(id)}" data-balance="${esc(w.balance)}"><p class="notice full">Introduce el total que tienes ahora, no el importe que deseas añadir. Este ajuste no registra una venta ni una ganancia.</p>${amount('amount','Saldo actual (puede ser cero)',w.currency==='CREDIT'?'':w.balance,false)}${w.currency==='CREDIT'?select('currency','Moneda de tu dinero',opt('USDT','USDT','USDT')+opt('BOB','Bolivianos','USDT')):`<p>Moneda: <b>${currency(w.currency)}</b></p>`}${field('note','Motivo','Actualización de saldo actual','text',true)}${w.currency==='CREDIT'?'<p class="help full">Se conserva el historial anterior. No se convierte automáticamente el saldo antiguo: tú confirmas el importe actual y su moneda.</p>':''}${submit('Guardar saldo actual')}</form>`);$('#balance-form').elements.amount.required=true;}
