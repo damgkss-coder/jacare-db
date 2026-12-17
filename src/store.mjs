@@ -126,7 +126,7 @@ export class Store {
     },actor);
   }
   async listResellerSales(owner=null){
-    const sql='SELECT data FROM reseller_sales'+(owner===null?'':' WHERE reseller_id=$1')+' ORDER BY created_at DESC,id DESC';
+    const sql="SELECT (data-'sealed'-'original')||jsonb_build_object('hasPassword',data ? 'sealed') AS data FROM reseller_sales"+(owner===null?'':' WHERE reseller_id=$1')+' ORDER BY created_at DESC,id DESC';
     const {rows}=await this.pool.query(sql,owner===null?[]:[owner]);
     return rows.map(row=>row.data);
   }
@@ -161,6 +161,12 @@ export class Store {
       await c.query('COMMIT');return record.data;
     }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
   }
+  async getResellerSaleClient(owner,id){
+    const {rows:[client]}=await this.pool.query(`SELECT c.name,c.phone FROM workspace AS w CROSS JOIN LATERAL jsonb_to_recordset(
+      CASE jsonb_typeof(w.data->'clients') WHEN 'array' THEN w.data->'clients' ELSE '[]'::jsonb END) AS
+      c(id text,"ownerId" text,name text,phone text) WHERE w.id=1 AND c."ownerId"=$1 AND c.id=$2 LIMIT 1`,[owner,id]);
+    return client||null;
+  }
   async getResellerSale(id){
     return (await this.pool.query('SELECT data FROM reseller_sales WHERE id=$1',[id])).rows[0]?.data||null;
   }
@@ -189,7 +195,7 @@ export class Store {
       const next=fn(r?.data);
       if(next!==r?.data){
         await c.query('UPDATE reseller_sales SET data=$2 WHERE id=$1',[id,next]);
-        await c.query('INSERT INTO audit(action,details) VALUES($1,$2)',['reseller-sale:'+next.status,{id,by:actor.id}]);
+        await c.query('INSERT INTO audit(action,details) VALUES($1,$2)',[next.status===r.data.status?'reseller-sale:cost':'reseller-sale:'+next.status,{id,by:actor.id}]);
       }
       await c.query('COMMIT');return next;
     }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
@@ -259,7 +265,7 @@ export class MemoryStore {
   },actor);}
   async listResellerSales(owner=null){
     return structuredClone([...this.resellerSales.values()].filter(s=>owner===null||s.resellerId===owner)
-      .sort((a,b)=>b.createdAt.localeCompare(a.createdAt)||b.id.localeCompare(a.id)));
+      .map(({sealed,original,...s})=>({...s,hasPassword:!!sealed})).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)||b.id.localeCompare(a.id)));
   }
   async listAssignableResellerAccounts(){
     const taken=new Set([...this.resellerSales.values()].map(s=>s.accountId).filter(Boolean)),day=today();
@@ -276,6 +282,10 @@ export class MemoryStore {
       this.resellerSales.set(sale.id,structuredClone(sale));return structuredClone(sale);
     });
     this.tail=run.catch(()=>{});return run;
+  }
+  async getResellerSaleClient(owner,id){
+    const c=(this.state.clients||[]).find(c=>c.ownerId===owner&&c.id===id);
+    return c?{name:c.name,phone:c.phone}:null;
   }
   async getResellerSale(id){return structuredClone(this.resellerSales.get(id)||null);}
   async createResellerSale(sale){

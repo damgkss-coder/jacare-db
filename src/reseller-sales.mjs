@@ -1,12 +1,16 @@
 import {isAdmin} from './scope.mjs';
 import {ADMIN_ID} from './users.mjs';
 import {units} from './ledger.mjs';
+import {createHmac} from 'node:crypto';
+import {seal,unseal} from './accounts.mjs';
 
 export const RESELLER_SALES_PATH='/api/reseller-sales';
 const uuidPattern='[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const validId=new RegExp('^'+uuidPattern+'$','i');
 const itemPath=new RegExp('^'+RESELLER_SALES_PATH+'/('+uuidPattern+')$','i');
+const secretPath=new RegExp('^'+RESELLER_SALES_PATH+'/('+uuidPattern+')/secret$','i');
 export const resellerSalePathId=path=>itemPath.exec(path)?.[1].toLowerCase()||null;
+export const resellerSaleSecretPathId=path=>secretPath.exec(path)?.[1].toLowerCase()||null;
 const own=(obj,key)=>Object.hasOwn(obj,key);
 class SaleError extends Error {
   constructor(status,message){super(message);this.status=status;}
@@ -40,6 +44,12 @@ export function resellerSaleView(s,admin){
     wholesaleBs:toBs(s.wholesaleCents),retailBs:toBs(s.retailCents),
     resellerMarginBs:s.retailCents===null?null:toBs(s.retailCents-s.wholesaleCents),
     status:s.status,createdAt:s.createdAt,confirmedAt:s.confirmedAt,
+    manual:s.manual===true,
+    ...(s.manual?{
+      clientName:s.clientName,clientPhone:s.clientPhone,serviceType:s.serviceType,
+      durationDays:s.durationDays,expiresAt:s.expiresAt,accountEmail:s.accountEmail,hasPassword:s.hasPassword===true||!!s.sealed,
+      ...(s.clientId?{clientId:s.clientId}:{}),
+    }:{}),
     ...(admin?{
       ...(s.accountId?{accountId:s.accountId,accountLabel:s.accountLabel}:{}),
       supplierCostBs:toBs(s.supplierCostCents),
@@ -63,6 +73,66 @@ export function resellerSaleInput(body,actor){
     retailCents:cents(body.retailBs,'Precio al cliente',{optional:admin}),
     supplierCostCents:admin?cents(body.supplierCostBs,'Costo proveedor',{optional:true,zero:true}):null,
   };
+}
+const manualFields=['id','product','clientId','clientName','clientPhone','serviceType','date','wholesaleBs','retailBs',
+  'durationDays','expiresAt','accountEmail','accountPassword'];
+const manualPayload=b=>b&&(typeof b==='object')&&manualFields.slice(2).some(k=>!['date','wholesaleBs','retailBs'].includes(k)&&own(b,k));
+function manualText(value,max,label,{optional=false}={}){
+  if(optional&&(value==null||value===''))return '';
+  const val=typeof value==='string'?value.trim():'';
+  if(!val||val.length>max||/[\p{Cc}\p{Cf}]/u.test(val))invalid(label+' no válido.');
+  return val;
+}
+function manualExpiry(date,override){
+  if(!override)return '';
+  const expiresAt=saleDate(override);
+  if(expiresAt<date)invalid('El vencimiento no puede ser anterior a la venta.');
+  return expiresAt;
+}
+function manualSaleInput(body,actor,secret){
+  if(!isActiveReseller(actor))forbidden();
+  fields(body,manualFields);
+  if(typeof body.id!=='string'||!validId.test(body.id))invalid('No se pudo identificar el formulario. Vuelve a abrirlo.');
+  const id=body.id.toLowerCase(),date=saleDate(body.date);
+  const expiryInput=manualText(body.expiresAt,10,'Vencimiento',{optional:true});
+  const clientId=manualText(body.clientId,100,'Cliente',{optional:true});
+  if(clientId&&!/^[a-zA-Z0-9_-]+$/.test(clientId))invalid('Cliente no válido.');
+  const clientName=manualText(body.clientName,150,'Nombre del cliente',{optional:!!clientId});
+  const clientPhone=manualText(body.clientPhone,20,'WhatsApp',{optional:true});
+  if(clientPhone&&!/^\+[1-9][0-9]{6,14}$/.test(clientPhone))invalid('Usa WhatsApp con + y código de país.');
+  const accountEmail=manualText(body.accountEmail,254,'Correo de acceso',{optional:true});
+  if(accountEmail&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(accountEmail))invalid('Correo de acceso no válido.');
+  const password=body.accountPassword??'';
+  if(typeof password!=='string'||password.length>500||password.includes('\0'))invalid('Contraseña de acceso no válida.');
+  const duration=body.durationDays==null||body.durationDays===''?null:String(body.durationDays);
+  if(duration!==null&&(!/^[1-9][0-9]{0,3}$/.test(duration)||Number(duration)>3650))invalid('Registra entre 1 y 3650 días.');
+  const durationDays=duration===null?null:Number(duration);
+  const record={
+    id,resellerId:actor.id,product:manualText(body.product,160,'Producto'),manual:true,clientId,clientName,clientPhone,
+    serviceType:manualText(body.serviceType,150,'Tipo de servicio'),date,
+    wholesaleCents:cents(body.wholesaleBs,'Costo del revendedor',{zero:true}),retailCents:cents(body.retailBs,'Precio cobrado'),
+    supplierCostCents:null,durationDays,expiresAt:manualExpiry(date,expiryInput),accountEmail,
+  };
+  // Una huella con clave permite comparar un reintento sin duplicar datos personales ni guardar
+  // la contraseña en original. Se sella con un contexto separado de las cuentas inventariadas.
+  const fingerprint=createHmac('sha256',secret).update('jacare-reseller-manual-v1\0'+JSON.stringify([record,password])).digest('hex');
+  const credentialId='reseller-sale:'+id;
+  return {record,original:{fingerprint},sealed:password?seal({password},secret,credentialId):null};
+}
+async function createManualResellerSale(store,body,actor,secret){
+  const {record,original,sealed}=manualSaleInput(body,actor,secret);
+  if(record.clientId){
+    // Si se reintenta la misma venta, responde con la ficha histórica aunque el contacto se haya modificado.
+    const old=await store.getResellerSale(record.id);
+    if(old)return resendResellerSale(old,{createdBy:actor.id,original});
+    const client=await store.getResellerSaleClient(actor.id,record.clientId);
+    if(!client)invalid('Cliente guardado no encontrado.');
+    record.clientName=manualText(client.name,150,'Nombre del cliente');
+    record.clientPhone=client.phone||'';
+  }
+  return store.createResellerSale({
+    ...makeResellerSale(record,actor,actor,new Date().toISOString()),original,...(sealed?{sealed}:{}),
+  });
 }
 export function resellerAssignmentInput(body,actor){
   if(!isAdmin(actor))forbidden();
@@ -123,6 +193,14 @@ export function resendResellerSale(old,next){
 export function amendResellerSale(s,actor,body,now){
   const admin=isAdmin(actor);
   if(!s||(!admin&&s.resellerId!==actor.id))missing();
+  if(body&&own(body,'supplierCostBs')&&!own(body,'status')){
+    if(!admin)forbidden();
+    fields(body,['supplierCostBs']);
+    const supplierCostCents=cents(body.supplierCostBs,'Costo proveedor',{optional:true,zero:true});
+    if(s.accountId&&s.supplierCostCents!==null&&supplierCostCents!==s.supplierCostCents)
+      invalid('El costo viene de la ficha de Central y no se puede editar desde esta venta.');
+    return supplierCostCents===s.supplierCostCents?s:{...s,supplierCostCents};
+  }
   if(body?.status==='confirmed'){
     if(!admin)forbidden();
     fields(body,['status','supplierCostBs']);
@@ -144,10 +222,18 @@ export function amendResellerSale(s,actor,body,now){
   return {...s,retailCents,date,status:'reported',reportedAt:now,reportedBy:actor.id};
 }
 
-export async function resellerSalesApi({store,me,method,id,body,send}){
+export async function resellerSalesApi({store,me,method,id,secretId,secret,body,send}){
   const admin=isAdmin(me);
   if(!admin&&!isActiveReseller(me))return send(403,{error:'Acceso restringido a revendedores activos.'});
   try{
+    if(secretId){
+      if(method!=='POST')return send(405,{error:'Método no permitido.'});
+      fields(await body(),[]);
+      const sale=await store.getResellerSale(secretId);
+      if(!sale||(!admin&&sale.resellerId!==me.id)||!sale.manual||!sale.sealed)missing();
+      const {password}=unseal({id:'reseller-sale:'+sale.id,sealed:sale.sealed},secret);
+      return send(200,{password});
+    }
     if(method==='GET'&&!id){
       const [records,users,accounts]=await Promise.all([store.listResellerSales(admin?null:me.id),
         admin?store.listUsers():[],admin?store.listAssignableResellerAccounts():[]]);
@@ -162,6 +248,10 @@ export async function resellerSalesApi({store,me,method,id,body,send}){
       if(payload&&own(payload,'accountId')){
         const input=resellerAssignmentInput(payload,me);
         const sale=await store.assignResellerSale(input,me,makeResellerAssignment);
+        return send(200,{sale:resellerSaleView(sale,admin)});
+      }
+      if(manualPayload(payload)){
+        const sale=await createManualResellerSale(store,payload,me,secret);
         return send(200,{sale:resellerSaleView(sale,admin)});
       }
       const input=resellerSaleInput(payload,me);

@@ -26,9 +26,12 @@ test('Usuario madre crea vendedores; cada vendedor ve solo lo suyo y la madre ve
   const ana=app.session(),beto=app.session();
   assert.equal((await ana.login('ana','clave-de-ana-123')).status,200);assert.equal((await beto.login('beto','clave-de-beto-123')).status,200);
   assert.equal((await app.session().login('ana','otra-clave-incorrecta')).status,401);
-  assert.equal((await ana.call('operation',{key:'a1',command:sale('Ana')})).status,200);
-  assert.equal((await beto.call('operation',{key:'b1',command:sale('Beto')})).status,200);
-  assert.equal((await beto.call('operation',{key:'b2',command:sale('Beto 2')})).status,200);
+  assert.equal((await ana.call('operation',{key:'a1',command:sale('Ana')})).status,403);
+  const anaActor=await store.getUserByUsername('ana'),betoActor=await store.getUserByUsername('beto');
+  // Historial existente de la versión anterior; la API ya no deja a vendedores mover saldos.
+  await store.operation(sale('Ana'),'historic-a1',anaActor);
+  await store.operation(sale('Beto'),'historic-b1',betoActor);
+  await store.operation(sale('Beto 2'),'historic-b2',betoActor);
   // restricciones del vendedor
   for(const [path,body] of [['backup'],['users'],['reset-capital',{confirm:'RESTABLECER'}],['config',{type:'settings',revision:0,data:{rate:'14'}}],['users/save',{name:'X',username:'xxx',password:'clave-larga-123'}]])
    assert.equal((await ana.call(path,body)).status,403,path);

@@ -191,7 +191,8 @@ test('Estado API: un enlace exitoso muestra catálogo, conserva observaciones al
   const seller=app.session();
   assert.equal((await seller.login('vendedor5',sellerPass)).status,200);
   const sellerState=await seller.json('state');
-  assert.equal(sellerState.providers.find(x=>x.id===provider.id).apiConnection,undefined);
+  assert.deepEqual(sellerState.providers,[]);
+  assert.deepEqual(sellerState.offers,[]);
   assert.deepEqual(sellerState.integrations,{});
  }finally{genericOffline=false;await app.close();}
 });

@@ -241,3 +241,142 @@ test('PostgreSQL: enlaza la ficha persistida, excluye el vínculo del selector y
     assert.equal((await query("SELECT count(*)::int n FROM audit WHERE action='reseller-sale:assigned'")).rows[0].n,1);
   }finally{await app.close();await db.close();}
 });
+
+const manualSale=(overrides={})=>({
+  id:randomUUID(),product:'Spotify Premium',date:'2026-12-16',serviceType:'Perfil individual',
+  clientName:'Cliente de prueba',clientPhone:'+59170000001',
+  wholesaleBs:'30.00',retailBs:'40.00',durationDays:'30',
+  accountEmail:'cuenta@example.test',accountPassword:'test-password-only-not-production',
+  ...overrides,
+});
+const reveal=(call,id,headers)=>call(path+'/'+id+'/secret',{method:'POST',body:{},headers});
+
+test('Venta manual: registro una sola vez, márgenes separados, vencimiento y contraseña privada',async()=>{
+  const store=new MemoryStore(),app=await boot(store);
+  try{
+    const {admin,me,other,pat}=await fixture(app),input=manualSale();
+    const before=await store.read();
+    const [one,two]=await Promise.all([post(me,path,input),post(me,path,input)]);
+    assert.equal(one.status,200);assert.deepEqual(one.data,two.data);
+    const s=one.data.sale;
+    assert.equal(s.manual,true);assert.equal(s.status,'reported');
+    assert.equal(s.resellerId,pat.id);assert.equal(s.resellerMarginBs,10);
+    assert.equal(s.durationDays,30);assert.equal(s.expiresAt,'','la duración no registra el vencimiento sin confirmación del vendedor');assert.equal(s.hasPassword,true);
+    assert.equal(s.clientName,input.clientName);assert.equal(s.accountEmail,input.accountEmail);
+    assert.equal(s.clientPhone,input.clientPhone);assert.equal(s.serviceType,input.serviceType);
+    clean(s);assert.ok(!JSON.stringify(s).includes(input.accountPassword));
+    const persisted=await store.getResellerSale(input.id);
+    assert.deepEqual(Object.keys(persisted.original),['fingerprint']);
+    assert.ok(persisted.sealed.data);assert.ok(!JSON.stringify(persisted).includes(input.accountPassword));
+    assert.equal((await post(me,path,{...input,accountPassword:'changed'})).status,409);
+    assert.equal((await me(path)).data.sales[0].hasPassword,true);
+    assert.equal((await other(path)).data.sales.length,0);
+    assert.equal((await reveal(other,input.id)).status,404);
+    const anon=await app.session();assert.equal((await reveal(anon,input.id)).status,401);
+    assert.equal((await me(path+'/'+input.id+'/secret')).status,405);
+    assert.equal((await reveal(me,input.id,{Origin:'https://otro.example'})).status,403);
+    assert.equal((await reveal(me,input.id,{'X-Jacare-Request':'0'})).status,403);
+    for(const account of [admin,me]){
+      const r=await reveal(account,input.id);assert.equal(r.status,200);assert.equal(r.cache,'no-store');assert.deepEqual(r.data,{password:input.accountPassword});
+    }
+    assert.equal((await patch(me,input.id,{supplierCostBs:28})).status,403);
+    assert.equal((await patch(other,input.id,{supplierCostBs:28})).status,404);
+    assert.equal((await admin(path)).data.sales[0].adminMarginBs,null);
+    const cost=await patch(admin,input.id,{supplierCostBs:28});
+    assert.equal(cost.status,200);assert.equal(cost.data.sale.status,'reported');assert.equal(cost.data.sale.adminMarginBs,2);
+    assert.equal(cost.data.sale.confirmedAt,null);
+    clean((await me(path)).data.sales[0]);
+    assert.equal((await patch(admin,input.id,{status:'confirmed'})).data.sale.adminMarginBs,2);
+    assert.equal((await admin(path)).data.sales.length,1);
+    assert.deepEqual(await store.read(),before,'no modifica operaciones, saldos, inventario ni clientes de Central');
+  }finally{await app.close();}
+});
+
+test('Venta manual: reutiliza clientes propios y valida campos de cobro, celular y vigencia',async()=>{
+  const store=new MemoryStore(),app=await boot(store);
+  try{
+    const {admin,me,other}=await fixture(app);
+    assert.equal((await post(me,'/api/config',{type:'client',data:{name:'Contacto existente',phone:'+59170001000'}})).status,200);
+    const kept=(await me('/api/state')).data.clients.find(c=>c.name==='Contacto existente');
+    assert.ok(kept?.id);
+    const input=manualSale({clientId:kept.id,clientName:'ignored by snapshot',clientPhone:'',wholesaleBs:0,
+      expiresAt:'2026-12-20',accountPassword:'',accountEmail:''});
+    assert.equal((await post(other,path,input)).status,400);
+    const saved=await post(me,path,input);
+    assert.equal(saved.status,200);assert.equal(saved.data.sale.clientName,'Contacto existente');
+    assert.equal(saved.data.sale.clientPhone,'+59170001000');assert.equal(saved.data.sale.wholesaleBs,0);
+    assert.equal(saved.data.sale.expiresAt,'2026-12-20');assert.equal(saved.data.sale.durationDays,30);
+    assert.equal(saved.data.sale.hasPassword,false);assert.equal((await reveal(me,input.id)).status,404);
+    assert.equal((await post(me,path,manualSale({clientPhone:'',durationDays:'',accountPassword:'',accountEmail:''}))).status,200);
+    assert.equal((await post(admin,path,manualSale())).status,403);
+    for(const invalid of [
+      {accountEmail:'not-email'},{durationDays:'3.5'},{durationDays:9999},{wholesaleBs:'3.333'},
+      {retailBs:0},{clientPhone:'76789887'},{clientName:' '},{serviceType:''},{expiresAt:'2026-12-15'},
+      {status:'confirmed'},{supplierCostBs:28},{walletId:'any'},{providerId:'any'},
+    ])assert.equal((await post(me,path,manualSale(invalid))).status,400,JSON.stringify(invalid));
+  }finally{await app.close();}
+});
+
+test('PostgreSQL: conserva credenciales cifradas y el costo administrativo no confirma ni mueve una venta',async()=>{
+  const db=new PGlite();await db.waitReady;
+  const query=async(sql,args)=>!args&&sql.includes('CREATE TABLE')?{rows:await db.exec(sql)}:db.query(sql,args);
+  const pool={query,connect:async()=>({query,release(){}})},store=new Store(pool);await store.init();
+  let app=await boot(store);
+  try{
+    const {me,admin,pat}=await fixture(app);
+    await post(me,'/api/config',{type:'client',data:{name:'Contacto existente',phone:'+59170001000'}});
+    const client=(await me('/api/state')).data.clients.find(c=>c.name==='Contacto existente');
+    const input=manualSale({clientId:client.id});
+    const created=await post(me,path,input);assert.equal(created.status,200);assert.equal(created.data.sale.clientName,'Contacto existente');
+    const cost=await patch(admin,input.id,{supplierCostBs:'28,25'});
+    assert.equal(cost.status,200);assert.equal(cost.data.sale.status,'reported');assert.equal(cost.data.sale.adminMarginBs,1.75);
+    assert.equal((await admin(path)).data.sales[0].confirmedAt,null);
+    const stored=(await query('SELECT data FROM reseller_sales WHERE id=$1',[input.id])).rows[0].data;
+    assert.ok(!JSON.stringify(stored).includes(input.accountPassword));assert.ok(stored.sealed.iv);
+    assert.ok(!Object.hasOwn((await store.listResellerSales(pat.id))[0],'sealed'));
+    const audits=(await query("SELECT action,details FROM audit WHERE action LIKE 'reseller-sale:%' ORDER BY id")).rows;
+    assert.deepEqual(audits.map(r=>r.action),['reseller-sale:reported','reseller-sale:cost']);
+    assert.ok(!JSON.stringify(audits).includes(input.accountPassword));
+    assert.equal((await query('SELECT count(*)::int n FROM operations')).rows[0].n,0);
+    await app.close();app=await boot(new Store(pool));
+    const nextMe=await app.session('patrick',password);
+    assert.equal((await nextMe(path)).data.sales[0].hasPassword,true);
+    assert.deepEqual((await reveal(nextMe,input.id)).data,{password:input.accountPassword});
+  }finally{await app.close();await db.close();}
+});
+
+test('El estado de un revendedor omite distribuidores, inventario, saldos y referencias indirectas',async()=>{
+  const store=new MemoryStore(),app=await boot(store);
+  try{
+    const {admin,me,pat,oth}=await fixture(app);
+    await store.change('test-private-metadata',null,s=>{
+      s.providers.push({id:'private-vendor',name:'Private Vendor',walletId:'private-wallet',paymentMode:'prepago'});
+      s.wallets.push({id:'private-wallet',name:'Private Balance',currency:'BOB',balance:'9999.99'});
+      s.offers.push({id:'private-offer',providerId:'private-vendor',product:'Inventory Product',price:'11.11'});
+      s.inventory=[{id:'private-inventory',providerId:'private-vendor'}];
+      s.clients=[
+        {id:'own-client',ownerId:pat.id,name:'Cliente',phone:''},
+        {id:'old-exact',name:'Cliente sin propietario',phone:'+59170000001'},
+        {id:'old-same-name',name:'Cliente',phone:'+59170000002'},
+        {id:'other-owner-exact',ownerId:oth.id,name:'Cliente',phone:'+59170000001'},
+      ];
+      s.accounts=[{...sourceAccount('seller-owned',{ownerId:pat.id,saleId:'legacy-owned',providerName:'Private Vendor',providerId:'private-vendor',inventoryId:'private-inventory'})}];
+      s.operations.push({
+        id:'legacy-owned',type:'sale',userId:pat.id,product:'Servicio histórico',client:{name:'Cliente',phone:'+59170000001'},
+        providerId:'private-vendor',inventoryId:'private-inventory',entries:[{walletId:'private-wallet',delta:'9999.99'}],
+        fingerprint:'private-fingerprint',idempotencyKey:'private-key',
+        comboItems:[{number:1,product:'Componente histórico',providerId:'private-vendor',inventoryId:'private-inventory'}],
+        profitBOB:'2.000000',
+      });
+    });
+    const view=(await me('/api/state')).data;
+    assert.deepEqual(view.providers,[]);assert.deepEqual(view.offers,[]);assert.deepEqual(view.inventory,[]);
+    assert.deepEqual(view.wallets,[]);
+    assert.deepEqual(view.clients.map(c=>c.id),['own-client','old-exact']);
+    assert.equal(view.accounts[0].product,'Spotify Premium 1 mes');
+    assert.equal(view.operations[0].profitBOB,'2.000000');
+    assert.equal(view.operations[0].comboItems[0].product,'Componente histórico');
+    assert.doesNotMatch(JSON.stringify(view),/private-vendor|Private Vendor|private-wallet|Private Balance|private-offer|private-inventory|9999\.99|private-fingerprint|private-key/);
+    assert.match(JSON.stringify((await admin('/api/state')).data),/Private Vendor/);
+  }finally{await app.close();}
+});

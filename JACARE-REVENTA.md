@@ -1,13 +1,17 @@
-# Ventas de revendedores en Jacaré Central
+# Mis ventas y Revendedores en Jacaré Central
 
-1. Como administrador, entra en **Ventas → Ventas de revendedores → Asignar cuenta**. También puedes abrir **Cuentas** y pulsar **Asignar a revendedor** en la ficha exacta. Elige un revendedor activo y fija su **Precio adquirido** en Bs. El costo de compra de la ficha, cuando lo haya, se guarda de forma privada para calcular tu margen.
-2. El revendedor abre **Mis ventas → Cuentas asignadas**. Cuando cobra al cliente, registra el **Precio vendido** y la fecha. No puede cambiar el precio acordado con Central.
-3. Cuando recibas ese importe acordado, abre el mismo registro en Central y pulsa **Confirmar pago**. El revendedor verá que fue confirmado.
+## Vendedor
 
-Ejemplo: con costo Bs25, precio adquirido Bs27 y precio vendido Bs40, el margen bruto de Central es Bs2 y el del revendedor Bs13. El precio al público de Jacaré Shop es independiente. Si cambias el costo en la ficha después, no se altera el costo ya registrado en esa venta.
+En **Mis ventas → Registrar venta**, elige un cliente guardado o escribe su nombre y WhatsApp. Registra la fecha, producto y tipo de servicio, el costo en bolivianos y cuánto cobraste. No hay campo de proveedor, cuenta de salida, destino de pago ni opción que mueva saldos.
 
-Confirmar aquí no ejecuta cobros ni mueve caja. Vincular la ficha no entrega credenciales ni cambia su titular. Los registros de Reventa anteriores siguen disponibles; no se copian a la caja ni al historial habitual. Para respaldar este historial, usa el respaldo completo de PostgreSQL, no el exportador JSON parcial.
+La duración en días muestra una fecha de referencia. Puedes escribir el vencimiento manualmente o pulsar **Usar sugerencia**. Correo y contraseña son únicamente los de la cuenta del servicio entregado, no los del cliente. Son opcionales y la contraseña queda cifrada; no aparece en los listados.
 
-## Prueba antes de publicar
+**Asesoría financiera** resume lo cobrado, el costo y el margen bruto de estas ventas, sin repartos ni saldos. Las ventas del formulario anterior se conservan por separado dentro de **Mis ventas**.
 
-En una instancia aislada, asigna una ficha de prueba con costo Bs25 y precio adquirido Bs27. Entra con otro rol, registra que el precio vendido fue Bs40 y confirma el pago desde administración. Ambos deben ver el estado confirmado; solo el administrador ve el costo de la ficha. Intenta asignar otra vez esa misma ficha y comprueba que no se duplica.
+## Central
+
+Abre **Ventas → Revendedores → Ver detalle** para ver la ficha de cada venta. El costo del vendedor y el precio que cobró son independientes de tu costo privado. Registra ese costo con **Registrar mi costo**. Si recibiste el pago acordado, puedes confirmarlo de forma manual. Esto no mueve dinero.
+
+También se conservan las asignaciones desde fichas de **Cuentas**. Esas asignaciones conservan el costo de la ficha conocida. El precio público de Jacaré Shop es independiente en ambos flujos.
+
+El registro no altera caja, inventario ni la titularidad de fichas. El respaldo completo es el de PostgreSQL; no uses el exportador JSON parcial como única copia.
