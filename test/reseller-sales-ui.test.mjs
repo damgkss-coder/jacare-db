@@ -76,3 +76,17 @@ test('Mis ventas usa formulario manual, conserva vencimiento editable y la aseso
   assert.match(finance,/Costo de las ventas27,00 Bs/);
   assert.match(finance,/Ganancia bruta13,00 Bs/);
 });
+
+test('Sin proveedores ni billeteras, todos los accesos de un vendedor abren Mis ventas manual',async()=>{
+  const {document,context}=await adminUi();
+  vm.runInContext(`state.me={id:'s1',role:'seller',name:'Patrick'};state.providers=[];state.wallets=[];
+    page='sales';render();saleForm()`,context);
+  assert.ok(document.querySelector('#seller-manual-form [name="product"]'));
+  assert.equal(document.querySelector('#sale-form'),null);
+  assert.doesNotMatch(document.querySelector('main').textContent,/Cuentas asignadas|Añade primero un distribuidor/);
+  vm.runInContext(`modal.close();page='accounts';saleForm('old-button-batch',1)`,context);
+  assert.equal(document.querySelector('main h1').textContent,'Mis ventas');
+  assert.ok(document.querySelector('#seller-manual-form [name="wholesaleBs"]'));
+  for(const name of ['providerId','historyMode','destinationId','inventoryId'])
+    assert.equal(document.querySelector('#seller-manual-form [name="'+name+'"]'),null);
+});
