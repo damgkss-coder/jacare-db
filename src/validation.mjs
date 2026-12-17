@@ -24,10 +24,18 @@ export function validateBackup(b){
   for(const w of s.wallets){if(typeof w.id!=='string'||ids.has(w.id)||!['BOB','USDT','CREDIT'].includes(w.currency)||typeof w.name!=='string')throw Error('Billetera inválida.');ids.add(w.id);units(w.balance);if(w.currency==='CREDIT')units(w.basisUSDT);balances.set(w.id,0n);bases.set(w.id,0n);}
   const opIds=new Set(),keys=new Set();
   for(const o of b.operations){
-    if(typeof o.id!=='string'||typeof o.idempotencyKey!=='string'||opIds.has(o.id)||keys.has(o.idempotencyKey)||!Number.isFinite(Date.parse(o.date))||!['sale','transfer','deposit','withdrawal','reversal','set_balance','loan_receive','loan_repay','loan_draw','loan_refill','inventory_purchase','salary','finance_baseline'].includes(o.type)||typeof o.fingerprint!=='string'||!Array.isArray(o.entries))throw Error('Operación inválida.');
+    if(typeof o.id!=='string'||typeof o.idempotencyKey!=='string'||opIds.has(o.id)||keys.has(o.idempotencyKey)||!Number.isFinite(Date.parse(o.date))||!['sale','transfer','deposit','withdrawal','reversal','set_balance','loan_receive','loan_repay','loan_draw','loan_refill','inventory_purchase','salary','finance_baseline','supplier_payment'].includes(o.type)||typeof o.fingerprint!=='string'||!Array.isArray(o.entries))throw Error('Operación inválida.');
     if(o.historical&&(o.entries.length||!['sale','reversal','inventory_purchase'].includes(o.type)))throw Error('Venta histórica con movimientos inválidos.');
     opIds.add(o.id);keys.add(o.idempotencyKey);signed(o.profitUSDT);units(o.rate);
     if(o.type==='sale'){for(const k of ['costUSDT','feeUSDT'])units(o[k]);if(o.pricePending){if(!o.historical||o.entries.length||o.loanId||o.comboItems||o.received!=null||o.unitPrice!=null||o.incomeUSDT!=null||o.incomeBOB!=null||o.profitBOB!=null||units(o.feeUSDT)!==0n||units(o.profitUSDT)!==0n)throw Error('Precio pendiente inválido.');}else units(o.incomeUSDT);if(typeof o.client?.name!=='string')throw Error('Cliente inválido.');}
+    if(o.type==='supplier_payment'){
+      const [entry]=o.entries;
+      if(typeof o.resellerSaleId!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(o.resellerSaleId)||
+         o.idempotencyKey!=='reseller-supplier-payment:'+o.resellerSaleId||o.entries.length!==1||!entry||
+         !['BOB','USDT'].includes(entry.currency)||signed(entry.delta)>=0n||signed(entry.valueUSDT)>0n||
+         signed(o.profitUSDT)!==0n||(o.profitBOB!=null&&signed(o.profitBOB)!==0n)||
+         o.incomeUSDT!=null||o.costUSDT!=null||o.feeUSDT!=null)throw Error('Pago de distribuidor de reventa inválido.');
+    }
     if(o.type==='reversal'){for(const k of ['incomeUSDT','costUSDT','feeUSDT'])if(o[k]!=null)signed(o[k]);if(typeof o.reverses!=='string')throw Error('Anulación inválida.');}
     for(const e of o.entries){const w=s.wallets.find(w=>w.id===e.walletId);if(!w||w.currency!==e.currency)throw Error('Movimiento sin billetera correspondiente.');balances.set(w.id,balances.get(w.id)+signed(e.delta));bases.set(w.id,bases.get(w.id)+signed(e.valueUSDT));}
   }
@@ -64,7 +72,7 @@ export function validateBackup(b){
   for(const o of b.operations){if(o.loanId&&!loanIds.has(o.loanId))throw Error('Préstamo no encontrado.');if(o.type==='salary')units(o.salaryBOB);if(o.costBOB!=null&&o.type==='sale')units(o.costBOB);}
   const petty=s.wallets.find(w=>w.id==='loan-petty');if(petty){const owedInBox=loans.filter(l=>l.pool).reduce((n,l)=>n+units(l.principal)-units(l.drawn)+units(l.refilled)-units(l.poolReturned),0n);if(petty.currency!=='USDT'||units(petty.balance)!==owedInBox)throw Error('El saldo de caja chica no coincide con los préstamos.');}
   const reversed=new Set();for(const o of b.operations.filter(o=>o.type==='reversal')){
-    const target=b.operations.find(t=>t.id===o.reverses);if(!target||target.type==='reversal'||reversed.has(target.id))throw Error('Referencia de anulación inválida.');
+    const target=b.operations.find(t=>t.id===o.reverses);if(!target||['reversal','supplier_payment'].includes(target.type)||reversed.has(target.id))throw Error('Referencia de anulación inválida.');
     if(signed(o.profitUSDT)!==-signed(target.profitUSDT))throw Error('Resultado de anulación inválido.');reversed.add(target.id);
   }
 }

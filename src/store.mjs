@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { applyOperation,completeHistoricalSalePrice } from './ledger.mjs';
-import { resendResellerSale,isAssignableAccount,assignedAccountConflict } from './reseller-sales.mjs';
+import { resendResellerSale,isAssignableAccount,assignedAccountConflict,eligibleSupplierWallet } from './reseller-sales.mjs';
 export const seed = JSON.parse(await readFile(new URL('./seed.json',import.meta.url),'utf8'));
 export const today = () => new Intl.DateTimeFormat('en-CA',{timeZone:'America/La_Paz',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 // Estado tras restablecer: saldos en cero y sin movimientos; clientes, cuentas y catálogo intactos.
@@ -133,9 +133,16 @@ export class Store {
   async readResellerSaleSuppliers(accountIds=[]){
     const {rows:[result]}=await this.pool.query(`
       SELECT
-        (SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY p.name,p.id),'[]'::jsonb)
+        (SELECT COALESCE(jsonb_agg(jsonb_build_object('id',p.id,'name',p.name,'archived',p.archived,
+           'walletCurrency',wallet.currency) ORDER BY p.name,p.id),'[]'::jsonb)
          FROM jsonb_to_recordset(CASE jsonb_typeof(w.data->'providers') WHEN 'array' THEN w.data->'providers' ELSE '[]'::jsonb END)
-         AS p(id text,name text,archived boolean)) AS providers,
+         AS p(id text,name text,archived boolean,"paymentMode" text,"walletId" text)
+         LEFT JOIN LATERAL (SELECT balances.currency
+           FROM jsonb_to_recordset(CASE jsonb_typeof(w.data->'wallets') WHEN 'array' THEN w.data->'wallets' ELSE '[]'::jsonb END)
+           AS balances(id text,"providerId" text,currency text,archived boolean,"migratedTo" text)
+           WHERE p.archived IS NOT TRUE AND p."paymentMode"='prepago' AND balances.id=p."walletId" AND balances.id<>'loan-petty'
+             AND balances."providerId"=p.id AND balances.currency IN ('BOB','USDT') AND balances.archived IS NOT TRUE
+             AND COALESCE(balances."migratedTo",'')='' LIMIT 1) wallet ON TRUE) AS providers,
         CASE WHEN cardinality($1::text[])>0 THEN
           (SELECT COALESCE(jsonb_agg(to_jsonb(a)),'[]'::jsonb)
            FROM jsonb_to_recordset(CASE jsonb_typeof(w.data->'accounts') WHEN 'array' THEN w.data->'accounts' ELSE '[]'::jsonb END)
@@ -199,6 +206,27 @@ export class Store {
         result=resendResellerSale(existing.data,sale);
       }
       await c.query('COMMIT');return result;
+    }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+  }
+  async settleResellerSale(id,actor,fn){
+    const c=await this.pool.connect();
+    try{
+      await c.query('BEGIN');
+      // El mismo orden que assignResellerSale: primero se bloquea Capital, luego la venta.
+      const {rows:[w]}=await c.query('SELECT data,revision FROM workspace WHERE id=1 FOR UPDATE');
+      const {rows:[r]}=await c.query('SELECT data FROM reseller_sales WHERE id=$1 FOR UPDATE',[id]);
+      const {sale,journal}=fn(r?.data,w.data);
+      if(sale!==r?.data){
+        if(journal){
+          await c.query('INSERT INTO operations(id,idempotency_key,created_at,data) VALUES($1,$2,$3,$4)',
+            [journal.id,journal.idempotencyKey,journal.date,journal]);
+          await c.query('UPDATE workspace SET data=$1,revision=revision+1 WHERE id=1',[w.data]);
+        }
+        await c.query('UPDATE reseller_sales SET data=$2 WHERE id=$1',[id,sale]);
+        const action=!r.data.supplierSettlement?'reseller-sale:settlement:'+sale.supplierSettlement.mode:'reseller-sale:settlement-edit';
+        await c.query('INSERT INTO audit(action,details) VALUES($1,$2)',[action,{id,by:actor.id,...(journal?{operationId:journal.id}:{})}]);
+      }
+      await c.query('COMMIT');return sale;
     }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
   }
   async changeResellerSale(id,actor,fn){
@@ -288,7 +316,7 @@ export class MemoryStore {
   async readResellerSaleSuppliers(accountIds=[]){
     const ids=new Set(accountIds);
     return {
-      providers:(this.state.providers||[]).map(({id,name,archived})=>({id,name,archived}))
+      providers:(this.state.providers||[]).map(p=>({id:p.id,name:p.name,archived:p.archived,walletCurrency:eligibleSupplierWallet(this.state,p)?.currency??null}))
         .sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id)),
       accounts:(this.state.accounts||[]).filter(a=>ids.has(a.id)).map(({id,providerId,providerName})=>({id,providerId,providerName})),
     };
@@ -318,6 +346,18 @@ export class MemoryStore {
     const old=this.resellerSales.get(sale.id);
     if(old)return structuredClone(resendResellerSale(old,sale));
     this.resellerSales.set(sale.id,structuredClone(sale));return structuredClone(sale);
+  }
+  async settleResellerSale(id,actor,fn){
+    const run=this.tail.then(()=>{
+      const current=this.resellerSales.get(id),state=structuredClone(this.state);
+      const {sale,journal}=fn(current,state);
+      if(sale!==current){
+        if(journal){state.operations.push(journal);state.revision++;this.state=state;}
+        this.resellerSales.set(id,structuredClone(sale));
+      }
+      return structuredClone(sale);
+    });
+    this.tail=run.catch(()=>{});return run;
   }
   async changeResellerSale(id,actor,fn){
     const old=this.resellerSales.get(id),next=fn(old);

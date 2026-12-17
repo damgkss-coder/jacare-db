@@ -6,6 +6,7 @@ import {PGlite} from '@electric-sql/pglite';
 import {makeServer} from '../src/server.mjs';
 import {MemoryStore,Store} from '../src/store.mjs';
 import {makeResellerSale,resellerSaleInput} from '../src/reseller-sales.mjs';
+import {validateBackup} from '../src/validation.mjs';
 
 const path='/api/reseller-sales',adminPassword='administrador-de-pruebas-12345',password='revendedor-de-pruebas-12345';
 async function boot(store){
@@ -35,7 +36,7 @@ const post=(call,url,body)=>call(url,{method:'POST',body});
 const patch=(call,id,body)=>call(path+'/'+id,{method:'PATCH',body});
 const makeSale=(modify={})=>({id:randomUUID(),product:'Spotify 1 mes (ejemplo)',date:'2026-12-16',wholesaleBs:30,...modify});
 const clean=(sale)=>{
-  for(const key of ['supplierCostBs','supplierAmount','supplierCurrency','supplierRate','centralSaleBs','adminMarginBs','supplierCostCents','original','confirmedBy'])assert.equal(Object.hasOwn(sale,key),false,key);
+  for(const key of ['supplierCostBs','supplierAmount','supplierCurrency','supplierRate','supplierSettlement','supplierSettlementSuggested','centralSaleBs','adminMarginBs','supplierCostCents','original','confirmedBy'])assert.equal(Object.hasOwn(sale,key),false,key);
 };
 
 async function fixture(app){
@@ -394,7 +395,7 @@ test('Central puede fijar, cambiar y quitar un distribuidor sin informar al reve
     const rep=await post(me,path,input);assert.equal(rep.status,200);
     for(const name of ['providerId','providerName'])assert.equal(Object.hasOwn(rep.data.sale,name),false);
     const adminView=(await admin(path)).data;
-    assert.deepEqual(adminView.providers.find(p=>p.id==='auth-supplier-a'),{id:'auth-supplier-a',name:'Proveedor Privado A'});
+    assert.deepEqual(adminView.providers.find(p=>p.id==='auth-supplier-a'),{id:'auth-supplier-a',name:'Proveedor Privado A',walletCurrency:null});
     assert.ok(!adminView.providers.some(p=>p.id==='auth-retired'));
     assert.doesNotMatch(JSON.stringify(adminView.providers),/private\.example|secret-A|supplier-wallet/);
     assert.equal(adminView.sales[0].providerId,'');assert.equal(adminView.sales[0].providerName,'');
@@ -557,5 +558,123 @@ test('PostgreSQL: guarda el costo convertido y la tasa fija de cada venta al rei
     const central=await app.session('admin',adminPassword),seller=await app.session('patrick',password);
     assert.deepEqual((await central(path)).data.sales[0],set.data.sale);
     clean((await seller(path)).data.sales[0]);
+  }finally{await app.close();await db.close();}
+});
+
+async function settlementWalletFixture(store){
+  await store.change('fixture:prepaid-provider',null,s=>{
+    s.providers.push(
+      {id:'debit-usdt',name:'Billetera USDT propia',paymentMode:'prepago',walletId:'settlement-usdt',commissionPct:'0'},
+      {id:'debit-bob',name:'Billetera BOB propia',paymentMode:'prepago',walletId:'settlement-bob',commissionPct:'0'},
+      {id:'debit-direct',name:'Pago directo',paymentMode:'directo_binance',walletId:'binance',commissionPct:'0'},
+      {id:'other-wallet',name:'No es su billetera',paymentMode:'prepago',walletId:'settlement-usdt',commissionPct:'0'},
+      {id:'debit-credit',name:'Créditos antiguos',paymentMode:'prepago',walletId:'settlement-credit',commissionPct:'0'},
+    );
+    s.wallets.push(
+      {id:'settlement-usdt',name:'Saldo USDT',currency:'USDT',providerId:'debit-usdt',balance:'0.000000',archived:false},
+      {id:'settlement-bob',name:'Saldo BOB',currency:'BOB',providerId:'debit-bob',balance:'0.000000',archived:false},
+      {id:'settlement-credit',name:'Crédito legado',currency:'CREDIT',providerId:'debit-credit',balance:'0.000000',basisUSDT:'0.000000',archived:false},
+    );
+  });
+  const deposit=(walletId,amount,key)=>store.operation({type:'deposit',walletId,amount,rate:'13',note:'Fondo ficticio'},key,adminActor);
+  await deposit('settlement-usdt','10','deposit-settlement-usdt');
+  await deposit('settlement-bob','100','deposit-settlement-bob');
+}
+const walletBalance=async(store,id)=>(await store.read()).wallets.find(w=>w.id===id).balance;
+
+test('Carga interna de proveedor: atomicidad, conversión explícita, privacidad y reintento exacto',async()=>{
+  const store=new MemoryStore(),app=await boot(store);
+  try{
+    const {admin,me,pat}=await fixture(app);
+    await settlementWalletFixture(store);
+    const input=manualSale();
+    const submitted=await post(me,path,input);
+    assert.equal(submitted.status,200);clean(submitted.data.sale);
+    const intro=(await admin(path)).data;
+    assert.equal(intro.sales[0].supplierSettlementSuggested,true);
+    assert.equal(intro.sales[0].supplierSettlement,null);
+    const providers=Object.fromEntries(intro.providers.map(p=>[p.id,p.walletCurrency]));
+    assert.equal(providers['debit-usdt'],'USDT');assert.equal(providers['debit-bob'],'BOB');
+    assert.equal(providers['debit-direct'],null);assert.equal(providers['other-wallet'],null);assert.equal(providers['debit-credit'],null);
+    const quote={supplierAmount:'2.20',supplierCurrency:'USD',supplierRate:'13',centralSaleBs:30,settlementAction:'debit'};
+    assert.equal((await patch(me,input.id,{...quote,providerId:'debit-usdt',walletAmount:'2.17'})).status,403);
+    assert.equal((await patch(admin,input.id,{...quote,providerId:'debit-usdt'})).status,400,'USD y USDT no se asumen equivalentes');
+    assert.equal((await patch(admin,input.id,{...quote,providerId:'debit-usdt',walletAmount:'11.00'})).status,409);
+    assert.equal((await patch(admin,input.id,{...quote,providerId:'other-wallet',walletAmount:'1.00'})).status,400);
+    assert.equal((await patch(admin,input.id,{...quote,providerId:'debit-direct',walletAmount:'1.00'})).status,400);
+    assert.equal((await patch(admin,input.id,{...quote,providerId:'debit-credit',walletAmount:'1.00'})).status,400);
+    assert.equal(await walletBalance(store,'settlement-usdt'),'10.000000');
+    const untouched=(await admin(path)).data.sales[0];
+    assert.equal(untouched.providerId,'');assert.equal(untouched.supplierCostBs,null);assert.equal(untouched.supplierSettlement,null);
+
+    const action={...quote,providerId:'debit-usdt',walletAmount:'2.17'};
+    const result=await Promise.all([patch(admin,input.id,action),patch(admin,input.id,action)]);
+    for(const r of result)assert.equal(r.status,200);
+    assert.deepEqual(result[0].data,result[1].data);
+    const registered=result[0].data.sale;
+    assert.equal(registered.supplierCostBs,28.60);assert.equal(registered.adminMarginBs,1.4);
+    assert.equal(registered.status,'reported');assert.equal(registered.confirmedAt,null);
+    assert.deepEqual(registered.supplierSettlement,{mode:'debit',amount:2.17,currency:'USDT',walletId:'settlement-usdt',postedAt:registered.supplierSettlement.postedAt});
+    assert.ok(registered.supplierSettlement.postedAt);
+    assert.equal(await walletBalance(store,'settlement-usdt'),'7.830000');
+    const postings=(await store.allOperations()).filter(o=>o.type==='supplier_payment');
+    assert.equal(postings.length,1);
+    assert.equal(postings[0].resellerSaleId,input.id);
+    assert.deepEqual(postings[0].entries,[{walletId:'settlement-usdt',currency:'USDT',delta:'-2.170000',valueUSDT:'-2.170000'}]);
+    assert.equal(postings[0].profitUSDT,'0.000000');
+    const reversal=await post(admin,'/api/operation',{key:'not-allowed-ordinary-reversal',command:{type:'reversal',targetId:postings[0].id,note:'Intento de anulación',rate:'13'}});
+    assert.equal(reversal.status,400,'la reversión genérica no rompe el vínculo durable');
+    clean((await me(path)).data.sales[0]);
+    assert.equal((await patch(admin,input.id,{supplierAmount:'3',supplierCurrency:'USD',supplierRate:13})).status,409);
+    assert.equal((await patch(admin,input.id,{providerId:'debit-bob'})).status,409);
+    assert.equal((await patch(admin,input.id,{...action,walletAmount:'2.18'})).status,409);
+    assert.equal((await patch(admin,input.id,{settlementAction:'already_reflected'})).status,409);
+    const edited=await patch(admin,input.id,{centralSaleBs:'35'});
+    assert.equal(edited.status,200);assert.equal(edited.data.sale.adminMarginBs,6.4);
+    assert.equal(await walletBalance(store,'settlement-usdt'),'7.830000');
+    assert.equal((await store.allOperations()).filter(o=>o.type==='supplier_payment').length,1);
+
+    const old=makeSale({id:randomUUID(),retailBs:33});
+    await seedLegacy(store,old,sellerActor(pat));
+    const legacyRows=(await admin(path)).data.sales;
+    assert.equal(legacyRows.find(s=>s.id===old.id).supplierSettlementSuggested,false);
+    const reflected=await patch(admin,old.id,{providerId:'debit-direct',supplierCostBs:25,settlementAction:'already_reflected'});
+    assert.equal(reflected.status,200);
+    assert.deepEqual(reflected.data.sale.supplierSettlement,{mode:'already_reflected',amount:25,currency:'BOB',walletId:null,postedAt:reflected.data.sale.supplierSettlement.postedAt});
+    assert.equal((await store.allOperations()).filter(o=>o.type==='supplier_payment').length,1);
+  }finally{await app.close();}
+});
+
+test('PostgreSQL: débito exacto de moneda nativa, respaldo legible y protección tras reset de Capital',async()=>{
+  const db=new PGlite();await db.waitReady;
+  const query=async(sql,args)=>!args&&sql.includes('CREATE TABLE')?{rows:await db.exec(sql)}:db.query(sql,args);
+  const pool={query,connect:async()=>({query,release(){}})},store=new Store(pool);await store.init();
+  let app=await boot(store);
+  try{
+    const {admin,me}=await fixture(app);
+    // Quita solo este proveedor inválido de la maqueta; el validador de respaldos rechaza
+    // correctamente una billetera que no pertenece al proveedor.
+    await settlementWalletFixture(store);
+    await store.change('repair-fixture-only',null,s=>{s.providers=s.providers.filter(p=>p.id!=='other-wallet');});
+    const input=manualSale();
+    assert.equal((await post(me,path,input)).status,200);
+    const payload={providerId:'debit-bob',supplierAmount:'14.35',supplierCurrency:'BOB',settlementAction:'debit'};
+    assert.equal((await patch(admin,input.id,{...payload,walletAmount:'14.36'})).status,400);
+    const saved=await patch(admin,input.id,payload);
+    assert.equal(saved.status,200);assert.equal(saved.data.sale.supplierSettlement.amount,14.35);
+    assert.equal(await walletBalance(store,'settlement-bob'),'85.650000');
+    validateBackup(await store.backup());
+    assert.equal((await query("SELECT count(*)::int n FROM operations WHERE data->>'type'='supplier_payment'")).rows[0].n,1);
+    assert.equal((await query("SELECT count(*)::int n FROM audit WHERE action='reseller-sale:settlement:debit'")).rows[0].n,1);
+    await app.close();app=await boot(new Store(pool));
+    const reentered=await app.session('admin',adminPassword);
+    assert.deepEqual((await patch(reentered,input.id,payload)).data,saved.data,'reintento tras reinicio');
+    await store.resetCapital(adminActor);
+    assert.equal((await query("SELECT count(*)::int n FROM operations_archive WHERE data->>'type'='supplier_payment'")).rows[0].n,1);
+    await store.operation({type:'deposit',walletId:'settlement-bob',amount:'50',rate:'13',note:'Fondo ficticio tras reset'},'post-reset-fixture',adminActor);
+    assert.deepEqual((await patch(reentered,input.id,payload)).data,saved.data,'el marcador de la venta sobrevive al borrado del capital activo');
+    assert.equal(await walletBalance(store,'settlement-bob'),'50.000000');
+    assert.equal((await query("SELECT count(*)::int n FROM operations WHERE data->>'type'='supplier_payment'")).rows[0].n,0);
+    assert.equal((await query("SELECT count(*)::int n FROM audit WHERE action='reseller-sale:settlement:debit'")).rows[0].n,1);
   }finally{await app.close();await db.close();}
 });
