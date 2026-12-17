@@ -50,3 +50,13 @@ CREATE INDEX IF NOT EXISTS reseller_sales_owner_idx ON reseller_sales (reseller_
 -- Los registros legados conservan NULL; una ficha existente solo puede asignarse una vez.
 ALTER TABLE reseller_sales ADD COLUMN IF NOT EXISTS account_id TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS reseller_sales_account_idx ON reseller_sales (account_id) WHERE account_id IS NOT NULL;
+
+-- Retiros de presupuesto: registro contable del plan, no un movimiento de billetera.
+CREATE TABLE IF NOT EXISTS finance_budget_withdrawals (
+  id TEXT PRIMARY KEY,
+  category TEXT NOT NULL CHECK (category IN ('salary','guarantees','marketing')),
+  amount_cents BIGINT NOT NULL CHECK (amount_cents > 0),
+  spent_on DATE NOT NULL,
+  purpose TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

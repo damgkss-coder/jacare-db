@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { applyOperation,completeHistoricalSalePrice } from './ledger.mjs';
 import { resendResellerSale,isAssignableAccount,assignedAccountConflict,eligibleSupplierWallet } from './reseller-sales.mjs';
+import {budgetEntryInPeriod,repeatBudgetWithdrawal} from './finance-budget.mjs';
 export const seed = JSON.parse(await readFile(new URL('./seed.json',import.meta.url),'utf8'));
 export const today = () => new Intl.DateTimeFormat('en-CA',{timeZone:'America/La_Paz',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 // Estado tras restablecer: saldos en cero y sin movimientos; clientes, cuentas y catálogo intactos.
@@ -15,6 +16,13 @@ const resellerAccountProjection=`SELECT a.* FROM workspace AS w CROSS JOIN LATER
   CASE jsonb_typeof(w.data->'accounts') WHEN 'array' THEN w.data->'accounts' ELSE '[]'::jsonb END) AS
   a(id text,product text,code text,"accountType" text,"ownerId" text,archived boolean,cancelled boolean,
     "expiresAt" text,"costBOB" text,cost text,currency text,rate text,"providerId" text,"providerName" text) WHERE w.id=1`;
+const budgetColumns='id,category,amount_cents::text AS "amountCents",spent_on::text AS date,purpose,created_at AS "createdAt"';
+const budgetRow=row=>({...row,amountCents:Number(row.amountCents)});
+const budgetSalaryIn=async (client,since=null)=>{
+  const {rows:[r]}=await client.query(`SELECT COALESCE(sum(amount_cents),0)::text AS cents FROM finance_budget_withdrawals
+    WHERE category='salary' AND ($1::timestamptz IS NULL OR created_at >= $1::timestamptz)`,[since]);
+  return BigInt(r.cents)*10_000n;
+};
 export class Store {
   constructor(pool) { this.pool=pool; }
   async init() {
@@ -32,6 +40,47 @@ export class Store {
       const {rows}=await c.query('SELECT data FROM operations'+own+' ORDER BY created_at DESC,id DESC LIMIT 1000',args);
       const {rows:[count]}=await c.query('SELECT count(*)::int AS total FROM operations'+own,args);
       await c.query('COMMIT');return {...r.data,revision:Number(r.revision),operations:rows.map(r=>r.data),operationCount:count.total};
+    }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+  }
+  async readBudgetSalaryMicros(since=null){return budgetSalaryIn(this.pool,since);}
+  async readFinanceBudget(){
+    const c=await this.pool.connect();
+    try{
+      await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const {rows:[state]}=await c.query(`SELECT
+        CASE WHEN data#>>'{financeBaseline,date}' IS NOT NULL THEN jsonb_build_object('date',data#>>'{financeBaseline,date}') END AS "financeBaseline",
+        (SELECT COALESCE(jsonb_agg(to_jsonb(l)),'[]'::jsonb)
+         FROM jsonb_to_recordset(CASE jsonb_typeof(data->'loans') WHEN 'array' THEN data->'loans' ELSE '[]'::jsonb END)
+         AS l(id text,date text,"closedAt" text,outstanding text)) AS loans
+        FROM workspace WHERE id=1`);
+      // La proyección omite cuentas, proveedores, historial de catálogo y datos de clientes.
+      const {rows:ops}=await c.query(`SELECT to_jsonb(o) AS data FROM operations AS t CROSS JOIN LATERAL jsonb_to_record(t.data) AS o(
+        id text,type text,reverses text,"originalType" text,date text,"recordedAt" text,
+        "pricePending" boolean,"costBOB" text,"costUSDT" text,rate text,"profitBOB" text,"profitUSDT" text,
+        "incomeBOB" text,"loanId" text,"costEvidence" text,historical boolean,"loanSettlementBOB" text,"salaryBOB" text,note text)
+        WHERE o.type IN ('sale','reversal','salary','transfer','loan_repay') ORDER BY t.created_at,t.id`);
+      const {rows}=await c.query('SELECT '+budgetColumns+' FROM finance_budget_withdrawals ORDER BY spent_on DESC,created_at DESC,id DESC');
+      await c.query('COMMIT');
+      return {state:state||{},operations:ops.map(r=>r.data),withdrawals:rows.map(budgetRow)};
+    }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+  }
+  async createBudgetWithdrawal(input,actor){
+    const c=await this.pool.connect();
+    try{
+      await c.query('BEGIN');
+      // Se serializa con las operaciones de salario de caja, sin guardar ni modificar workspace.
+      await c.query('SELECT id FROM workspace WHERE id=1 FOR UPDATE');
+      const args=[input.id,input.category,input.amountCents,input.date,input.purpose,new Date().toISOString()];
+      const {rows:[added]}=await c.query('INSERT INTO finance_budget_withdrawals(id,category,amount_cents,spent_on,purpose,created_at) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO NOTHING RETURNING '+budgetColumns,args);
+      let result;
+      if(added){
+        result=budgetRow(added);
+        await c.query('INSERT INTO audit(action,details) VALUES($1,$2)',['finance-budget:withdrawal',{id:input.id,category:input.category,by:actor.id}]);
+      }else{
+        const {rows:[old]}=await c.query('SELECT '+budgetColumns+' FROM finance_budget_withdrawals WHERE id=$1',[input.id]);
+        result=repeatBudgetWithdrawal(budgetRow(old),input);
+      }
+      await c.query('COMMIT');return result;
     }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
   }
   async readHQ(){
@@ -109,7 +158,9 @@ export class Store {
         const relevant=await c.query("SELECT data FROM operations WHERE id=$1 OR data->>'reverses'=$1",[command.targetId]);
         for(const r of relevant.rows)if(!rows.some(x=>x.data.id===r.data.id))rows.push(r);
       }
-      const result=applyOperation({...state,operations:rows.map(r=>r.data)},command,{id:randomUUID(),idempotencyKey:key,date:new Date().toISOString(),businessDate:today(),userId:actor?.id,userName:actor?.name});
+      // La misma traba de workspace serializa salarios de caja y registros de presupuesto.
+      const budgetSalaryMicros=command.type==='salary'?await budgetSalaryIn(c,state.financeBaseline?.date):0n;
+      const result=applyOperation({...state,operations:rows.map(r=>r.data)},command,{id:randomUUID(),idempotencyKey:key,date:new Date().toISOString(),businessDate:today(),userId:actor?.id,userName:actor?.name,budgetSalaryMicros});
       if(result.duplicate)return {duplicate:true,id:result.operation.id};
       state.inventory=result.state.inventory||state.inventory||[];state.loans=result.state.loans||state.loans||[];state.financeBaseline=result.state.financeBaseline||state.financeBaseline||null;state.accounts=result.state.accounts||state.accounts||[];state.wallets=result.state.wallets;state.providers=result.state.providers;state.clients=result.state.clients||state.clients||[];
       await c.query('INSERT INTO operations(id,idempotency_key,created_at,data) VALUES($1,$2,$3,$4)',[result.operation.id,key,result.operation.date,result.operation]);
@@ -281,12 +332,30 @@ export class Store {
 }
 // Solo para pruebas/vista previa. Nunca se selecciona automáticamente en producción.
 export class MemoryStore {
-  constructor(){this.users=new Map();this.resellerSales=new Map();this.archive=[];this.state=structuredClone(seed);this.state.operations=[];this.state.revision=0;this.tail=Promise.resolve();this.usage=0;}
+  constructor(){this.users=new Map();this.resellerSales=new Map();this.budgetWithdrawals=new Map();this.archive=[];this.state=structuredClone(seed);this.state.operations=[];this.state.revision=0;this.tail=Promise.resolve();this.usage=0;}
   async init(){}
   async read(userId=null){
     const s=structuredClone(this.state);
     if(userId){const mine=new Set(s.operations.filter(o=>o.userId===userId).map(o=>o.id));s.operations=s.operations.filter(o=>mine.has(o.id)||mine.has(o.reverses));}
     return {...s,operationCount:s.operations.length};
+  }
+  budgetSalaryMicros(since=null){
+    return [...this.budgetWithdrawals.values()].reduce((sum,row)=>row.category==='salary'&&budgetEntryInPeriod(row,since)?
+      sum+BigInt(row.amountCents)*10_000n:sum,0n);
+  }
+  async readBudgetSalaryMicros(since=null){return this.budgetSalaryMicros(since);}
+  async readFinanceBudget(){
+    return structuredClone({state:{financeBaseline:this.state.financeBaseline,loans:this.state.loans},operations:this.state.operations,
+      withdrawals:[...this.budgetWithdrawals.values()]});
+  }
+  async createBudgetWithdrawal(input,actor){
+    const run=this.tail.then(()=>{
+      const old=this.budgetWithdrawals.get(input.id);
+      if(old)return structuredClone(repeatBudgetWithdrawal(old,input));
+      const record={...input,createdAt:new Date().toISOString()};
+      this.budgetWithdrawals.set(input.id,structuredClone(record));return structuredClone(record);
+    });
+    this.tail=run.catch(()=>{});return run;
   }
   async readSellerPortal(){return structuredClone({providers:this.state.providers||[],integrations:this.state.settings?.integrations||{}});}
   async readShopCatalog(){return structuredClone({listings:this.state.shop?.listings,inventory:this.state.inventory,offers:this.state.offers,providers:this.state.providers});}
@@ -303,7 +372,7 @@ export class MemoryStore {
   async readShopShowcase(){return structuredClone({listings:this.state.shop?.listings,offers:this.state.offers,providers:this.state.providers});}
   async readTecnoLocalReader(source='tecno'){return structuredClone(this.state[source==='tiendastream'?'tiendaLocalReader':'tecnoLocalReader']||null);}
   async change(action,revision,fn,actor=null){const run=this.tail.then(async()=>{const next=structuredClone(this.state);if(revision!=null&&revision!==next.revision)throw Error('Los datos cambiaron.');const result=await fn(next);if(result?.duplicate)return result;next.revision++;this.state=next;return result||{ok:true};});this.tail=run.catch(()=>{});return run;}
-  async operation(command,key,actor=null){return this.change('operation',null,s=>{const r=applyOperation(s,command,{id:randomUUID(),idempotencyKey:key,date:new Date().toISOString(),businessDate:today(),userId:actor?.id,userName:actor?.name});s.inventory=r.state.inventory||s.inventory||[];s.loans=r.state.loans||s.loans||[];s.financeBaseline=r.state.financeBaseline||s.financeBaseline||null;s.accounts=r.state.accounts||s.accounts||[];s.wallets=r.state.wallets;s.providers=r.state.providers;s.clients=r.state.clients||s.clients||[];s.operations=r.state.operations;return {ok:true,duplicate:r.duplicate,id:r.operation.id};},actor);}
+  async operation(command,key,actor=null){return this.change('operation',null,s=>{const r=applyOperation(s,command,{id:randomUUID(),idempotencyKey:key,date:new Date().toISOString(),businessDate:today(),userId:actor?.id,userName:actor?.name,budgetSalaryMicros:command.type==='salary'?this.budgetSalaryMicros(s.financeBaseline?.date):0n});s.inventory=r.state.inventory||s.inventory||[];s.loans=r.state.loans||s.loans||[];s.financeBaseline=r.state.financeBaseline||s.financeBaseline||null;s.accounts=r.state.accounts||s.accounts||[];s.wallets=r.state.wallets;s.providers=r.state.providers;s.clients=r.state.clients||s.clients||[];s.operations=r.state.operations;return {ok:true,duplicate:r.duplicate,id:r.operation.id};},actor);}
   async completeSalePrice(id,price,actor){return this.change('sale:complete-price',null,s=>{
     if(s.operations.some(o=>o.reverses===id))throw Error('Esta venta está anulada.');
     const i=s.operations.findIndex(o=>o.id===id),result=completeHistoricalSalePrice(s.operations[i],price,new Date().toISOString());
