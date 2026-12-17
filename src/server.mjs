@@ -29,7 +29,7 @@ import { createCatalogSchedulerAuth } from './catalog-scheduler-auth.mjs';
 import {issueTecnoReader,revokeTecnoReader,receiveTecnoReader,tecnoReaderStatus,tecnoReaderAuth} from './tecno-local.mjs';
 import { catalogReview,requestCatalogReview } from './catalog-review.mjs';
 import { sellerPortal } from './seller-portal.mjs';
-import { RESELLER_SALES_PATH,resellerSalePathId,resellerSalesApi } from './reseller-sales.mjs';
+import { RESELLER_SALES_PATH,resellerSalePathId,resellerSaleSecretPathId,resellerSalesApi } from './reseller-sales.mjs';
 import { runCatalogScheduler } from './catalog-scheduler.mjs';
 import { BROWSER_COLLECTOR_AUDIENCE, validateBrowserBatch, recordBrowserBatch } from './browser-collector.mjs';
 import { catalogObservations } from './offer-availability.mjs';
@@ -303,7 +303,8 @@ export function makeServer(store,config){
         return send(200,{ok:true});
       }
       if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'Solicitud externa bloqueada.'});
-      const resellerSaleId=resellerSalePathId(p),isResellerSales=p===RESELLER_SALES_PATH||!!resellerSaleId;
+      const resellerSaleId=resellerSalePathId(p),secretId=resellerSaleSecretPathId(p);
+      const isResellerSales=p===RESELLER_SALES_PATH||!!resellerSaleId||!!secretId;
       const patchReseller=req.method==='PATCH'&&!!resellerSaleId;
       const mutation=req.method==='POST'||patchReseller;
       if(!patchReseller&&!['GET','POST'].includes(req.method))return send(405,{error:'Método no permitido.'});
@@ -324,7 +325,7 @@ export function makeServer(store,config){
       if(!me)return send(401,{error:'Inicia sesión para continuar.'});
       const admin=isAdmin(me),forbid=()=>send(403,{error:'Esta acción solo la puede hacer el administrador.'});
       if(p==='/api/logout'&&mutation){res.setHeader('Set-Cookie',auth.logout());return send(200,{ok:true});}
-      if(isResellerSales)return await resellerSalesApi({store,me,method:req.method,id:resellerSaleId,body,send});
+      if(isResellerSales)return await resellerSalesApi({store,me,method:req.method,id:resellerSaleId,secretId,secret:config.secret,body,send});
       // Los vendedores solo pueden usar estas rutas; el resto es del usuario madre.
       if(!admin&&!['/api/state','/api/report','/api/binance','/api/operation','/api/config','/api/accounts/save','/api/accounts/secret','/api/password','/api/service-portal'].includes(p))return forbid();
       if(p==='/api/hq'){
@@ -438,8 +439,8 @@ export function makeServer(store,config){
         return send(200,report(backup.state,rows,month));
       }
       if(p==='/api/operation'&&mutation){
+        if(!admin)return send(403,{error:'Usá Mis ventas para registrar sin mover saldos.'});
         const b=await body();
-        if(!admin&&(b.command?.type!=='sale'||b.command.loanId||b.command.items!==undefined||(b.command.historical===true&&(b.command.received==null||b.command.received===''))))return send(403,{error:'Los vendedores solo pueden registrar ventas.'});
         return send(200,await store.operation(b.command,label(b.key,100),me));
       }
       if(p==='/api/sales/complete-price'&&mutation){
