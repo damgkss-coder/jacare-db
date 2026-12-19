@@ -97,9 +97,52 @@ export class Store {
     return {providers:r?.providers||[],integrations:r?.integrations||{}};
   }
   async readShopCatalog(){
-    // Una lectura coherente de las dos piezas necesarias, sin consultar operaciones, clientes ni credenciales.
-    const {rows:[r]}=await this.pool.query("SELECT data#>'{shop,listings}' AS listings, data->'inventory' AS inventory, data->'offers' AS offers, data->'providers' AS providers FROM workspace WHERE id=1");
-    return r?Object.fromEntries(Object.entries(r).filter(([,v])=>v!==null)):{};
+    // Proyectar en Postgres antes de transferir datos al servidor público.
+    const {rows:[r]}=await this.pool.query(`
+      WITH w AS (SELECT data FROM workspace WHERE id=1),
+      listings AS (
+        SELECT l.* FROM w CROSS JOIN LATERAL ROWS FROM (
+          jsonb_to_recordset(CASE WHEN jsonb_typeof(data#>'{shop,listings}')='array'
+            THEN data#>'{shop,listings}' ELSE '[]'::jsonb END)
+          AS (id jsonb,name jsonb,category jsonb,variant jsonb,description jsonb,price jsonb,currency jsonb,
+            mode jsonb,published jsonb,service jsonb,"durationText" jsonb,guarantee jsonb,"inventoryIds" jsonb,"offerId" text)
+        ) WITH ORDINALITY AS l(id,name,category,variant,description,price,currency,mode,published,service,
+          "durationText",guarantee,"inventoryIds","offerId",ord)
+        WHERE l.published='true'::jsonb
+      ), offers AS (
+        SELECT o.* FROM w CROSS JOIN LATERAL jsonb_to_recordset(
+          CASE WHEN jsonb_typeof(data->'offers')='array' THEN data->'offers' ELSE '[]'::jsonb END
+        ) AS o(id text,"providerId" text,"sourceId" text,archived jsonb)
+        WHERE EXISTS(SELECT 1 FROM listings l WHERE l."offerId"=o.id)
+      )
+      SELECT
+        (SELECT jsonb_agg(to_jsonb(l)-'ord' ORDER BY l.ord) FROM listings l) AS listings,
+        (SELECT jsonb_agg(to_jsonb(o)) FROM offers o) AS offers,
+        (SELECT jsonb_agg(jsonb_build_object('id',p.id,'archived',p.archived,
+          'apiConnection',jsonb_build_object('status',p."apiConnection"->'status','lastSyncedAt',p."apiConnection"->'lastSyncedAt'),
+          'scan',jsonb_build_object('source',p.scan->'source','checkedAt',p.scan->'checkedAt','candidates',
+            COALESCE((SELECT jsonb_agg(to_jsonb(c)) FROM jsonb_to_recordset(
+              CASE WHEN jsonb_typeof(p.scan->'candidates')='array' THEN p.scan->'candidates' ELSE '[]'::jsonb END
+            ) AS c("sourceId" text,stock jsonb)
+            WHERE EXISTS(SELECT 1 FROM offers o WHERE o."providerId"=p.id AND o."sourceId"=c."sourceId")), '[]'::jsonb)
+          ))) FROM w CROSS JOIN LATERAL jsonb_to_recordset(
+            CASE WHEN jsonb_typeof(data->'providers')='array' THEN data->'providers' ELSE '[]'::jsonb END
+          ) AS p(id text,archived jsonb,"apiConnection" jsonb,scan jsonb)
+          WHERE EXISTS(SELECT 1 FROM offers o WHERE o."providerId"=p.id)
+        ) AS providers,
+        (SELECT jsonb_agg(jsonb_build_object('id',b.id,'purchasedAt',b."purchasedAt",'expiresAt',b."expiresAt",
+          'cancelled',b.cancelled,'slots',
+          COALESCE((SELECT jsonb_agg(jsonb_build_object(
+            'reserved',s.value->'reserved','saleId',COALESCE(s.value->'saleId','null'::jsonb)
+              NOT IN ('null'::jsonb,'""'::jsonb,'false'::jsonb,'0'::jsonb)
+          )) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(b.slots)='array' THEN b.slots ELSE '[]'::jsonb END) s(value)
+          WHERE jsonb_typeof(s.value)='object'), '[]'::jsonb)
+        )) FROM w CROSS JOIN LATERAL jsonb_to_recordset(
+          CASE WHEN jsonb_typeof(data->'inventory')='array' THEN data->'inventory' ELSE '[]'::jsonb END
+        ) AS b(id text,"purchasedAt" text,"expiresAt" text,cancelled boolean,slots jsonb)
+          WHERE EXISTS(SELECT 1 FROM listings l WHERE l.mode='"stock"'::jsonb AND l."inventoryIds" ? b.id)
+        ) AS inventory`);
+    return r||{};
   }
   async readShopOwnStock(){
     const {rows:[r]}=await this.pool.query(`

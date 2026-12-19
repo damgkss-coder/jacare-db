@@ -1,3 +1,4 @@
+import { cachePublicCatalog } from './shop-cache.mjs';
 import {checkOfferUrl,linkView} from './offer-links.mjs';
 import {saveAccount,publicAccount,unseal} from './accounts.mjs';
 import {syncSaleAccounts} from './account-model.mjs';
@@ -127,18 +128,21 @@ export function makeServer(store,config){
   const showcase=shopPreview&&config.shopEnabled!==true&&config.shopShowcase===true;
   const shopDemo=!shopPreview&&process.env.NODE_ENV!=='production'&&config.demo===true&&config.shopEnabled===true?config.shopDemoCheckout:null;
   // Vitrina pública: límite por IP, caché corta opcional y banner editable (public/shop/promo.json).
-  const shopLimit=new Map();let showcaseCache=null;
+  const shopLimit=new Map();
   const shopThrottle=req=>{const ip=auth.clientIp(req),now=Date.now(),e=shopLimit.get(ip);if(!e||e.t<now-60000){if(shopLimit.size>2000)shopLimit.clear();shopLimit.set(ip,{t:now,n:1});return false;}return ++e.n>120;};
   const readPromo=async()=>{try{return sanitizePromo(JSON.parse(await readFile(new URL('../public/shop/promo.json',import.meta.url),'utf8')));}catch{return null;}};
   const showcaseCatalog=async()=>{
-    const ttl=Number(config.shopCacheMs)||0;
-    if(ttl&&showcaseCache&&showcaseCache.at>Date.now()-ttl)return showcaseCache.value;
     const [references,checkoutCatalog,promo]=await Promise.all([store.readShopShowcase(),store.readShopOwnStock(),readPromo()]);
     // Solo se listan métodos de pago configurados y marcados como verificados.
     const payments=(Array.isArray(config.shopPayments)?config.shopPayments:[]).filter(m=>m&&m.verified===true&&typeof m.label==='string'&&m.label.length<=40).map(m=>({id:String(m.id).slice(0,30),label:m.label}));
-    const value={...shopShowcase(references,{stockListings:publicShopCatalog(checkoutCatalog,today()).listings}),...(promo?{promo}:{}),...(payments.length?{payments}:{})};
-    if(ttl)showcaseCache={at:Date.now(),value};return value;
+    return {...shopShowcase(references,{stockListings:publicShopCatalog(checkoutCatalog,today()).listings}),...(promo?{promo}:{}),...(payments.length?{payments}:{})};
   };
+  // Caché de navegación, nunca de confirmaciones; la demo conserva lecturas frescas.
+  const browseCatalog=cachePublicCatalog(async()=>{
+    if(showcase)return showcaseCatalog();
+    const catalog=publicShopCatalog(await store.readShopCatalog(),today());
+    return shopPreview?previewShopCatalog(catalog):{...catalog,...(shopDemo?{demoCheckout:true}:{})};
+  },{ttl:shopDemo?0:config.shopCacheMs});
   const server=http.createServer(async(req,res)=>{
     res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src https:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
@@ -167,9 +171,7 @@ export function makeServer(store,config){
         if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'Solicitud externa bloqueada.'});
         if(shopThrottle(req))return send(429,{error:'Demasiadas consultas. Espera un momento.'});
         try{
-          if(showcase)return send(200,await showcaseCatalog());
-          const catalog=publicShopCatalog(await store.readShopCatalog(),today());
-          return send(200,shopPreview?previewShopCatalog(catalog):{...catalog,...(shopDemo?{demoCheckout:true}:{})});
+          return send(200,await browseCatalog());
         }
         catch{return send(503,{error:'El catálogo no está disponible por el momento.'});}
       }
