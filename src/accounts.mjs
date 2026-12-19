@@ -39,17 +39,20 @@ export function saveAccount(state,b,secret,actor=null){
  if(!product)throw Error('Indica el producto.');
  if(phone&&!/^\+[1-9]\d{6,14}$/.test(phone))throw Error('Escribe WhatsApp con código de país.');
  if(!date(b.purchasedAt)||(b.expiresAt&&(!date(b.expiresAt)||b.expiresAt<b.purchasedAt)))throw Error('Las fechas de compra y vencimiento deben ser coherentes.');
- const cost=units(b.cost),rate=units(b.rate);if(rate===0n)throw Error('La tasa debe ser positiva.');
- if(!['BOB','USDT','CREDIT'].includes(b.currency))throw Error('Moneda inválida.');
- if(b.currency==='CREDIT'&&a.currency!=='CREDIT')throw Error('Las cuentas nuevas usan BOB o USDT.');
+ const shared=a.comboCostBasis==='total_bob';
+ if(shared&&['cost','costBOB','currency','rate'].some(key=>Object.hasOwn(b,key)))throw Error('El costo se guardó para el combo completo, sin desglose por cuenta.');
+ const cost=shared?null:units(b.cost),rate=units(shared?a.rate:b.rate),currency=shared?'BOB':b.currency;
+ if(rate===0n)throw Error('La tasa debe ser positiva.');
+ if(!['BOB','USDT','CREDIT'].includes(currency))throw Error('Moneda inválida.');
+ if(currency==='CREDIT'&&a.currency!=='CREDIT')throw Error('Las cuentas nuevas usan BOB o USDT.');
  const supplier=accountSupplier(state,a,b);
  const old=unseal(a,secret);
  for(const k of ['password','pin'])if(b[k]!=null&&(typeof b[k]!=='string'||b[k].length>(k==='password'?500:40)))throw Error('Credencial demasiado larga.');
  const password=b.clearPassword===true?'':b.password||old.password;
  const pin=b.clearPin===true?'':b.pin||old.pin;
- const keepValuation=a.saleId&&a.costBOB!=null&&units(a.cost)===cost&&units(a.rate)===rate&&a.currency===b.currency;
- const costBOB=keepValuation?a.costBOB:b.currency==='BOB'?decimal(cost):b.currency==='USDT'?decimal((cost*rate+500000n)/1000000n):a.costBOB;
- Object.assign(a,{product,username,client:{name,phone},purchasedAt:b.purchasedAt,expiresAt:b.expiresAt||'',cost:decimal(cost),currency:b.currency,rate:decimal(rate),costBOB,accountType:text(b.accountType||'Individual',150),updatedAt:new Date().toISOString(),hasPassword:!!password,hasPin:!!pin,...supplier});
+ const keepValuation=!shared&&a.saleId&&a.costBOB!=null&&units(a.cost)===cost&&units(a.rate)===rate&&a.currency===b.currency;
+ const costBOB=shared?null:keepValuation?a.costBOB:currency==='BOB'?decimal(cost):currency==='USDT'?decimal((cost*rate+500000n)/1000000n):a.costBOB;
+ Object.assign(a,{product,username,client:{name,phone},purchasedAt:b.purchasedAt,expiresAt:b.expiresAt||'',cost:shared?null:decimal(cost),currency,rate:decimal(rate),costBOB,accountType:text(b.accountType||'Individual',150),updatedAt:new Date().toISOString(),hasPassword:!!password,hasPin:!!pin,...supplier});
  a.sealed=seal({password,pin},secret,a.id);
  if(!state.accounts.some(x=>x.id===a.id))state.accounts.push(a);
  return {ok:true,id:a.id};
@@ -67,7 +70,10 @@ export function validateAccounts(state){
   for(const k of ['product','username','code','accountType'])text(a[k],500);
   for(const k of ['providerId','providerName'])if(a[k]!=null)text(a[k],150);
   if(!a.client||typeof a.client.name!=='string'||typeof a.client.phone!=='string')throw Error('Cliente de cuenta inválido.');
-  units(a.cost);if(units(a.rate)===0n)throw Error('Tasa de cuenta inválida.');units(a.costBOB);
+  if(a.comboCostBasis===undefined){units(a.cost);units(a.costBOB);}
+  else if(a.comboCostBasis!=='total_bob'||a.historical!==true||!a.saleId||!a.comboItem||a.inventoryId||
+          a.currency!=='BOB'||a.cost!==null||a.costBOB!==null)throw Error('Ficha de costo total de combo inválida.');
+  if(units(a.rate)===0n)throw Error('Tasa de cuenta inválida.');
   if(a.password!==undefined||a.pin!==undefined)throw Error('El respaldo no debe tener contraseñas de cuentas en texto plano.');
   if(a.sealed){const c=a.sealed;if(c.v!==1||typeof c.iv!=='string'||typeof c.tag!=='string'||typeof c.data!=='string'||c.data.length>5000||Buffer.from(c.iv,'base64').length!==12||Buffer.from(c.tag,'base64').length!==16)throw Error('Credenciales cifradas inválidas.');}
  }
