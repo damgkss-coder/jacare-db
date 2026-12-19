@@ -3,7 +3,7 @@ import {isDirectPurchaseProvider,directBobPurchaseWallet} from './provider-charg
 
 export function recordComboSale(state,command,op,h){
  const {units,decimal,rate,positive,wallet,debit,credit,entry,valueUSDT,divide,text,today}=h;
- const fields=new Set(['type','product','client','destinationId','historical','saleDate','rate','received','fee','items']);
+ const fields=new Set(['type','product','client','destinationId','historical','saleDate','rate','received','fee','items','sharedPurchase']);
  const itemFields=new Set(['inventoryId','slotNumber','expiresAt','product','providerId','serviceType','cost','costCurrency','costEvidence','costBOB','alreadyPaid','directProviderPayment']);
  if(Object.keys(command).some(k=>!fields.has(k))||Object.keys(command.client||{}).some(k=>!['name','phone'].includes(k)))throw Error('Campos de combo no admitidos.');
  const historical=command.historical===true,saleDate=historical?command.saleDate:today;
@@ -18,10 +18,29 @@ export function recordComboSale(state,command,op,h){
  const received=positive(command.received),fee=units(command.fee??'0');
  if(fee>=received)throw Error('La comisión debe ser menor que el cobro.');
  const scale=1000000n,d=decimal;
- let costUSDT=0n,costBOB=0n,commercialBOB=0n;
+ const shared=Object.hasOwn(command,'sharedPurchase');
+ const groupPurchase=command.sharedPurchase;
+ let groupProvider;
+ if(shared){
+  if(!historical||!groupPurchase||typeof groupPurchase!=='object'||Array.isArray(groupPurchase)||
+     Object.keys(groupPurchase).some(k=>!['providerId','totalBOB'].includes(k)))throw Error('El costo total compartido solo admite ventas anteriores ya pagadas.');
+  groupProvider=state.providers.find(p=>p.id===groupPurchase.providerId&&!p.archived);
+  if(!groupProvider)throw Error('Selecciona el proveedor de la compra del combo.');
+  if(destination.currency!=='BOB')throw Error('En esta modalidad el cobro y el costo total se registran en Bs.');
+ }
+ let costBOB=shared?positive(groupPurchase.totalBOB):0n;
+ if(shared&&costBOB%10000n!==0n)throw Error('El costo total debe tener hasta dos decimales.');
+ let costUSDT=shared?valueUSDT({currency:'BOB'},costBOB,rate):0n,commercialBOB=costBOB;
  const comboItems=command.items.map((raw,index)=>{
   if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).some(k=>!itemFields.has(k)))throw Error('Cuenta '+(index+1)+' inválida.');
   try{
+   if(shared){
+    if(Object.keys(raw).some(k=>!['product','serviceType','expiresAt'].includes(k)))throw Error('No mezcles el costo total con costos por cuenta, saldos o perfiles del inventario.');
+    const expiry=raw.expiresAt||'';
+    if(expiry&&(!validDate(expiry)||expiry<saleDate))throw Error('Vencimiento inválido.');
+    return {number:index+1,product:text(raw.product,'Producto'),providerId:groupProvider.id,serviceType:String(raw.serviceType||'').slice(0,100),
+      cost:null,costCurrency:'BOB',costUSDT:null,costBOB:null,costEvidence:'combo_total',purchasedAt:saleDate,expiresAt:expiry,alreadyPaid:true};
+   }
    const profile=prepareProfileSale(state,raw,saleDate);
    if(profile?.slot.reserved)throw Error('El perfil está reservado.');
    const item=profile?{...raw,...profile.values}:raw;
@@ -61,7 +80,8 @@ export function recordComboSale(state,command,op,h){
  const providers=[...new Set(comboItems.map(x=>x.providerId))],evidence=comboItems.map(x=>x.costEvidence);
  Object.assign(op,{product,client,comboItems,historical,saleDate,providerId:providers.length===1?providers[0]:'combo',serviceType:'Combo',quantity:comboItems.length,
   expiresAt:comboItems.map(x=>x.expiresAt).filter(Boolean).sort()[0]||null,costEvidence:evidence.includes('approximate')?'approximate':evidence.includes('commercial')?'commercial':'confirmed',
-  received:d(received),receivedCurrency:destination.currency,fee:d(fee),cost:d(costBOB),costCurrency:'BOB',unitCost:d(divide(costBOB,BigInt(comboItems.length))),unitPrice:d(divide(received,BigInt(comboItems.length))),
+  received:d(received),receivedCurrency:destination.currency,fee:d(fee),cost:d(costBOB),costCurrency:'BOB',
+  ...(shared?{comboCostBasis:'total_bob',unitCost:null,unitPrice:null}:{unitCost:d(divide(costBOB,BigInt(comboItems.length))),unitPrice:d(divide(received,BigInt(comboItems.length)))}),
   incomeBOB:d(incomeBOB),costBOB:d(costBOB),commercialCostBOB:d(commercialBOB),costUSDT:d(costUSDT),accountingCostUSDT:d(accountingCost),incomeUSDT:d(incomeUSDT),feeUSDT:d(feeUSDT),
   profitUSDT:d(incomeUSDT-feeUSDT-accountingCost),profitBOB:d(incomeBOB-costBOB),marginPct:d((incomeBOB-costBOB)*100n*scale/incomeBOB)});
 }

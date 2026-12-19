@@ -9,6 +9,7 @@ import {makeServer} from '../src/server.mjs';
 import {report} from '../src/analytics.mjs';
 import {validateBackup} from '../src/validation.mjs';
 import {syncSaleAccounts} from '../src/account-model.mjs';
+import {saveAccount} from '../src/accounts.mjs';
 
 const fixture=()=>({
  type:'sale',product:'Combo <Promo>',client:{name:'Clienta ficticia',phone:'+59170000000'},
@@ -100,4 +101,66 @@ test('Cuentas: formulario con tres filas, cliente y cobro únicos; agrupación y
  assert.equal(document.querySelectorAll('#combo-form [name="received"]').length,1);
  assert.equal(document.querySelector('[name="alreadyPaid_1"]').value,'true');
  assert.ok(document.querySelector('[name="saleDate"]').disabled);
+ const form=document.querySelector('#combo-form');
+ for(const option of form.elements.historyMode.options)option.toggleAttribute('selected',option.value==='history-total');
+ vm.runInContext('updateComboItems()',context);
+ assert.equal(form.elements.saleDate.disabled,false);
+ assert.equal(form.elements.sharedTotal.disabled,false);
+ assert.equal(form.elements.sharedProvider.required,true);
+ assert.equal(form.elements.slot_1.disabled,true);
+ assert.equal(form.elements.cost_1.disabled,true);
+ assert.equal(form.elements.provider_1.disabled,true);
+ assert.match(form.querySelector('button.primary').textContent,/sin mover|venta anterior/);
+ globalThis.Object.assign(context,{form,fake:{product:'Combo ficticio',historyMode:'history-total',saleDate:'2020-04-15',
+   clientName:'Cliente ficticio',destinationId:'bank',received:'77.30',sharedProvider:'tecno',sharedTotal:'51.27',
+   product_1:'A',product_2:'B',product_3:'C',slot_1:'["lote-sin-usar",1]',cost_1:'50'}});
+ const grouped=vm.runInContext('JSON.parse(JSON.stringify(comboCommand(form,fake)))',context);
+ assert.equal(grouped.historical,true);assert.equal(grouped.sharedPurchase.totalBOB,'51.27');
+ assert.deepEqual(Object.keys(grouped.items[0]).sort(),['expiresAt','product']);
+});
+
+
+test('Venta anterior con costo único: dos cuentas externas, costo desconocido por fila y ganancia exacta',async()=>{
+ const db=new PGlite();await db.waitReady;
+ const query=(sql,args)=>!args&&sql.includes('CREATE TABLE')?db.exec(sql).then(rows=>({rows})):db.query(sql,args);
+ const pool={query,connect:async()=>({query,release(){}})},store=new Store(pool);
+ try{
+  await store.init();const base=await store.read();
+  const command={type:'sale',product:'Combo ficticio conjunto',client:{name:'Cliente ficticio',phone:''},
+   destinationId:'bank',historical:true,saleDate:'2020-04-15',received:'77.30',fee:'0',rate:'13',
+   sharedPurchase:{providerId:'tecno',totalBOB:'51.27'},
+   items:[{product:'Plataforma de ejemplo A',serviceType:'Perfil',expiresAt:'2020-05-15'},
+          {product:'Plataforma de ejemplo B',serviceType:'Perfil',expiresAt:''}]};
+  for(const invalid of [
+    {...command,historical:false},{...command,destinationId:'binance'},{...command,sharedPurchase:{providerId:'no-existe',totalBOB:'51.27'}},
+    {...command,sharedPurchase:{providerId:'tecno',totalBOB:'51.272'}},
+    {...command,items:[{...command.items[0],cost:'25.63'},command.items[1]]},
+    {...command,items:[{...command.items[0],inventoryId:'inventario-ficticio'},command.items[1]]},
+    {...command,items:[{...command.items[0],providerId:'gudfy'},command.items[1]]},
+  ])await assert.rejects(store.operation(invalid,'compra-conjunta-invalida'));
+  assert.deepEqual(await store.read(),base);
+  const created=await store.operation(command,'compra-conjunta');
+  assert.equal((await store.operation(command,'compra-conjunta')).duplicate,true);
+  const reopened=new Store(pool),state=await reopened.read(),op=state.operations[0];
+  assert.deepEqual(state.wallets,base.wallets);
+  assert.equal(state.operations.length,1);assert.deepEqual(op.entries,[]);
+  assert.equal(op.costBOB,'51.270000');assert.equal(op.profitBOB,'26.030000');assert.equal(op.unitCost,null);
+  assert.deepEqual(op.comboItems.map(i=>[i.cost,i.costBOB,i.costUSDT,i.providerId]),[[null,null,null,'tecno'],[null,null,null,'tecno']]);
+  assert.deepEqual(state.accounts.map(a=>[a.saleId,a.comboItem,a.providerId,a.cost,a.costBOB,a.comboCostBasis]),
+    [[created.id,1,'tecno',null,null,'total_bob'],[created.id,2,'tecno',null,null,'total_bob']]);
+  assert.equal(state.accounts[1].expiresAt,'');
+  const update={id:state.accounts[0].id,product:state.accounts[0].product,username:'demo@example.test',
+    clientName:'Cliente ficticio',phone:'',purchasedAt:'2020-04-15',expiresAt:'2020-05-15',accountType:'Perfil'};
+  await reopened.change('update',null,s=>saveAccount(s,update,'secreto-de-prueba-no-real'));
+  await assert.rejects(reopened.change('update',null,s=>saveAccount(s,{...update,cost:'0'},'secreto-de-prueba-no-real')),/sin desglose/);
+  const backup=await reopened.backup();validateBackup(backup);
+  const altered=structuredClone(backup);altered.operations[0].comboItems[0].cost='25.00';
+  assert.throws(()=>validateBackup(altered),/no admite desglose/);
+  const changedProfit=structuredClone(backup);changedProfit.operations[0].profitBOB='0.000000';
+  assert.throws(()=>validateBackup(changedProfit),/ganancia no coincide/);
+  await reopened.operation({type:'reversal',targetId:created.id,rate:'13',note:'Anulación ficticia'},'compra-conjunta-reversal');
+  const after=await reopened.read();assert.deepEqual(after.wallets,base.wallets);assert.equal(after.accounts.every(a=>a.cancelled),true);
+  assert.equal(report(after,after.operations).saleCount,0);
+  validateBackup(await reopened.backup());
+ }finally{await db.close();}
 });

@@ -11,6 +11,7 @@ export function addSaleAccount(state,op){
     inventoryId:item.inventoryId||'',slotNumber:item.slotNumber||null,providerId:item.providerId,providerName:state.providers.find(p=>p.id===item.providerId)?.name||'',product:item.product,
     username:'',client:{...op.client},purchasedAt:item.purchasedAt,expiresAt:item.expiresAt||'',
     cost:item.cost,currency:item.costCurrency,rate:op.rate,costBOB:item.costBOB,
+    ...(op.comboCostBasis==='total_bob'?{comboCostBasis:op.comboCostBasis}:{}),
     accountType:item.inventoryId?'Perfil '+item.slotNumber:item.serviceType||'Por completar',
     archived:false,historical:!!op.historical,createdAt:op.recordedAt||op.date,...(op.userId?{ownerId:op.userId}:{})
    });

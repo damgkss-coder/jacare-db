@@ -9,11 +9,11 @@ const customerFields=['name','phone'];
 const saleFields=['id','type','originalType','reverses','date','recordedAt','saleDate','expiresAt','historical',
   'userId','userName','product','serviceType','costEvidence','quantity','unitCost','unitPrice','pricePending',
   'received','receivedCurrency','cost','costCurrency','costBOB','costUSDT','feeUSDT','incomeBOB','incomeUSDT',
-  'profitBOB','profitUSDT','rate'];
+  'profitBOB','profitUSDT','rate','comboCostBasis'];
 const comboFields=['number','product','serviceType','cost','costBOB','costCurrency','purchasedAt','expiresAt'];
 const accountFields=['id','code','saleId','product','accountType','username','purchasedAt','expiresAt','cost',
   'currency','rate','costBOB','createdAt','updatedAt','archived','cancelled','historical','ownerId',
-  'comboItem','comboName','comboDate','hasPassword','hasPin'];
+  'comboItem','comboName','comboDate','comboCostBasis','hasPassword','hasPin'];
 export function scopeState(user, s) {
   if (isAdmin(user)) return s;
   const own=operationsOf(user,s.operations);

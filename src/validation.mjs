@@ -1,6 +1,6 @@
 import {validDate,validateInventory} from './inventory.mjs';
 import {validateAccounts} from './accounts.mjs';
-import { units } from './ledger.mjs';
+import { units,decimal } from './ledger.mjs';
 export function validateBackup(b){
   const s=b?.state;if(b?.format!=='jacare-v4'||s?.schemaVersion!==4||!Array.isArray(b.operations)||b.operations.length>20000)throw Error('Backup v4 inválido o demasiado grande.');
   for(const key of ['wallets','providers','offers'])if(!Array.isArray(s[key]))throw Error('Faltan registros del backup.');
@@ -10,13 +10,28 @@ export function validateBackup(b){
   for(const o of b.operations)if(o?.comboItems!==undefined){
     const rows=o.comboItems;
     if(o.type!=='sale'||!Array.isArray(rows)||rows.length<2||rows.length>10||!validDate(o.saleDate))throw Error('Combo inválido.');
+    if(o.comboCostBasis!==undefined&&o.comboCostBasis!=='total_bob')throw Error('Tipo de costo de combo inválido.');
+    const shared=o.comboCostBasis==='total_bob';
+    if(shared&&(o.historical!==true||!Array.isArray(o.entries)||o.entries.length||o.costEvidence!=='confirmed'||
+      o.costCurrency!=='BOB'||o.receivedCurrency!=='BOB'||o.unitCost!==null||o.unitPrice!==null||
+      !units(o.costBOB)||units(o.costBOB)%10000n!==0n||units(o.cost)!==units(o.costBOB)))throw Error('Costo total de combo inválido.');
+    if(shared){
+      const net=units(o.received)-units(o.fee);
+      if(net<=0n||units(o.incomeBOB)!==net||o.profitBOB!==decimal(net-units(o.costBOB)))throw Error('La ganancia no coincide con el costo total del combo.');
+    }
     const slots=new Set();
     const amount=rows.reduce((total,l,i)=>{
-      if(!l||l.number!==i+1||typeof l.product!=='string'||!l.product.trim()||l.product.length>300||!s.providers.some(p=>p.id===l.providerId)||!['BOB','USDT'].includes(l.costCurrency)||!validDate(l.purchasedAt)||l.purchasedAt>o.saleDate||l.expiresAt&&(!validDate(l.expiresAt)||l.expiresAt<o.saleDate)||!units(l.cost))throw Error('Cuenta de combo inválida.');
+      if(!l||l.number!==i+1||typeof l.product!=='string'||!l.product.trim()||l.product.length>300||!s.providers.some(p=>p.id===l.providerId)||!['BOB','USDT'].includes(l.costCurrency)||!validDate(l.purchasedAt)||l.purchasedAt>o.saleDate||l.expiresAt&&(!validDate(l.expiresAt)||l.expiresAt<o.saleDate))throw Error('Cuenta de combo inválida.');
+      if(shared){
+        if(l.inventoryId||l.slotNumber!=null||l.providerId!==o.providerId||l.costCurrency!=='BOB'||l.cost!==null||
+          l.costBOB!==null||l.costUSDT!==null||l.costEvidence!=='combo_total'||l.alreadyPaid!==true)throw Error('El costo total no admite desglose por cuenta.');
+        return total;
+      }
+      if(!units(l.cost))throw Error('Cuenta de combo inválida.');
       if(l.inventoryId){const link=JSON.stringify([l.inventoryId,l.slotNumber]);if(typeof l.inventoryId!=='string'||!Number.isInteger(l.slotNumber)||l.slotNumber<1||slots.has(link))throw Error('Perfil de combo duplicado o inválido.');slots.add(link);}
       return total+units(l.costBOB);
     },0n);
-    if(amount!==units(o.costBOB))throw Error('El costo del combo no coincide con sus cuentas.');
+    if(!shared&&amount!==units(o.costBOB))throw Error('El costo del combo no coincide con sus cuentas.');
   }
   validateInventory(s,b.operations);
   const ids=new Set(),balances=new Map(),bases=new Map();
@@ -25,6 +40,7 @@ export function validateBackup(b){
   const opIds=new Set(),keys=new Set();
   for(const o of b.operations){
     if(typeof o.id!=='string'||typeof o.idempotencyKey!=='string'||opIds.has(o.id)||keys.has(o.idempotencyKey)||!Number.isFinite(Date.parse(o.date))||!['sale','transfer','deposit','withdrawal','reversal','set_balance','loan_receive','loan_repay','loan_draw','loan_refill','inventory_purchase','salary','finance_baseline','supplier_payment'].includes(o.type)||typeof o.fingerprint!=='string'||!Array.isArray(o.entries))throw Error('Operación inválida.');
+    if(o.comboCostBasis!==undefined&&!Array.isArray(o.comboItems))throw Error('Costo de combo sin sus cuentas.');
     if(o.historical&&(o.entries.length||!['sale','reversal','inventory_purchase'].includes(o.type)))throw Error('Venta histórica con movimientos inválidos.');
     opIds.add(o.id);keys.add(o.idempotencyKey);signed(o.profitUSDT);units(o.rate);
     if(o.type==='sale'){for(const k of ['costUSDT','feeUSDT'])units(o[k]);if(o.pricePending){if(!o.historical||o.entries.length||o.loanId||o.comboItems||o.received!=null||o.unitPrice!=null||o.incomeUSDT!=null||o.incomeBOB!=null||o.profitBOB!=null||units(o.feeUSDT)!==0n||units(o.profitUSDT)!==0n)throw Error('Precio pendiente inválido.');}else units(o.incomeUSDT);if(typeof o.client?.name!=='string')throw Error('Cliente inválido.');}
