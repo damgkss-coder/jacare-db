@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from 'node:util';
 import {comboCents} from '../public/combo-plan.js';
 
 export const COMBO_PLAN_PATH='/api/combo-plans';
@@ -47,7 +48,7 @@ export function persistComboPlan(state,body){
   if(existing){
     // Un reintento del mismo guardado no crea otra plantilla ni incrementa la revisión.
     const {version:previousVersion,...previous}=existing;
-    if(previousVersion===version+1&&JSON.stringify(previous)===JSON.stringify(content))return {ok:true,duplicate:true,plan:existing};
+    if(previousVersion===version+1&&isDeepStrictEqual(previous,content))return {ok:true,duplicate:true,plan:existing};
     if(previousVersion!==version)throw Error('Este combo cambió en otra pestaña. Recarga el combo antes de editarlo.');
   }else{
     if(version!==0)throw Error('Este combo ya no existe. Abre el generador de nuevo.');

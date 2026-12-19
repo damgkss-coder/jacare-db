@@ -24,6 +24,8 @@ test('Edición, repetición sin duplicar, conflicto de pestañas y respaldo de l
   const state={wallets:[{balance:50}],operations:[],accounts:[]},data=plan();
   const saved=persistComboPlan(state,data);
   assert.equal(saved.plan.version,1);
+  const reverseFields=o=>Object.fromEntries(Object.entries(o).reverse());
+  state.comboPlans=state.comboPlans.map(p=>reverseFields({...p,items:p.items.map(reverseFields)})); // orden JSONB
   assert.equal(persistComboPlan(state,data).duplicate,true);
   assert.equal(state.comboPlans.length,1);
   const revised={...saved.plan,finalPrice:'95'};
