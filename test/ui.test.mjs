@@ -1,3 +1,4 @@
+import {comboCents,comboTotals} from '../public/combo-plan.js';
 import {accountMessage,whatsappLink} from '../public/account-messages.js';
 import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import fs from 'node:fs';
 import {parseHTML} from 'linkedom';import {MemoryStore} from '../src/store.mjs';import {report} from '../src/analytics.mjs';
@@ -9,11 +10,11 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   const dialog=document.querySelector('#modal');dialog.showModal=()=>dialog.open=true;dialog.close=()=>dialog.open=false;
   // LinkeDOM no implementa HTMLFormControlsCollection. El navegador sí.
   Object.defineProperty(window.HTMLElement.prototype,'elements',{get(){if(this.tagName!=='FORM')return undefined;return new Proxy({}, {get:(_,key)=>this.querySelector(`[name="${String(key)}"]`)});},configurable:true});
-  const context=vm.createContext({document,window,accountMessage,whatsappLink,console,Intl,Date,URL,AbortSignal,crypto:globalThis.crypto,FormData:globalThis.FormData,setTimeout,clearTimeout,setInterval:()=>0,sessionStorage:{getItem:()=>null,setItem(){},removeItem(){}},fetch:async url=>({ok:true,json:async()=>url.includes('/report')?r:state}),confirm:()=>false});
-  vm.runInContext(fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/,'')+';globalThis.ready=reload();',context);
+  const context=vm.createContext({document,window,accountMessage,whatsappLink,comboCents,comboTotals,console,Intl,Date,URL,AbortSignal,crypto:globalThis.crypto,FormData:globalThis.FormData,setTimeout,clearTimeout,setInterval:()=>0,sessionStorage:{getItem:()=>null,setItem(){},removeItem(){}},fetch:async url=>({ok:true,json:async()=>url.includes('/report')?r:state}),confirm:()=>false});
+  vm.runInContext(fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/gm,'')+';globalThis.ready=reload();',context);
   await context.ready;
   for(const p of ['overview','sales','accounts','capital','finance','providers','users','settings']){
-    vm.runInContext(`page='${p}';render();`,context);assert.equal(document.querySelectorAll('nav button').length,9);assert.ok(document.querySelector('h1'));
+    vm.runInContext(`page='${p}';render();`,context);assert.equal(document.querySelectorAll('nav button').length,10);assert.ok(document.querySelector('h1'));
     if(p==='providers')assert.equal(document.querySelectorAll('tbody tr').length,177);
   }
   vm.runInContext(`
@@ -211,5 +212,17 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   vm.runInContext('financeForm("loan_repay",state.loans[0].id)',context);assert.equal(document.querySelector('[name="walletId"]').value,'bank');assert.equal(document.querySelector('[name="repaymentBOB"]').required,true);assert.equal(document.querySelector('[name="alreadyIncluded"]').disabled,true);
   document.querySelector('[name="walletId"]').value='binance';vm.runInContext('loanFormPreview()',context);assert.equal(document.querySelector('[name="repaymentBOB"]').disabled,true);
   vm.runInContext('page="overview";render()',context);assert.match(document.querySelector('main').textContent,/Asesoría financiera · todas tus ventas/);
+  vm.runInContext("comboPlans=[];page='comboGenerator';render()",context);
+  const nav=[...document.querySelectorAll('nav button')].map(b=>b.dataset.id);
+  assert.equal(nav[nav.indexOf('capital')+1],'comboGenerator');
+  const comboForm=document.querySelector('#combo-plan-form');
+  for(const [name,value] of Object.entries({name:'Combo ficticio','item-name-0':'Servicio Uno','item-cost-0':'40','item-sale-0':'55','item-name-1':'Servicio Dos','item-cost-1':'32,68','item-sale-1':'50'}))comboForm.elements[name].value=value;
+  vm.runInContext('comboPlanAction("combo-plan-round","")',context);
+  assert.equal(comboForm.elements.finalPrice.value,'90.00');
+  assert.match(document.querySelector('#combo-plan-totals').textContent,/72[.,]68.*105[.,]00.*17[.,]32/s);
+  vm.runInContext("comboPlanAction('combo-plan-add','')",context);
+  assert.equal(document.querySelectorAll('.combo-plan-row').length,3);
+  assert.equal(document.querySelector('#combo-plan-form').elements['item-cost-1'].value,'32,68');
+  assert.equal(vm.runInContext("state.me={id:'demo',role:'seller',name:'Demo'};Object.hasOwn(navNames(),'comboGenerator')",context),false);
   vm.runInContext('login()',context);assert.equal(document.querySelector('input[name="password"]').type,'password');assert.equal(document.querySelector('#ai-toggle').hidden,true);
 });

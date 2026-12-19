@@ -69,7 +69,7 @@ test('Cuentas muestra y busca al proveedor, y ofrece editarlo con opción manual
  const state=await store.read(),summary=report(state,[]);
  const dialog=document.querySelector('#modal');dialog.showModal=()=>dialog.open=true;dialog.close=()=>dialog.open=false;
  const context=vm.createContext({document,window,console,Intl,Date,URL,AbortSignal,crypto:globalThis.crypto,FormData:globalThis.FormData,setTimeout,clearTimeout,setInterval:()=>0,sessionStorage:{getItem:()=>null},fetch:async url=>({ok:true,json:async()=>url.includes('/report')?summary:state})});
- vm.runInContext(fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/,'')+';globalThis.ready=reload();',context);
+ vm.runInContext(fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/gm,'')+';globalThis.ready=reload();',context);
  await context.ready;
  vm.runInContext('page="accounts";accountSearch="proveedor <demo>";render()',context);
  assert.match(document.querySelector('.accounts-table').textContent,/Proveedor: Proveedor <demo>/);

@@ -187,21 +187,24 @@ test('Una ficha existente se asigna una sola vez, deriva el costo privado y cons
     assert.equal((await post(admin,path,{...input,product:'Forged'})).status,400);
     assert.equal((await post(admin,path,{...input,supplierCostBs:1})).status,400);
     const before=await store.read();
-    const [a,b]=await Promise.all([post(admin,path,input),post(admin,path,assignment('spotify-one',oth.id))]);
-    assert.deepEqual([a.status,b.status],[200,409]);
-    assert.equal(a.data.sale.accountId,'spotify-one');assert.match(a.data.sale.accountLabel,/P-A1B2C3D4/);
-    assert.equal(a.data.sale.product,'Spotify Premium 1 mes');assert.equal(a.data.sale.supplierCostBs,28);
-    assert.deepEqual((await post(admin,path,input)).data,a.data,'retry same assignment');
+    const otherInput=assignment('spotify-one',oth.id);
+    const [a,b]=await Promise.all([post(admin,path,input),post(admin,path,otherInput)]);
+    // La exclusión es lo importante; no se puede garantizar qué solicitud llega primero.
+    assert.deepEqual([a.status,b.status].sort((x,y)=>x-y),[200,409]);
+    const [winner,winningInput,winnerSession,loserSession]=a.status===200?[a,input,me,other]:[b,otherInput,other,me];
+    assert.equal(winner.data.sale.accountId,'spotify-one');assert.match(winner.data.sale.accountLabel,/P-A1B2C3D4/);
+    assert.equal(winner.data.sale.product,'Spotify Premium 1 mes');assert.equal(winner.data.sale.supplierCostBs,28);
+    assert.deepEqual((await post(admin,path,winningInput)).data,winner.data,'retry same assignment');
     assert.equal((await admin(path)).data.eligibleAccounts.some(x=>x.id==='spotify-one'),false);
-    assert.equal((await other(path)).data.sales.length,0);
-    const sellerView=(await me(path)).data.sales[0];clean(sellerView);
+    assert.equal((await loserSession(path)).data.sales.length,0);
+    const sellerView=(await winnerSession(path)).data.sales[0];clean(sellerView);
     assert.equal(Object.hasOwn(sellerView,'accountId'),false);assert.equal(Object.hasOwn(sellerView,'accountLabel'),false);
-    assert.equal((await patch(me,input.id,{retailBs:40})).data.sale.resellerMarginBs,10);
-    assert.equal((await patch(admin,input.id,{status:'confirmed',supplierCostBs:27})).status,400);
-    const receipt=await patch(admin,input.id,{status:'confirmed'});
+    assert.equal((await patch(winnerSession,winningInput.id,{retailBs:40})).data.sale.resellerMarginBs,10);
+    assert.equal((await patch(admin,winningInput.id,{status:'confirmed',supplierCostBs:27})).status,400);
+    const receipt=await patch(admin,winningInput.id,{status:'confirmed'});
     assert.equal(receipt.status,200);assert.equal(receipt.data.sale.adminMarginBs,2);
     assert.equal(receipt.data.sale.status,'confirmed');
-    assert.equal((await me(path)).data.sales[0].status,'confirmed');
+    assert.equal((await winnerSession(path)).data.sales[0].status,'confirmed');
     assert.deepEqual(await store.read(),before,'no se reescribe la ficha, sus credenciales ni los saldos');
 
     const unknown=assignment('unknown',pat.id);

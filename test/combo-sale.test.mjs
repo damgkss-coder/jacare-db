@@ -87,7 +87,7 @@ test('Cuentas: formulario con tres filas, cliente y cobro únicos; agrupación y
  const store=new MemoryStore();await store.operation(fixture(),'combo-fixture');
  const state=await store.read(),data=report(state,state.operations);
  const context=vm.createContext({document,window,Intl,Date,URL,AbortSignal,setTimeout,clearTimeout,setInterval:()=>0,fetch:async url=>({ok:true,json:async()=>url.includes('/report')?data:state})});
- vm.runInContext(code.replace(/^import[^\n]+\n/,'')+';globalThis.ready=reload();',context);
+ vm.runInContext(code.replace(/^import[^\n]+\n/gm,'')+';globalThis.ready=reload();',context);
  await context.ready;
  vm.runInContext("page='accounts';accountSearch='Combo <Promo>';render();",context);
  assert.equal(document.querySelectorAll('.combo-group').length,1);
