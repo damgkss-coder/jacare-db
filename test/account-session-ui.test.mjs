@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import {parseHTML} from 'linkedom';
 
 const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
-const source=readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/,'');
+const source=readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/gm,'');
 const seller='06f564d7-c190-4a6f-bdb8-61ddc885fdab';
 async function panel({initialScope='',search='',id='admin'}={}){
   const {window,document}=parseHTML(html),calls=[],saved=new Map();

@@ -25,6 +25,7 @@ import { scanProvider } from './providers.mjs';
 import { createCanbosoClient,canbosoProblem } from './canboso.mjs';
 import { createGenericApiClient,validateGenericConfig } from './generic-api.mjs';
 import { validateBackup } from './validation.mjs';
+import { COMBO_PLAN_PATH,comboPlanApi } from './combo-plan.mjs';
 import { catalogError, integrationFor, providerBalance, publicConnections, recordCatalog, recordPublicCatalog } from './provider-connection.mjs';
 import { createCatalogSchedulerAuth } from './catalog-scheduler-auth.mjs';
 import {issueTecnoReader,revokeTecnoReader,receiveTecnoReader,tecnoReaderStatus,tecnoReaderAuth} from './tecno-local.mjs';
@@ -42,7 +43,7 @@ import { shopShowcase,quoteLines,sanitizePromo } from './shop-showcase.mjs';
 import { STREAMZONE_ROUTE,checkStreamzoneWebhook,connectStreamzone,probeStreamzoneCatalog,createStreamzoneRefresh,streamzoneWebhookUrl } from './streamzone.mjs';
 import { makeShopDrafts,saveShopListing,shopAdminView,validateRestoredShop } from './shop-admin.mjs';
 const shopFiles=new Map([['/shop',['shop/index.html','text/html; charset=utf-8']],['/shop/',['shop/index.html','text/html; charset=utf-8']],['/shop/shop.js',['shop/shop.js','text/javascript; charset=utf-8']],['/shop/shop.css',['shop/shop.css','text/css; charset=utf-8']]]);
-const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/shop-admin.js',['shop-admin.js','text/javascript; charset=utf-8']],['/account-messages.js',['account-messages.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/logo.png',['logo.png','image/png']],['/jacare-central.svg',['jacare-central.svg','image/svg+xml']]]);
+const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/combo-plan.js',['combo-plan.js','text/javascript; charset=utf-8']],['/shop-admin.js',['shop-admin.js','text/javascript; charset=utf-8']],['/account-messages.js',['account-messages.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/logo.png',['logo.png','image/png']],['/jacare-central.svg',['jacare-central.svg','image/svg+xml']]]);
 files.set('/gemini-chat.js',['gemini-chat.js','text/javascript; charset=utf-8']);
 files.set('/gemini-chat.css',['gemini-chat.css','text/css; charset=utf-8']);
 files.set('/hq',['hq.html','text/html; charset=utf-8']);
@@ -334,6 +335,7 @@ export function makeServer(store,config){
       if(isResellerSales)return await resellerSalesApi({store,me,method:req.method,id:resellerSaleId,secretId,secret:config.secret,body,send});
       // Los vendedores solo pueden usar estas rutas; el resto es del usuario madre.
       if(!admin&&!['/api/state','/api/report','/api/binance','/api/operation','/api/config','/api/accounts/save','/api/accounts/secret','/api/password','/api/service-portal'].includes(p))return forbid();
+      if(p===COMBO_PLAN_PATH)return await comboPlanApi({store,actor:me,method:req.method,body,send});
       if(p==='/api/hq'){
         if(!admin)return forbid();
         if(mutation){const b=await body();if(b?.action==='transcribe'){
@@ -384,7 +386,7 @@ export function makeServer(store,config){
           s.offers=projectOfferAvailability(s.offers||[],s.providers,providerView)
             .map(offer=>({...offer,links:linkView(offer,providersById.get(offer.providerId)?.url)}));
         }
-        delete s.hq;delete s.shop;delete s.catalogDispatch;delete s.tecnoLocalReader;delete s.tiendaLocalReader;
+        delete s.comboPlans;delete s.hq;delete s.shop;delete s.catalogDispatch;delete s.tecnoLocalReader;delete s.tiendaLocalReader;
         const users=admin?(await store.listUsers()).map(u=>({id:u.id,name:u.name,username:u.username,active:u.active!==false})):[];
         return send(200,{...s,providers:providerView,accounts:(s.accounts||[]).map(publicAccount),me:{id:me.id,username:me.username,name:me.name,role:me.role},users,version:'4.9.0',demo:!!config.demo,aiEnabled:admin&&!!(config.aiEnabled&&config.apiKey),integrations:admin?{telegramBot:!!(config.telegramToken&&config.telegramSecret&&config.telegramOwnerId),extension:!!config.importToken,canboso:canbosoConfigured,canbosoUpdatedAt,genericProviders}:{}});
       }
