@@ -298,3 +298,15 @@ nav [data-id="settings"] {
 .catalog-clock-grid strong{font-size:clamp(1.2rem,4vw,2.1rem);font-variant-numeric:tabular-nums}
 #catalog-countdown{color:var(--accent,#86ff57)}
 #catalog-results table{min-width:48rem}
+
+.combo-plan-rows{display:grid;gap:.7rem;min-width:0}
+.combo-plan-row{min-width:0;display:grid;grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr)) auto;gap:.7rem;align-items:end;border:1px solid var(--line,#36423e);border-radius:10px;padding:.7rem}
+.combo-plan-row legend{padding:0 .35rem}
+.combo-plan-row input{width:100%;min-width:0}
+.combo-plan-summary{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9em),1fr));gap:.7rem}
+.combo-plan-summary dt{font-size:.85em}
+.combo-plan-summary dd{margin:.18rem 0 0;font-weight:700}
+.combo-plan-list{margin:.7rem 0 0;padding:0;list-style:none;display:grid;gap:.4rem}
+.combo-plan-list li{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .8rem}
+.combo-plan-list button{white-space:normal;text-align:left;overflow-wrap:anywhere}
+@media(max-width:650px){.combo-plan-row{grid-template-columns:repeat(2,minmax(0,1fr))}.combo-plan-row label:first-of-type{grid-column:1/-1}}

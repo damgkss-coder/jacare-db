@@ -7,7 +7,7 @@ import {MemoryStore} from '../src/store.mjs';
 import {report} from '../src/analytics.mjs';
 
 const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
-const source=readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/,'');
+const source=readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/gm,'');
 async function financeUi(){
   const {document,window}=parseHTML(html);
   const state={...await new MemoryStore().read(),me:{id:'admin',role:'admin',name:'Piero'}};

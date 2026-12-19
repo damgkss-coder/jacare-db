@@ -6,7 +6,7 @@ import {parseHTML} from 'linkedom';
 import {MemoryStore} from '../src/store.mjs';
 
 const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
-const source=readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/,'');
+const source=readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/gm,'');
 const record={id:crypto.randomUUID(),resellerId:'s1',resellerName:'Patrick',product:'Spotify <b>demo</b>',date:'2026-12-16',wholesaleBs:27,retailBs:40,supplierCostBs:25,resellerMarginBs:13,adminMarginBs:4,centralSaleBs:29,providerId:'priv-q',providerName:'Solo Central <demo>',status:'reported'};
 async function adminUi(){
   const {document,window}=parseHTML(html);

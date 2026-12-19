@@ -84,6 +84,10 @@ export class Store {
       await c.query('COMMIT');return result;
     }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
   }
+  async readComboPlans(){
+    const {rows:[r]}=await this.pool.query("SELECT data->'comboPlans' AS plans FROM workspace WHERE id=1");
+    return r?.plans||[];
+  }
   async readHQ(){
     const {rows:[r]}=await this.pool.query("SELECT data->'hq' AS hq FROM workspace WHERE id=1");
     return r?.hq||null;
@@ -360,6 +364,7 @@ export class MemoryStore {
     });
     this.tail=run.catch(()=>{});return run;
   }
+  async readComboPlans(){return structuredClone(this.state.comboPlans||[]);}
   async readSellerPortal(){return structuredClone({providers:this.state.providers||[],integrations:this.state.settings?.integrations||{}});}
   async readShopCatalog(){return structuredClone({listings:this.state.shop?.listings,inventory:this.state.inventory,offers:this.state.offers,providers:this.state.providers});}
   async readShopOwnStock(){

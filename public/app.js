@@ -1,9 +1,10 @@
 import {accountMessage,whatsappLink} from './account-messages.js';
+import {comboCents,comboTotals} from './combo-plan.js';
 // JACARE CENTRAL: vistas, formularios y llamadas autenticadas al backend.
 const $=s=>document.querySelector(s),app=$('#app'),modal=$('#modal');
 let binanceQuote=null;
 let state=null,summary=null,usersData=null,page='overview',search='',providerFilter='',providerConnectionFilter='',offerAvailabilityFilter='',linkReviewOnly=false,saleSearch='',saleUser='',reportMonth='';
-const names={overview:'Resumen',sales:'Ventas',accounts:'Cuentas',capital:'Capital',finance:'Asesoría financiera',providers:'Distribuidores',prices:'Catálogo de precios',users:'Usuarios',settings:'Ajustes'};
+const names={overview:'Resumen',sales:'Ventas',accounts:'Cuentas',capital:'Capital',comboGenerator:'Generador de combos',finance:'Asesoría financiera',providers:'Distribuidores',prices:'Catálogo de precios',users:'Usuarios',settings:'Ajustes'};
 // Los vendedores solo ven sus ventas, cuentas y el catálogo; el usuario madre ve todo.
 const isSeller=()=>state?.me?.role==='seller';
 const navNames=()=>isSeller()?{overview:'Mi resumen',sales:'Mis ventas',accounts:'Mis cuentas',finance:'Asesoría financiera',portal:'Portal de servicios'}:names;
@@ -68,13 +69,14 @@ async function api(path,data,method=data===undefined?'GET':'POST'){
   if(path==='login')keepAccountScope(result.user?.id);
   return result;
 }
-function login(){resetFinanceBudget();resellerEpoch++;resellerData=null;resellerBusy=false;resellerError='';salesView='standard';sellerFinanceMonth='';clearResellerSecret();portalVisibleRows=[];portalData=null;portalEpoch++;portalBusy=false;portalError='';portalQuery='';portalType='';portalStock='';portalPage=0;priceReview=null;priceRunId=null;priceReviewEpoch++;hideAccountSecrets();if(modal.open)modal.close();app.innerHTML=`<section class="panel login">${centralMark()}<h1>Jacaré Central</h1><p class="help">Panel privado de cuentas, ventas y distribuidores.</p><form id="login-form"><label>Usuario<input name="username" autocomplete="username" required maxlength="60"></label><label>Contraseña<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label><button class="primary">Entrar al panel</button><p id="login-error" class="error login-status" role="alert"></p></form></section>`;$('#ai-toggle').hidden=true;$('#ai-panel').hidden=true;window.jacareChat?.setSession(null);}
+function login(){resetComboPlans();resetFinanceBudget();resellerEpoch++;resellerData=null;resellerBusy=false;resellerError='';salesView='standard';sellerFinanceMonth='';clearResellerSecret();portalVisibleRows=[];portalData=null;portalEpoch++;portalBusy=false;portalError='';portalQuery='';portalType='';portalStock='';portalPage=0;priceReview=null;priceRunId=null;priceReviewEpoch++;hideAccountSecrets();if(modal.open)modal.close();app.innerHTML=`<section class="panel login">${centralMark()}<h1>Jacaré Central</h1><p class="help">Panel privado de cuentas, ventas y distribuidores.</p><form id="login-form"><label>Usuario<input name="username" autocomplete="username" required maxlength="60"></label><label>Contraseña<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label><button class="primary">Entrar al panel</button><p id="login-error" class="error login-status" role="alert"></p></form></section>`;$('#ai-toggle').hidden=true;$('#ai-panel').hidden=true;window.jacareChat?.setSession(null);}
 async function loadUsers(){usersData=await api('users'+(reportMonth?'?month='+reportMonth:''));}
 async function reload(){[state,summary]=await Promise.all([api('state'),api('report'+(reportMonth?'?month='+reportMonth:''))]);if(!Object.keys(navNames()).includes(page))page='overview';if(page==='users'&&!isSeller())await loadUsers();if(page==='finance'&&!isSeller())resetFinanceBudget();render();if(!binanceQuote)refreshBinance();}
 function render(){
   hideAccountSecrets();
   if(!state)return login();
-  app.innerHTML=`<header><div class="topbar"><div class="brand">${centralMark()}<div>${isSeller()?'JACARE «'+esc(state.me.name)+'»<small>PANEL DE VENTAS</small>':'JACARÉ CENTRAL<small>PANEL ADMINISTRATIVO</small>'}</div></div><div class="top-actions">${state.me?`<span class="pill">${esc(state.me.name)}${isSeller()?'':' · administrador'}</span>`:''}<span class="pill">Tasa comercial: 1 USDT = ${money(state.settings.rate)} Bs</span>${button(page==='portal'?'portal-refresh':resellerViewActive()?'reseller-refresh':'refresh','↻ Actualizar')}${isSeller()?button('my-password','Mi contraseña'):''}${button('logout','Salir')}</div></div><nav aria-label="Navegación principal">${Object.entries(navNames()).map(([id,name])=>button('nav',name,id,`class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}`)).join('')}</nav></header><main>${state.demo?'<div class="notice warning">DEMO TEMPORAL · Los datos se borran al reiniciar. No registres información real. Gemini está desactivado.</div>':''}${({overview,sales,accountsView,capitalView,finance,providersView,prices:priceCatalogView,portal:sellerPortalView,usersView,settings})[({accounts:'accountsView',capital:'capitalView',providers:'providersView',users:'usersView'}[page]||page)]()}</main>`;
+  app.innerHTML=`<header><div class="topbar"><div class="brand">${centralMark()}<div>${isSeller()?'JACARE «'+esc(state.me.name)+'»<small>PANEL DE VENTAS</small>':'JACARÉ CENTRAL<small>PANEL ADMINISTRATIVO</small>'}</div></div><div class="top-actions">${state.me?`<span class="pill">${esc(state.me.name)}${isSeller()?'':' · administrador'}</span>`:''}<span class="pill">Tasa comercial: 1 USDT = ${money(state.settings.rate)} Bs</span>${button(page==='portal'?'portal-refresh':resellerViewActive()?'reseller-refresh':'refresh','↻ Actualizar')}${isSeller()?button('my-password','Mi contraseña'):''}${button('logout','Salir')}</div></div><nav aria-label="Navegación principal">${Object.entries(navNames()).map(([id,name])=>button('nav',name,id,`class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}`)).join('')}</nav></header><main>${state.demo?'<div class="notice warning">DEMO TEMPORAL · Los datos se borran al reiniciar. No registres información real. Gemini está desactivado.</div>':''}${({overview,sales,accountsView,capitalView,comboGenerator:comboGeneratorView,finance,providersView,prices:priceCatalogView,portal:sellerPortalView,usersView,settings})[({accounts:'accountsView',capital:'capitalView',providers:'providersView',users:'usersView'}[page]||page)]()}</main>`;
+  if(page==='comboGenerator'&&!isSeller()){renderComboPlanTotals();renderComboPlanList();if(!comboPlans&&!comboLoading&&!comboError)loadComboPlans();}
   if(page==='prices'&&!isSeller()){syncReviewClock();renderPriceRows();if(!priceReview&&!priceReviewBusy)refreshPriceCatalog();}
   if(page==='portal'&&isSeller()){renderPortalRows();if(!portalData&&!portalBusy)loadSellerPortal();}
   if(resellerViewActive()){renderResellerRows();renderSellerFinance();if(!resellerData&&!resellerBusy&&!resellerError)loadResellerSales();}
@@ -82,6 +84,107 @@ function render(){
   $('#ai-toggle').hidden=isSeller();
   window.jacareChat?.setSession(isSeller()?null:state.me?.id, payload=>api('chat',payload));
 }
+const comboBlankItem=()=>({name:'',cost:'',standalone:''});
+const comboNew=()=>({id:crypto.randomUUID(),version:0,name:'',duration:'1 mes',items:[comboBlankItem(),comboBlankItem()],finalPrice:'',targetProfit:'20'});
+let comboDraft=null,comboPlans=null,comboError='',comboLoading=false,comboSaving=false,comboEpoch=0,comboSearch='';
+function resetComboPlans(){comboEpoch++;comboDraft=null;comboPlans=null;comboError='';comboLoading=false;comboSaving=false;comboSearch='';}
+const comboBs=cents=>cents==null?'—':'Bs '+money(cents/100);
+const comboAmountField=(name,label,value,required=true)=>'<label>'+label+'<input name="'+name+'" type="text" inputmode="decimal" maxlength="9" value="'+esc(value)+'" '+(required?'required':'')+'></label>';
+function comboGeneratorView(){
+  if(!comboDraft)comboDraft=comboNew();
+  const d=comboDraft;
+  return head('Generador de combos','Arma una plantilla sin registrar una venta ni mover saldos.')+
+    '<section class="panel"><h2>Combos guardados</h2>'+
+    '<label>Buscar combo<input type="search" id="combo-plan-search" maxlength="100" value="'+esc(comboSearch)+'" placeholder="Nombre o servicio"></label>'+
+    '<div id="combo-plan-list" class="gap"></div></section>'+
+    '<section class="panel gap"><h2>'+(d.version?'Editar combo':'Nuevo combo')+'</h2><form id="combo-plan-form" class="form">'+
+    field('name','Nombre del combo',d.name,'text',true)+field('duration','Duración',d.duration,'text',true)+
+    '<div class="full combo-plan-rows">'+d.items.map((row,i)=>
+      '<fieldset class="combo-plan-row"><legend>Servicio '+(i+1)+'</legend>'+
+      field('item-name-'+i,'Servicio o variante',row.name,'text',true)+
+      comboAmountField('item-cost-'+i,'Costo (Bs)',row.cost)+comboAmountField('item-sale-'+i,'Venta por separado (Bs)',row.standalone)+
+      (d.items.length>2?button('combo-plan-remove','Quitar',String(i),'aria-label="Quitar servicio '+(i+1)+'"'):'')+
+      '</fieldset>').join('')+'</div>'+
+    '<div class="actions full">'+(d.items.length<10?button('combo-plan-add','＋ Añadir servicio'):'')+'</div>'+
+    comboAmountField('targetProfit','Ganancia objetivo (Bs)',d.targetProfit,false)+
+    comboAmountField('finalPrice','Precio final del combo (Bs)',d.finalPrice)+
+    '<div class="actions full">'+button('combo-plan-round','Usar sugerencia redondeada')+'</div>'+
+    '<div class="notice full" id="combo-plan-totals" aria-live="polite"></div>'+
+    '<p class="help full">La sugerencia suma costo y objetivo y baja al múltiplo de Bs 5. La ganancia real puede quedar por debajo del objetivo; el precio es editable. No incluye comisiones.</p>'+
+    '<p class="error full" role="alert" id="combo-plan-error"></p><div class="actions full">'+
+    '<button type="submit" class="primary" '+(comboSaving?'disabled':'')+'>Guardar combo</button>'+button('combo-plan-new','Nuevo combo')+
+    '</div></form></section>';
+}
+function collectComboPlan(form){
+  const value=name=>form.elements[name]?.value??'';
+  const d=comboDraft;
+  return {id:d.id,version:d.version,name:value('name'),duration:value('duration'),
+    items:d.items.map((_,i)=>({name:value('item-name-'+i),cost:value('item-cost-'+i),standalone:value('item-sale-'+i)})),
+    finalPrice:value('finalPrice'),targetProfit:value('targetProfit')};
+}
+function renderComboPlanTotals(){
+  const target=$('#combo-plan-totals');if(!target||!comboDraft)return;
+  const {cost,standalone,standaloneMargin,discount,margin,suggested}=comboTotals(comboDraft.items,comboDraft.finalPrice,comboDraft.targetProfit);
+  const stats=[['Costo total',cost],['Venta por separado',standalone],['Ganancia sin descuento',standaloneMargin],
+    ['Precio sugerido',suggested],[discount!==null&&discount<0?'Sobreprecio frente al precio por separado':'Ahorro del cliente',discount!==null?Math.abs(discount):null],
+    ['Ganancia con el combo',margin]];
+  target.innerHTML='<dl class="combo-plan-summary">'+stats.map(([term,value])=>'<div><dt>'+term+'</dt><dd>'+comboBs(value)+'</dd></div>').join('')+'</dl>'+
+    (margin!==null&&margin<0?'<strong>Este precio queda por debajo del costo.</strong>':'');
+}
+function renderComboPlanList(){
+  const target=$('#combo-plan-list');if(!target)return;
+  if(comboLoading&&!comboPlans){target.textContent='Cargando combos…';return;}
+  if(comboError){target.innerHTML='<p class="error">'+esc(comboError)+'</p>'+button('combo-plan-list-refresh','Reintentar');return;}
+  const query=offerSearchKey(comboSearch);
+  const plans=(comboPlans||[]).filter(x=>offerSearchKey(x.name+' '+x.items.map(i=>i.name).join(' ')).includes(query));
+  if(!plans.length){target.textContent=query?'No se encontraron combos.':'Todavía no guardaste combos.';return;}
+  target.innerHTML='<ul class="combo-plan-list">'+plans.map(p=>'<li>'+button('combo-plan-open',esc(p.name),p.id)+' <small>'+esc(p.duration)+' · '+comboBs(comboCents(p.finalPrice))+'</small></li>').join('')+'</ul>';
+}
+async function loadComboPlans(){
+  if(comboLoading||page!=='comboGenerator'||isSeller())return;
+  const epoch=comboEpoch;comboLoading=true;comboError='';renderComboPlanList();
+  try{const result=await api('combo-plans');if(epoch===comboEpoch)comboPlans=Array.isArray(result.plans)?result.plans:[];}
+  catch(err){if(epoch===comboEpoch)comboError=err.message;}
+  finally{if(epoch===comboEpoch){comboLoading=false;renderComboPlanList();}}
+}
+async function saveComboDraft(form){
+  if(page!=='comboGenerator'||isSeller()||comboSaving)return;
+  const epoch=comboEpoch;
+  comboDraft=collectComboPlan(form);comboSaving=true;
+  try{
+    const result=await api('combo-plans',comboDraft);
+    if(epoch!==comboEpoch)return;
+    comboDraft=result.plan;
+    comboPlans=null;comboError='';comboSaving=false;
+    await reload();toast('Combo guardado. No se registró una venta.');
+  }finally{if(epoch===comboEpoch)comboSaving=false;}
+}
+function comboPlanAction(action,id){
+  if(page!=='comboGenerator'||isSeller()||comboSaving)return;
+  if(action==='combo-plan-list-refresh')return loadComboPlans();
+  const form=$('#combo-plan-form');
+  if(!form)return;
+  comboDraft=collectComboPlan(form);
+  if(action==='combo-plan-open'){
+    const selected=(comboPlans||[]).find(p=>p.id===id);
+    if(!selected)return;
+    comboDraft={...selected,items:selected.items.map(row=>({...row}))};
+  }else if(action==='combo-plan-new')comboDraft=comboNew();
+  else if(action==='combo-plan-add'&&comboDraft.items.length<10)comboDraft.items.push(comboBlankItem());
+  else if(action==='combo-plan-remove'&&comboDraft.items.length>2&&/^\d+$/.test(id)&&Number(id)<comboDraft.items.length)comboDraft.items.splice(Number(id),1);
+  else if(action==='combo-plan-round'){
+    const {suggested}=comboTotals(comboDraft.items,comboDraft.finalPrice,comboDraft.targetProfit);
+    if(suggested===null||suggested<=0){$('#combo-plan-error').textContent='Completa los costos y la ganancia objetivo para calcular un precio mayor a cero.';return;}
+    if(suggested>=100000000){$('#combo-plan-error').textContent='La sugerencia supera el máximo admitido.';return;}
+    comboDraft.finalPrice=(suggested/100).toFixed(2);
+    form.elements.finalPrice.value=comboDraft.finalPrice;
+    $('#combo-plan-error').textContent='';
+    renderComboPlanTotals();return;
+  }else return;
+  render();
+  $('#combo-plan-form input[name="name"]')?.focus();
+}
+
 let resellerData=null,resellerBusy=false,resellerEpoch=0,resellerError='',salesView='standard';
 const onAssignedSales=()=>page==='sales'&&(isSeller()||salesView==='assigned');
 const salesSwitcher=()=>`<div class="actions gap" aria-label="Vistas de ventas">${button('sales-view','Registro habitual','standard',`aria-pressed="${!onAssignedSales()}" class="${onAssignedSales()?"":"primary"}"`)}${button('sales-view','Revendedores','assigned',`aria-pressed="${onAssignedSales()}" class="${onAssignedSales()?"primary":""}"`)}</div>`;
@@ -818,6 +921,7 @@ document.addEventListener('submit',async e=>{
   if(e.target.id==='ai-form')return; e.preventDefault();const f=e.target,submitButton=f.querySelector('button[type="submit"],button.primary')||f.querySelector('button');if(submitButton)submitButton.disabled=true;
   const error=f.querySelector('.error');if(error)error.textContent='';
   try{
+    if(f.id==='combo-plan-form'){await saveComboDraft(f);return;}
     const b=Object.fromEntries(new FormData(f));
     if(f.id==='login-form'){
       await api('login',{username:b.username,password:b.password});
@@ -957,7 +1061,7 @@ document.addEventListener('submit',async e=>{
   }catch(err){if(error)error.textContent=err.message;else toast(err.message);}finally{if(submitButton)submitButton.disabled=false;}
 });
 let searchTimer;
-document.addEventListener('input',e=>{if(e.target.closest('#finance-form'))loanFormPreview();if(e.target.closest('#inventory-form'))inventoryPreview();if(e.target.closest('#sale-form'))salePreview();if(['offer-search','sale-search','account-search'].includes(e.target.id)){const input=e.target,position=input.selectionStart;clearTimeout(searchTimer);searchTimer=setTimeout(()=>{if(input.id==='offer-search')search=input.value;else if(input.id==='account-search')accountSearch=input.value;else saleSearch=input.value;render();const next=document.getElementById(input.id);next?.focus();next?.setSelectionRange(position,position);},180);}});
+document.addEventListener('input',e=>{if(e.target.id==='combo-plan-search'){comboSearch=e.target.value;renderComboPlanList();}const comboForm=e.target.closest('#combo-plan-form');if(comboDraft&&comboForm){comboDraft=collectComboPlan(comboForm);renderComboPlanTotals();}if(e.target.closest('#finance-form'))loanFormPreview();if(e.target.closest('#inventory-form'))inventoryPreview();if(e.target.closest('#sale-form'))salePreview();if(['offer-search','sale-search','account-search'].includes(e.target.id)){const input=e.target,position=input.selectionStart;clearTimeout(searchTimer);searchTimer=setTimeout(()=>{if(input.id==='offer-search')search=input.value;else if(input.id==='account-search')accountSearch=input.value;else saleSearch=input.value;render();const next=document.getElementById(input.id);next?.focus();next?.setSelectionRange(position,position);},180);}});
 document.addEventListener('change',async e=>{try{
   const t=e.target;if(t.closest('#finance-form'))loanFormPreview();
   if(t.closest('#inventory-form')){if(['months','purchasedAt'].includes(t.name))updateInventoryExpiry();if(t.name==='providerId'||t.name==='alreadyIncluded'){const f=$('#inventory-form'),w=providerCostWallet(provider(f.elements.providerId.value));if(f.elements.alreadyIncluded.value==='false'&&w&&w.currency!=='CREDIT'&&w.id!=='loan-petty')f.elements.walletId.value=w.id;}inventoryPreview();}
@@ -988,6 +1092,7 @@ document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-action]');if(!b)return;const {action,id}=b.dataset;
   try{
     if(action==='nav'){if(!Object.hasOwn(navNames(),id))return;page=id;if(id==='users')await loadUsers();if(id==='sales'){salesView='standard';}if(isSeller()&&(id==='sales'||id==='finance')){resellerEpoch++;resellerData=null;resellerError='';resellerBusy=false;}render();window.scrollTo(0,0);}
+    else if(action?.startsWith('combo-plan-'))await comboPlanAction(action,id);
     else if(action==='sales-view'){
       if(page!=='sales'||!['standard','assigned'].includes(id)||salesView===id)return;
       salesView=id;
