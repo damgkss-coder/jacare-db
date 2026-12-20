@@ -36,6 +36,7 @@ test('Asesoría: retiro de Bs25 deja Bs158,80 del sueldo previsto, y reinversió
   assert.equal(root.querySelectorAll('[data-action="budget-new"]').length,4);
   assert.equal(root.querySelector('demo'),null);
   assert.match(root.textContent,/Motivo <demo>/);
+  assert.match(root.textContent,/Nota histórica · no descontó saldo/);
   assert.match(root.textContent,/187,68 BsBinance · 16 USDT/);
   vm.runInContext("budgetForm('salary')",context);
   const form=document.querySelector('#finance-budget-form');
@@ -106,6 +107,9 @@ test('Reinversión muestra salida de Binance y referencia en Bs sin escoger una 
   const payFrom=form.querySelector('[name="budgetWallet"]');
   const native=form.querySelector('[name="walletAmount"]');
   assert.equal(payFrom.value,'');
+  assert.ok(payFrom.hasAttribute('required'));
+  assert.ok(payFrom.querySelector('[value=""]').hasAttribute('disabled'));
+  assert.match(form.querySelector('[data-budget-preview]').textContent,/No se guardará sin una cuenta/);
   assert.ok(native.disabled);
   assert.equal(payFrom.querySelector('[value="tecno"]'),null);
   payFrom.value='binance';native.value='16';form.querySelector('[name="amountBs"]').value='187.68';
@@ -119,6 +123,11 @@ test('Reinversión muestra salida de Binance y referencia en Bs sin escoger una 
   for(const category of ['salary','guarantees','marketing']){
     document.querySelector('#modal').close();
     vm.runInContext('budgetForm('+JSON.stringify(category)+')',context);
-    for(const id of ['bank','binance'])assert.ok(document.querySelector('[name="budgetWallet"] [value='+id+']'));
+    const selector=document.querySelector('[name="budgetWallet"]');
+    assert.equal(selector.value,'');
+    assert.ok(selector.hasAttribute('required'));
+    assert.ok(selector.querySelector('[value=""]').hasAttribute('disabled'));
+    assert.equal(selector.querySelectorAll('option').length,3,'No queda el modo de solo presupuesto');
+    for(const id of ['bank','binance'])assert.ok(selector.querySelector('[value='+id+']'));
   }
 });

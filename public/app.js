@@ -1042,12 +1042,11 @@ document.addEventListener('submit',async e=>{
     else if(f.id==='finance-budget-form'){
       if(isSeller())return;
       const payWallet=b.budgetWallet?wallet(b.budgetWallet):null;
-      if(b.budgetWallet&&!eligibleBudgetWallet(payWallet))throw Error('Selecciona una cuenta de salida válida.');
-      if(f.dataset.category==='expansion'&&!payWallet)throw Error('Selecciona de qué cuenta salió el gasto.');
+      if(!eligibleBudgetWallet(payWallet))throw Error('Selecciona de qué cuenta salió el dinero.');
       const amountBs=b.amountBs.trim().replace(',','.');
-      const payload={category:f.dataset.category,amountBs,date:b.date,purpose:b.purpose.trim(),...(payWallet?{
+      const payload={category:f.dataset.category,amountBs,date:b.date,purpose:b.purpose.trim(),
         walletId:payWallet.id,walletCurrency:payWallet.currency,walletAmount:payWallet.currency==='BOB'?amountBs:b.walletAmount,
-      }:{})};
+      };
       const storageKey='jacare.pending-finance-budget.'+state.me.id;
       const pending=JSON.stringify(payload);let id=f.dataset.id;
       try{
@@ -1060,7 +1059,7 @@ document.addEventListener('submit',async e=>{
       await api('finance-budget',{id,...payload});
       try{const current=JSON.parse(sessionStorage.getItem(storageKey)||'null');if(current?.id===id)sessionStorage.removeItem(storageKey);}catch{}
       if(!state)return;
-      modal.close();await reload();toast(payWallet?'Gasto registrado una vez en el presupuesto y en Capital.':'Movimiento registrado solo en el presupuesto: no se movieron saldos.');
+      modal.close();await reload();toast('Movimiento guardado y descontado de '+payWallet.name+'.');
     }
     else if(f.id==='money-form')await saveOperation({type:f.dataset.type,...(f.dataset.intent?{intent:f.dataset.intent}:{}),...b});
     else if(f.id==='provider-form')await saveConfig('provider',{...b,id:f.dataset.id,loginRequired:b.loginRequired==='true',commissionKnown:b.commissionKnown==='true'});
@@ -1523,7 +1522,7 @@ const budgetRollover=[
 let financeBudget=null,financeBudgetBusy=false,financeBudgetError='',financeBudgetEpoch=0;
 const resetFinanceBudget=()=>{financeBudget=null;financeBudgetBusy=false;financeBudgetError='';financeBudgetEpoch++;};
 function financeBudgetPanel(){
-  return '<section class="panel"><h2>Presupuesto disponible por rubro</h2><p class="help">Previsto = reparto estimado. Disponible = previsto menos los gastos anotados. Estos importes no son saldos de Capital. Un gasto ligado a una cuenta reduce únicamente esa cuenta y su rubro.</p><p id="finance-budget-status" class="help" role="status"></p><div id="finance-budget-content"></div></section>';
+  return '<section class="panel"><h2>Presupuesto disponible por rubro</h2><p class="help">Previsto = reparto estimado. Disponible = previsto menos los gastos anotados. Estos importes no son saldos de Capital. Las nuevas salidas requieren elegir una cuenta y se descuentan del rubro y de esa cuenta. Las notas antiguas no cambian saldos.</p><p id="finance-budget-status" class="help" role="status"></p><div id="finance-budget-content"></div></section>';
 }
 function renderFinanceBudget(){
   const content=$('#finance-budget-content'),status=$('#finance-budget-status');if(!content||!status||isSeller()||!summary?.finance)return;
@@ -1541,7 +1540,7 @@ function renderFinanceBudget(){
       const rows=records.filter(row=>row.category===b.id);
       return `<details class="gap"><summary>${b.title}: movimientos (${rows.length})</summary>
         ${rows.length?`<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Motivo</th><th>Importe</th><th>Registro</th></tr></thead>
-          <tbody>${rows.map(row=>`<tr><td>${date(row.date)}</td><td>${esc(row.purpose)}</td><td>${money(row.amountBs)} Bs</td><td>${row.source==='linked'?esc(row.walletName)+' · '+esc(String(Number(row.walletAmount)))+' '+currency(row.walletCurrency):row.source==='cash'?'Retiro desde billetera':'Solo presupuesto · sin movimiento de saldo'}${row.reversed?'<small>Anulado</small>':row.countsTowardBudget===false?'<small>Período anterior</small>':''}</td></tr>`).join('')}</tbody></table></div>`:empty('Todavía no hay movimientos en este rubro.')}</details>`;
+          <tbody>${rows.map(row=>`<tr><td>${date(row.date)}</td><td>${esc(row.purpose)}</td><td>${money(row.amountBs)} Bs</td><td>${row.source==='linked'?esc(row.walletName)+' · '+esc(String(Number(row.walletAmount)))+' '+currency(row.walletCurrency):row.source==='cash'?'Retiro desde billetera':'Nota histórica · no descontó saldo'}${row.reversed?'<small>Anulado</small>':row.countsTowardBudget===false?'<small>Período anterior</small>':''}</td></tr>`).join('')}</tbody></table></div>`:empty('Todavía no hay movimientos en este rubro.')}</details>`;
     }).join('')}`;
 }
 async function loadFinanceBudget(){
@@ -1558,21 +1557,21 @@ function budgetPreview(f){
   if(amount){amount.disabled=!isUSDT;amount.required=isUSDT;amount.parentElement.hidden=!isUSDT;}
   if(isUSDT){const a=Number(amount.value),r=Number(ref.value.trim().replace(',','.'));box.textContent=a>0&&r>0?'Salida: '+String(a)+' USDT de '+w.name+' · '+money(r)+' Bs al presupuesto · '+(r/a).toLocaleString('es-BO',{maximumFractionDigits:6})+' Bs/USDT.':'Ingresa los USDT que salieron y su equivalente en bolivianos.';}
   else if(w)box.textContent='El importe en Bs se descuenta de '+w.name+' y del rubro.';
-  else box.textContent=f.dataset.category==='expansion'?'Elige de qué cuenta salió el gasto.':'Sin cuenta de salida, solo se reduce el presupuesto.';
+  else box.textContent='Selecciona de qué cuenta salió el dinero. No se guardará sin una cuenta de salida.';
 }
 function budgetForm(category){
   if(isSeller())return;
   const b=budgetRollover.find(x=>x.id===category&&x.action);if(!b)return;
-  const walletSelector=select('budgetWallet','Cuenta de salida',
-    opt('',b.id==='expansion'?'Selecciona la cuenta':'Solo presupuesto (no mueve saldo)','')+walletOptions('',eligibleBudgetWallet))+
-    amount('walletAmount','USDT que salieron','',false);
+  const walletSelector=`<label>Cuenta de salida<select name="budgetWallet" required>
+    <option value="" selected disabled>Selecciona la cuenta</option>${walletOptions('',eligibleBudgetWallet)}
+    </select></label>`+amount('walletAmount','USDT que salieron','',false);
   openModal(b.action+' · '+b.title,`<form id="finance-budget-form" class="form" data-id="${crypto.randomUUID()}" data-category="${esc(b.id)}">
     ${walletSelector}
     ${resellerAmount('amountBs','Importe / equivalente en bolivianos',true)}
     ${field('date','Fecha',today(),'date',true)}
     <label class="full">Motivo<textarea name="purpose" maxlength="200" required></textarea></label>
     <p class="help full" data-budget-preview aria-live="polite"></p>
-    <p class="help full">${b.id==='salary'?'Elige la cuenta real para descontar el retiro de Capital. Si ya registraste la salida o solo quieres anotar el rubro, no vuelvas a descontarlo de la cuenta. Los retiros reales requieren sueldo confirmado disponible.':'Usa una cuenta de salida solo si el pago todavía no está anotado en Capital. Si el dinero pasó a un saldo de distribuidor para usarlo después, registra una recarga en Capital, no un gasto.'}</p>
+    <p class="help full">${b.id==='salary'?'Esta salida se descuenta de Capital. No vuelvas a registrar un retiro ya anotado ni una nota histórica. Los retiros requieren sueldo confirmado disponible.':'Usa una cuenta de salida solo si el pago todavía no está anotado en Capital. Si el dinero pasó a un saldo de distribuidor para usarlo después, registra una recarga en Capital, no un gasto.'}</p>
     ${submit('Guardar movimiento')}</form>`);
   budgetPreview($('#finance-budget-form'));
 }
