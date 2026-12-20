@@ -62,3 +62,15 @@ test('HTTP: contraseñas ausentes de estado, acceso autenticado y CSRF para reve
   assert.equal((await fetch(origin+'/account-messages.js')).status,200);
  }finally{await new Promise(resolve=>server.close(resolve));}
 });
+
+test('Registro de venta y edición de ficha conservan la opción explícita de renovación',async()=>{
+ const store=new MemoryStore();
+ await store.operation({...sale,renewability:'yes'},'sale-renewal');
+ const account=store.state.accounts[0];
+ assert.equal(account.renewability,'yes');
+ saveAccount(store.state,{...form,id:account.id},secret);
+ assert.equal(account.renewability,'yes');
+ saveAccount(store.state,{...form,id:account.id,renewability:'no'},secret);
+ assert.equal(publicAccount(account).renewability,'no');
+ assert.throws(()=>saveAccount(store.state,{...form,id:account.id,renewability:'inventado'},secret),/renovación/);
+});

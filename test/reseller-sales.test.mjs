@@ -681,3 +681,25 @@ test('PostgreSQL: débito exacto de moneda nativa, respaldo legible y protecció
     assert.equal((await query("SELECT count(*)::int n FROM audit WHERE action='reseller-sale:settlement:debit'")).rows[0].n,1);
   }finally{await app.close();await db.close();}
 });
+
+test('Cuentas de revendedor: renovación validada y archivo de vencidas reversible solo por Central',async()=>{
+ const store=new MemoryStore(),app=await boot(store);
+ try{
+  const {admin,me,other}=await fixture(app);
+  const old=makeSale({date:'2019-12-01',expiresAt:'2020-01-01',clientName:'Cliente demo',serviceType:'Perfil',retailBs:40,renewability:'no'});
+  const invalid={...old,id:randomUUID(),renewability:'equivocado'};
+  assert.equal((await post(me,path,invalid)).status,400);
+  const before=(await store.read()).wallets;
+  const registered=await post(me,path,old);
+  assert.equal(registered.status,200);
+  assert.equal(registered.data.sale.renewability,'no');
+  assert.equal((await patch(me,old.id,{accountArchived:true})).status,403);
+  assert.equal((await patch(other,old.id,{accountArchived:true})).status,404);
+  assert.equal((await patch(admin,old.id,{accountArchived:true})).data.sale.accountArchived,true);
+  assert.equal((await patch(admin,old.id,{accountArchived:true})).data.sale.accountArchived,true);
+  assert.equal((await me(path)).data.sales[0].accountArchived,undefined);
+  assert.equal((await me(path)).data.sales[0].status,'reported');
+  assert.equal((await patch(admin,old.id,{accountArchived:false})).data.sale.accountArchived,undefined);
+  assert.deepEqual((await store.read()).wallets,before);
+ }finally{await app.close();}
+});

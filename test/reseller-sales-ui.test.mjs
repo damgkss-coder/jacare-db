@@ -142,3 +142,27 @@ test('Ventas anteriores no descuentan por defecto y una compra contabilizada blo
   assert.ok(document.querySelector('[name="centralSaleBs"]'));
   assert.match(document.querySelector('#modal').textContent,/No se volverá a descontar/);
 });
+
+test('Cuentas separa las fichas propias y los revendedores, con vencimiento visible sin desplegar',async()=>{
+ const {context,document}=await adminUi();
+ vm.runInContext("record.manual=true;record.resellerName='Hámet';record.clientName='Cliente demo';record.serviceType='Perfil';record.accountEmail='servicio@example.test';record.expiresAt='2020-01-01';record.renewability='no';state.accounts=[{id:'propia',product:'Ficha propia',ownerId:'admin',client:{name:'Cliente propio'},expiresAt:'2020-01-02',cost:'3',currency:'BOB',purchasedAt:'2019-12-01'}];page='accounts';render()",context);
+ const own=document.querySelector('.account-group');
+ assert.equal(own.hasAttribute('open'),false);
+ assert.match(own.querySelector('summary').textContent,/Cliente propio.*Vencida/s);
+ assert.doesNotMatch(document.querySelector('main').textContent,/servicio@example.test/);
+ document.querySelector('#account-scope-resellers').click();
+ const reseller=document.querySelector('#reseller-accounts-rows details');
+ assert.equal(reseller.hasAttribute('open'),false);
+ assert.match(reseller.querySelector('summary').textContent,/Hámet.*Vencida/s);
+ assert.match(reseller.textContent,/No renovable/);
+ assert.ok(reseller.querySelector('[data-action="reseller-account-archive"]'));
+ for(const [id,value] of Object.entries({seller:'hamet',query:'servicio@example.test',provider:'solo central',type:'perfil'})){
+  const input=document.querySelector('#reseller-account-'+id);input.value=value;input.dispatchEvent(new document.defaultView.Event('input',{bubbles:true}));
+ }
+ assert.ok(document.querySelector('#reseller-accounts-rows details'));
+ const input=document.querySelector('#reseller-account-query');input.value='sin coincidencias';input.dispatchEvent(new document.defaultView.Event('input',{bubbles:true}));
+ assert.equal(document.querySelector('#reseller-accounts-rows details'),null);
+ vm.runInContext("state.me={id:'s1',role:'seller',name:'Hámet'};render()",context);
+ assert.equal(document.querySelector('#account-scope-resellers'),null);
+ assert.doesNotMatch(document.querySelector('main').textContent,/Solo Central|servicio@example.test/);
+});
