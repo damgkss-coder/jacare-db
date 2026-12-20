@@ -41,8 +41,10 @@ test('Asesoría: retiro de Bs25 deja Bs158,80 del sueldo previsto, y reinversió
   const form=document.querySelector('#finance-budget-form');
   assert.equal(form.dataset.category,'salary');
   for(const name of ['date','amountBs','purpose'])assert.ok(form.querySelector('[name="'+name+'"]'));
-  assert.equal(form.querySelector('[name="walletId"]'),null);
-  assert.match(form.textContent,/solo reduce el presupuesto/);
+  assert.equal(form.querySelector('[name="budgetWallet"]').value,'');
+  assert.match(form.textContent,/sueldo confirmado disponible/);
+  assert.ok(form.querySelector('[name="budgetWallet"] [value="bank"]'));
+  assert.ok(form.querySelector('[name="budgetWallet"] [value="binance"]'));
 });
 
 test('Comprar USDT separa banca móvil y Binance, y calcula la tasa de lo pagado',async()=>{
@@ -114,4 +116,9 @@ test('Reinversión muestra salida de Binance y referencia en Bs sin escoger una 
   vm.runInContext('budgetPreview($("#finance-budget-form"))',context);
   assert.ok(native.disabled);
   assert.match(form.querySelector('[data-budget-preview]').textContent,/se descuenta de Banco y del rubro/);
+  for(const category of ['salary','guarantees','marketing']){
+    document.querySelector('#modal').close();
+    vm.runInContext('budgetForm('+JSON.stringify(category)+')',context);
+    for(const id of ['bank','binance'])assert.ok(document.querySelector('[name="budgetWallet"] [value='+id+']'));
+  }
 });

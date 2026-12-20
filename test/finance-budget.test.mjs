@@ -189,5 +189,21 @@ for(const storage of ['Memoria','PostgreSQL'])test(storage+': gasto de reinversi
     assert.equal((await admin(path,{...manualExpense,walletId:'bank',walletCurrency:'BOB',walletAmount:'20'})).status,409);
     assert.equal((await admin(path)).data.budget.marketing.withdrawnBs,30);
     assert.equal((await store.read()).wallets.find(w=>w.id==='bank').balance,'790.000000');
+    const legacySalary=manual('salary','40');
+    assert.equal((await admin(path,legacySalary)).status,200);
+    const cashSalary={...manual('salary','50'),walletId:'binance',walletCurrency:'USDT',walletAmount:'4'};
+    const payroll=await admin(path,cashSalary);
+    assert.equal(payroll.status,200,JSON.stringify(payroll.data));
+    assert.equal((await admin(path,{...cashSalary,id:randomUUID(),amountBs:'100'})).status,400,'No gasta sueldo proyectado sin confirmar');
+    assert.equal((await admin(path)).data.budget.salary.withdrawnBs,90);
+    const report=(await admin('/api/report')).data.finance;
+    assert.equal(report.salaryWithdrawnBOB,'50.000000');
+    assert.equal(report.salaryAvailableBOB,'93.800000');
+    assert.equal((await store.read()).wallets.find(w=>w.id==='binance').balance,'46.000000');
+    assert.equal((await store.read()).wallets.find(w=>w.id==='bank').balance,'790.000000');
+    assert.equal((await admin(op,{key:'reverse-fictitious-wallet-salary',command:{type:'reversal',targetId:payroll.data.operationId,rate:'13',note:'Corregir retiro ficticio'}})).status,200);
+    assert.equal((await admin(path)).data.budget.salary.withdrawnBs,40);
+    assert.equal((await admin('/api/report')).data.finance.salaryAvailableBOB,'143.800000');
+    assert.equal((await store.read()).wallets.find(w=>w.id==='binance').balance,'50.000000');
   }finally{await app.close();await db?.close();}
 });

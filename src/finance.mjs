@@ -22,7 +22,10 @@ export function financialReport(state,operations,manualSalary=0n){
  }
  for(const o of operations){
   if(o.loanSettlementBOB!=null&&afterBaseline(o)){const loan=(state.loans||[]).find(l=>l.id===o.loanId);if(!baseline||loan?.date&&Date.parse(loan.date)>baseline){settlement+=signed(o.loanSettlementBOB);eligible+=signed(o.loanSettlementBOB);}}
-  if(o.type==='salary'&&afterBaseline(o))withdrawn+=units(o.salaryBOB);
+  if(afterBaseline(o)&&!reversed.has(o.id)){
+    if(o.type==='salary')withdrawn+=units(o.salaryBOB);
+    else if(o.type==='budget_expense'&&o.budgetCategory==='salary')withdrawn+=units(o.budgetAmountBOB);
+  }
   if(afterBaseline(o)&&!o.historical&&(o.type==='transfer'||o.originalType==='transfer'))expenses+=signed(o.profitUSDT)*units(o.rate)/1000000n;
  }
  eligible+=expenses;

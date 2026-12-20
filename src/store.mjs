@@ -18,6 +18,7 @@ const resellerAccountProjection=`SELECT a.* FROM workspace AS w CROSS JOIN LATER
   a(id text,product text,code text,"accountType" text,"ownerId" text,archived boolean,cancelled boolean,
     "expiresAt" text,"costBOB" text,cost text,currency text,rate text,"providerId" text,"providerName" text) WHERE w.id=1`;
 const budgetColumns='id,category,amount_cents::text AS "amountCents",spent_on::text AS date,purpose,created_at AS "createdAt"';
+const takesSalary=command=>command.type==='salary'||(command.type==='budget_expense'&&command.budgetCategory==='salary');
 const budgetRow=row=>({...row,amountCents:Number(row.amountCents)});
 const budgetSalaryIn=async (client,since=null)=>{
   const {rows:[r]}=await client.query(`SELECT COALESCE(sum(amount_cents),0)::text AS cents FROM finance_budget_withdrawals
@@ -162,7 +163,7 @@ export class Store {
         const {rows:prior}=await c.query('SELECT id FROM finance_budget_withdrawals WHERE id=$1',[key.slice(BUDGET_EXPENSE_KEY_PREFIX.length)]);
         if(prior.length)throw Error('El formulario ya está registrado en otro modo.');
       }
-      if(['salary','loan_repay'].includes(command.type)){
+      if(takesSalary(command)||command.type==='loan_repay'){
         const all=await c.query('SELECT data FROM operations ORDER BY created_at,id');
         for(const r of all.rows)if(!rows.some(x=>x.data.id===r.data.id))rows.push(r);
       }
@@ -171,7 +172,7 @@ export class Store {
         for(const r of relevant.rows)if(!rows.some(x=>x.data.id===r.data.id))rows.push(r);
       }
       // La misma traba de workspace serializa salarios de caja y registros de presupuesto.
-      const budgetSalaryMicros=command.type==='salary'?await budgetSalaryIn(c,state.financeBaseline?.date):0n;
+      const budgetSalaryMicros=takesSalary(command)?await budgetSalaryIn(c,state.financeBaseline?.date):0n;
       const result=applyOperation({...state,operations:rows.map(r=>r.data)},command,{id:randomUUID(),idempotencyKey:key,date:new Date().toISOString(),businessDate:today(),userId:actor?.id,userName:actor?.name,budgetSalaryMicros});
       if(result.duplicate)return {duplicate:true,id:result.operation.id};
       state.inventory=result.state.inventory||state.inventory||[];state.loans=result.state.loans||state.loans||[];state.financeBaseline=result.state.financeBaseline||state.financeBaseline||null;state.accounts=result.state.accounts||state.accounts||[];state.wallets=result.state.wallets;state.providers=result.state.providers;state.clients=result.state.clients||state.clients||[];
@@ -388,7 +389,7 @@ export class MemoryStore {
   async readShopShowcase(){return structuredClone({listings:this.state.shop?.listings,offers:this.state.offers,providers:this.state.providers});}
   async readTecnoLocalReader(source='tecno'){return structuredClone(this.state[source==='tiendastream'?'tiendaLocalReader':'tecnoLocalReader']||null);}
   async change(action,revision,fn,actor=null){const run=this.tail.then(async()=>{const next=structuredClone(this.state);if(revision!=null&&revision!==next.revision)throw Error('Los datos cambiaron.');const result=await fn(next);if(result?.duplicate)return result;next.revision++;this.state=next;return result||{ok:true};});this.tail=run.catch(()=>{});return run;}
-  async operation(command,key,actor=null){return this.change('operation',null,s=>{if(command.type==='budget_expense'&&this.budgetWithdrawals.has(key.slice(BUDGET_EXPENSE_KEY_PREFIX.length)))throw Error('El formulario ya está registrado en otro modo.');const r=applyOperation(s,command,{id:randomUUID(),idempotencyKey:key,date:new Date().toISOString(),businessDate:today(),userId:actor?.id,userName:actor?.name,budgetSalaryMicros:command.type==='salary'?this.budgetSalaryMicros(s.financeBaseline?.date):0n});s.inventory=r.state.inventory||s.inventory||[];s.loans=r.state.loans||s.loans||[];s.financeBaseline=r.state.financeBaseline||s.financeBaseline||null;s.accounts=r.state.accounts||s.accounts||[];s.wallets=r.state.wallets;s.providers=r.state.providers;s.clients=r.state.clients||s.clients||[];s.operations=r.state.operations;return {ok:true,duplicate:r.duplicate,id:r.operation.id};},actor);}
+  async operation(command,key,actor=null){return this.change('operation',null,s=>{if(command.type==='budget_expense'&&this.budgetWithdrawals.has(key.slice(BUDGET_EXPENSE_KEY_PREFIX.length)))throw Error('El formulario ya está registrado en otro modo.');const r=applyOperation(s,command,{id:randomUUID(),idempotencyKey:key,date:new Date().toISOString(),businessDate:today(),userId:actor?.id,userName:actor?.name,budgetSalaryMicros:takesSalary(command)?this.budgetSalaryMicros(s.financeBaseline?.date):0n});s.inventory=r.state.inventory||s.inventory||[];s.loans=r.state.loans||s.loans||[];s.financeBaseline=r.state.financeBaseline||s.financeBaseline||null;s.accounts=r.state.accounts||s.accounts||[];s.wallets=r.state.wallets;s.providers=r.state.providers;s.clients=r.state.clients||s.clients||[];s.operations=r.state.operations;return {ok:true,duplicate:r.duplicate,id:r.operation.id};},actor);}
   async completeSalePrice(id,price,actor){return this.change('sale:complete-price',null,s=>{
     if(s.operations.some(o=>o.reverses===id))throw Error('Esta venta está anulada.');
     const i=s.operations.findIndex(o=>o.id===id),result=completeHistoricalSalePrice(s.operations[i],price,new Date().toISOString());
