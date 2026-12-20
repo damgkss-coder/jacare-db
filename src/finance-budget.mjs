@@ -17,9 +17,6 @@ function entryInput(body,today){
     bad('Datos del retiro no válidos.');
   if(typeof body.id!=='string'||!uuid.test(body.id))bad('No se pudo identificar el formulario. Vuelve a abrirlo.');
   if(!categories.includes(body.category))bad('Selecciona un rubro del presupuesto.');
-  const walletFields=['walletId','walletCurrency','walletAmount'];
-  const linked=walletFields.some(k=>Object.hasOwn(body,k));
-  if(!linked&&body.category==='expansion')bad('Selecciona la cuenta de salida para registrar un gasto de expansión.');
   const amount=(typeof body.amountBs==='string'||typeof body.amountBs==='number')&&/^(0|[1-9][0-9]{0,6})(?:[.,]([0-9]{1,2}))?$/.exec(String(body.amountBs).trim());
   const amountCents=amount&&Number(amount[1])*100+Number((amount[2]||'').padEnd(2,'0'));
   if(!amountCents||amountCents<1)bad('Indica un importe positivo en Bs con hasta dos decimales.');
@@ -31,7 +28,6 @@ function entryInput(body,today){
   const purpose=typeof body.purpose==='string'?body.purpose.trim():'';
   if(!purpose||purpose.length>200||/[\p{Cc}\p{Cf}]/u.test(purpose))bad('Escribe el motivo del retiro (hasta 200 caracteres).');
   const input={id:body.id.toLowerCase(),category:body.category,amountCents,date:body.date,purpose};
-  if(!linked)return input;
   if(typeof body.walletId!=='string'||body.walletId.length>100||!body.walletId||!['BOB','USDT'].includes(body.walletCurrency))bad('Selecciona una cuenta de salida en Bs o USDT.');
   const cash=typeof body.walletAmount==='string'||typeof body.walletAmount==='number'?String(body.walletAmount).trim().replace(',','.') : '';
   if(!/^(0|[1-9][0-9]{0,6})(?:\.[0-9]{1,6})?$/.test(cash)||units(cash)<=0n)bad('Indica un importe positivo en la moneda de la cuenta.');
@@ -89,20 +85,16 @@ export async function financeBudgetApi({store,actor,method,body,send,today}){
     if(method==='GET')return send(200,financeBudgetView(await store.readFinanceBudget()));
     if(method==='POST'){
       const input=entryInput(await body(),today());
-      if(input.walletId){
-        const key=BUDGET_EXPENSE_KEY_PREFIX+input.id;
-        try{
-          const saved=await store.operation({type:'budget_expense',walletId:input.walletId,walletCurrency:input.walletCurrency,
-            walletAmount:input.walletAmount,budgetAmountBOB:decimal(BigInt(input.amountCents)*10_000n),budgetCategory:input.category,budgetDate:input.date,note:input.purpose},key,actor);
-          return send(200,{operationId:saved.id,source:'linked'});
-        }catch(e){
-          if(e.message==='La clave ya corresponde a otra operación.'||e.message==='El formulario ya está registrado en otro modo.')throw new BudgetError(409,'Ese formulario ya corresponde a otro gasto. Actualiza la lista.');
-          if(/^(Método de capital no disponible|Selecciona una cuenta líquida|La moneda de la cuenta cambió|Saldo insuficiente|Inicia primero la asesoría|Liquida primero las deudas pendientes|El retiro supera el sueldo)/.test(e.message))bad(e.message);
-          throw e;
-        }
+      const key=BUDGET_EXPENSE_KEY_PREFIX+input.id;
+      try{
+        const saved=await store.operation({type:'budget_expense',walletId:input.walletId,walletCurrency:input.walletCurrency,
+          walletAmount:input.walletAmount,budgetAmountBOB:decimal(BigInt(input.amountCents)*10_000n),budgetCategory:input.category,budgetDate:input.date,note:input.purpose},key,actor);
+        return send(200,{operationId:saved.id,source:'linked'});
+      }catch(e){
+        if(e.message==='La clave ya corresponde a otra operación.'||e.message==='El formulario ya está registrado en otro modo.')throw new BudgetError(409,'Ese formulario ya corresponde a otro gasto. Actualiza la lista.');
+        if(/^(Método de capital no disponible|Selecciona una cuenta líquida|La moneda de la cuenta cambió|Saldo insuficiente|Inicia primero la asesoría|Liquida primero las deudas pendientes|El retiro supera el sueldo)/.test(e.message))bad(e.message);
+        throw e;
       }
-      const saved=await store.createBudgetWithdrawal(input,actor);
-      return send(200,{withdrawal:budgetEntryView(saved)});
     }
     return send(405,{error:'Método no permitido.'});
   }catch(e){
