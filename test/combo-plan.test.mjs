@@ -70,3 +70,16 @@ test('Ruta Central de plantillas autenticada: solo administrador y sin asientos 
     assert.equal((await fetch(base+'/combo-plan.js')).status,200);
   }finally{await new Promise(resolve=>app.close(resolve));}
 });
+
+test('Conserva datos por servicio y sigue admitiendo plantillas antiguas',()=>{
+  const state={providers:[{id:'proveedor-prueba'},{id:'archivado',archived:true}]},old=plan();
+  const basic=persistComboPlan(state,old).plan;
+  assert.equal(basic.items[0].providerId,undefined);
+  const enriched={...basic,items:[{...basic.items[0],providerId:'proveedor-prueba',duration:'30 días',accountType:'Perfil'},...basic.items.slice(1)]};
+  const result=persistComboPlan(state,enriched).plan;
+  assert.deepEqual(result.items[0],{name:items[0].name,cost:'25.00',standalone:'35.00',providerId:'proveedor-prueba',duration:'30 días',accountType:'Perfil'});
+  assert.equal(persistComboPlan(state,enriched).duplicate,true);
+  const invalid={...result,items:[{...result.items[0],providerId:'archivado'},...result.items.slice(1)]};
+  assert.throws(()=>persistComboPlan(state,invalid),/no está disponible/);
+  assert.doesNotThrow(()=>validateRestoredComboPlans([result]));
+});

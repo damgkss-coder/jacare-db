@@ -15,6 +15,7 @@ function amount(value,field,optional=false){
   if(n===null)throw Error('Ingresa '+field+' en Bs, con hasta dos decimales.');
   return (n/100).toFixed(2);
 }
+const optionalLabel=(value,max,message)=>value===undefined||value===''?'':label(value,max,message);
 function normalize(body){
   if(!validKeys(body,['id','version','name','duration','items','finalPrice','targetProfit'])||typeof body.id!=='string'||!uuid.test(body.id)||
     !Number.isSafeInteger(body.version)||body.version<0)throw Error('Plantilla inválida. Recarga el generador.');
@@ -23,8 +24,13 @@ function normalize(body){
   const duration=label(body.duration,40,'Indica la duración (máximo 40 caracteres).');
   if(!Array.isArray(body.items)||body.items.length<2||body.items.length>10)throw Error('Incluye entre 2 y 10 servicios.');
   const items=body.items.map(row=>{
-    if(!validKeys(row,['name','cost','standalone']))throw Error('La plantilla solo admite nombre y precios por servicio.');
-    return {name:label(row.name,120,'Indica el nombre de cada servicio.'),cost:amount(row.cost,'el costo'),standalone:amount(row.standalone,'la venta por separado')};
+    if(!validKeys(row,['name','providerId','duration','accountType','cost','standalone']))throw Error('La plantilla solo admite los campos definidos por servicio.');
+    const providerId=optionalLabel(row.providerId,150,'Proveedor de plantilla inválido.');
+    const duration=optionalLabel(row.duration,40,'Duración del servicio inválida (máx. 40 caracteres).');
+    const accountType=optionalLabel(row.accountType,55,'Tipo de cuenta inválido (máx. 55 caracteres).');
+    return {name:label(row.name,120,'Indica el nombre de cada servicio.'),
+      ...(providerId?{providerId}:{}),...(duration?{duration}:{}),...(accountType?{accountType}:{}),
+      cost:amount(row.cost,'el costo'),standalone:amount(row.standalone,'la venta por separado')};
   });
   const finalPrice=amount(body.finalPrice,'el precio del combo');
   if(comboCents(finalPrice)===0)throw Error('El precio del combo debe ser mayor a cero.');
@@ -53,6 +59,11 @@ export function persistComboPlan(state,body){
   }else{
     if(version!==0)throw Error('Este combo ya no existe. Abre el generador de nuevo.');
     if(plans.length>=limit)throw Error('Se alcanzó el límite de 75 combos guardados.');
+  }
+  for(const item of content.items){
+    if(item.providerId&&!(state.providers||[]).some(p=>p.id===item.providerId&&!p.archived)&&
+      !existing?.items.some(previous=>previous.providerId===item.providerId))
+      throw Error('El proveedor de la plantilla no está disponible.');
   }
   const plan={...content,version:version+1};
   state.comboPlans=existing?plans.map(x=>x.id===plan.id?plan:x):[...plans,plan];

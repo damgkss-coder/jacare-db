@@ -1,3 +1,4 @@
+import { normalizeRenewability } from './renewability.mjs';
 import {createCipheriv,createDecipheriv,createHash,randomBytes,randomUUID} from 'node:crypto';
 import {units,decimal} from './ledger.mjs';
 const text=(v,max=300)=>{if(typeof v!=='string'||v.length>max)throw Error('Texto de cuenta inválido o demasiado largo.');return v.trim();};
@@ -39,6 +40,7 @@ export function saveAccount(state,b,secret,actor=null){
  if(!product)throw Error('Indica el producto.');
  if(phone&&!/^\+[1-9]\d{6,14}$/.test(phone))throw Error('Escribe WhatsApp con código de país.');
  if(!date(b.purchasedAt)||(b.expiresAt&&(!date(b.expiresAt)||b.expiresAt<b.purchasedAt)))throw Error('Las fechas de compra y vencimiento deben ser coherentes.');
+ const renewability=normalizeRenewability(b.renewability??a.renewability);
  const shared=a.comboCostBasis==='total_bob';
  if(shared&&['cost','costBOB','currency','rate'].some(key=>Object.hasOwn(b,key)))throw Error('El costo se guardó para el combo completo, sin desglose por cuenta.');
  const cost=shared?null:units(b.cost),rate=units(shared?a.rate:b.rate),currency=shared?'BOB':b.currency;
@@ -52,7 +54,7 @@ export function saveAccount(state,b,secret,actor=null){
  const pin=b.clearPin===true?'':b.pin||old.pin;
  const keepValuation=!shared&&a.saleId&&a.costBOB!=null&&units(a.cost)===cost&&units(a.rate)===rate&&a.currency===b.currency;
  const costBOB=shared?null:keepValuation?a.costBOB:currency==='BOB'?decimal(cost):currency==='USDT'?decimal((cost*rate+500000n)/1000000n):a.costBOB;
- Object.assign(a,{product,username,client:{name,phone},purchasedAt:b.purchasedAt,expiresAt:b.expiresAt||'',cost:shared?null:decimal(cost),currency,rate:decimal(rate),costBOB,accountType:text(b.accountType||'Individual',150),updatedAt:new Date().toISOString(),hasPassword:!!password,hasPin:!!pin,...supplier});
+ Object.assign(a,{product,username,client:{name,phone},purchasedAt:b.purchasedAt,expiresAt:b.expiresAt||'',renewability,cost:shared?null:decimal(cost),currency,rate:decimal(rate),costBOB,accountType:text(b.accountType||'Individual',150),updatedAt:new Date().toISOString(),hasPassword:!!password,hasPin:!!pin,...supplier});
  a.sealed=seal({password,pin},secret,a.id);
  if(!state.accounts.some(x=>x.id===a.id))state.accounts.push(a);
  return {ok:true,id:a.id};
@@ -63,6 +65,7 @@ export function validateAccounts(state){
  const ids=new Set(),sales=new Set();
  for(const a of state.accounts){
   if(typeof a.id!=='string'||ids.has(a.id)||!date(a.purchasedAt)||(a.expiresAt&&(!date(a.expiresAt)||a.expiresAt<a.purchasedAt))||!['BOB','USDT','CREDIT'].includes(a.currency))throw Error('Ficha de cuenta inválida.');
+  normalizeRenewability(a.renewability);
   ids.add(a.id);if(a.saleId){
    if(a.comboItem!==undefined&&(!Number.isInteger(a.comboItem)||a.comboItem<1||a.comboItem>10||!text(a.comboName,300)||!date(a.comboDate)))throw Error('Ficha de combo inválida.');
    const link=JSON.stringify([a.saleId,a.comboItem??null]);if(sales.has(link))throw Error('Venta vinculada duplicada.');sales.add(link);

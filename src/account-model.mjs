@@ -27,7 +27,7 @@ export function addSaleAccount(state,op){
   providerName:(state.providers||[]).find(p=>p.id===op.providerId)?.name||'',
   purchasedAt:op.saleDate||op.date.slice(0,10),expiresAt:op.expiresAt||'',
   cost:op.cost,currency,rate:op.rate,costBOB:op.costBOB||(currency==='BOB'?op.cost:(Number(op.costUSDT)*Number(op.rate)).toFixed(6)),
-  accountType:op.inventoryId?'Perfil '+op.slotNumber:op.serviceType||'Por completar',archived:false,historical:!!op.historical,createdAt:op.recordedAt||op.date,...(op.userId?{ownerId:op.userId}:{})
+  accountType:op.inventoryId?'Perfil '+op.slotNumber:op.serviceType||'Por completar',renewability:op.renewability??'unknown',archived:false,historical:!!op.historical,createdAt:op.recordedAt||op.date,...(op.userId?{ownerId:op.userId}:{})
  });
 }
 export function syncSaleAccounts(state,operations){
