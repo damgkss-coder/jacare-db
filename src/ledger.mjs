@@ -1,3 +1,4 @@
+import { normalizeRenewability } from './renewability.mjs';
 import {purchaseInventory,prepareProfileSale,inventoryTotal} from './inventory.mjs';
 import {financialReport} from './finance.mjs';
 import {addSaleAccount} from './account-model.mjs';
@@ -149,6 +150,7 @@ export function applyOperation(original, command, meta) {
     op.client = { name: text(command.client?.name, 'Nombre del cliente'), phone: String(command.client?.phone ?? '').trim() };
     if (op.client.phone && !/^\+[1-9]\d{6,14}$/.test(op.client.phone)) throw Error('Usa un teléfono internacional con + y prefijo.');
     op.serviceType=String(command.serviceType||'').slice(0,100);op.product = text(command.product, 'Producto'); op.providerId = p.id;
+    if(command.renewability!==undefined)op.renewability=normalizeRenewability(command.renewability);
     op.expiresAt = command.expiresAt || null;
     if (op.expiresAt && (!/^\d{4}-\d{2}-\d{2}$/.test(op.expiresAt) || !Number.isFinite(Date.parse(op.expiresAt + 'T12:00:00Z')) || new Date(op.expiresAt+'T12:00:00Z').toISOString().slice(0,10)!==op.expiresAt || op.expiresAt < saleDate)) throw Error('Vencimiento inválido.');
     const costUSD = historical||profile?valueUSDT(source,cost,rate):debit(source, cost, rate);
