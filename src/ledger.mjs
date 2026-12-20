@@ -66,7 +66,7 @@ export function applyOperation(original, command, meta) {
     if (previous.fingerprint !== fingerprint) throw Error('La clave ya corresponde a otra operación.');
     return { state: original, operation: previous, duplicate: true };
   }
-  const state = structuredClone(original), rate = positive(command.rate);
+  const state = structuredClone(original), rate = positive(command.type==='budget_expense'?original.settings.rate:command.rate);
   const op = { id: text(meta.id, 'Identificador'), date: meta.date, idempotencyKey: key,
     fingerprint, type: command.type, rate: decimal(rate), entries: [], profitUSDT: '0.000000', ...(meta.userId ? { userId: meta.userId, userName: String(meta.userName || '').slice(0, 100) } : {}) };
   function entry(w, delta, basis) { op.entries.push({ walletId: w.id, currency: w.currency, delta: decimal(delta), valueUSDT: decimal(basis) }); }
@@ -311,6 +311,16 @@ export function applyOperation(original, command, meta) {
     op.profitUSDT = decimal(receivedUSD - sentUSD - feeUSD);
     op.sent=decimal(sent);op.received=decimal(received);op.fee=decimal(fee);
     op.commissionNote=String(command.commissionNote||'').slice(0,500);
+  } else if(command.type==='budget_expense'){
+    const w=wallet(state,command.walletId),amount=positive(command.walletAmount);
+    if(w.providerId||w.id==='loan-petty'||!['BOB','USDT'].includes(w.currency))throw Error('Selecciona una cuenta líquida del negocio, no un saldo de distribuidor ni caja chica.');
+    if(w.currency!==command.walletCurrency)throw Error('La moneda de la cuenta cambió. Actualiza el formulario.');
+    const basis=debit(w,amount,rate),budgetBOB=positive(command.budgetAmountBOB);
+    entry(w,-amount,-basis);
+    if(w.currency==='USDT')op.rate=decimal(divide(budgetBOB*SCALE,amount));
+    Object.assign(op,{note:text(command.note,'Motivo'),budgetCategory:command.budgetCategory,budgetDate:command.budgetDate,
+      budgetAmountBOB:decimal(budgetBOB),budgetWalletName:w.name,budgetWalletCurrency:w.currency,budgetWalletAmount:decimal(amount)});
+    // Reduce el fondo y registra una salida real. No altera otra vez la ganancia base de las ventas.
   } else if (['deposit', 'withdrawal'].includes(command.type)) {
     const w = wallet(state, command.walletId), amount = positive(command.amount);
     if(w.id==='loan-petty')throw Error('Usa Registrar préstamo, Prestar capital o Devolver capital para la caja chica.');

@@ -13,7 +13,7 @@ import { createAuth } from './auth.mjs';
 import { Store, today } from './store.mjs';
 import { configure,label } from './config.mjs';
 import { importOffers,MAX_BULK_OFFERS } from './offer-import.mjs';
-import { FINANCE_BUDGET_PATH,financeBudgetApi } from './finance-budget.mjs';
+import { BUDGET_EXPENSE_KEY_PREFIX,FINANCE_BUDGET_PATH,financeBudgetApi } from './finance-budget.mjs';
 import { report,csv,userSummaries } from './analytics.mjs';
 import { ADMIN_ID,publicUser,normalizeUsername,checkPassword,hashPassword,verifyPassword } from './users.mjs';
 import { isAdmin,scopeState,canSeeAccount,operationsOf } from './scope.mjs';
@@ -452,7 +452,9 @@ export function makeServer(store,config){
       if(p==='/api/operation'&&mutation){
         if(!admin)return send(403,{error:'Usá Mis ventas para registrar sin mover saldos.'});
         const b=await body();
-        return send(200,await store.operation(b.command,label(b.key,100),me));
+        const key=label(b.key,100);
+        if(b.command?.type==='budget_expense'||key.startsWith(BUDGET_EXPENSE_KEY_PREFIX))return send(400,{error:'Registra el gasto desde Asesoría financiera.'});
+        return send(200,await store.operation(b.command,key,me));
       }
       if(p==='/api/sales/complete-price'&&mutation){
         const b=await body();

@@ -1,8 +1,9 @@
 import {financialReport} from './finance.mjs';
-import {units} from './ledger.mjs';
+import {decimal,units} from './ledger.mjs';
 
 export const FINANCE_BUDGET_PATH='/api/finance-budget';
-const categories=['salary','guarantees','marketing'];
+const categories=['salary','expansion','guarantees','marketing'];
+export const BUDGET_EXPENSE_KEY_PREFIX='finance-budget-wallet:';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const businessDay=new Intl.DateTimeFormat('en-CA',{timeZone:'America/La_Paz',year:'numeric',month:'2-digit',day:'2-digit'});
 const toBs=micros=>Number(micros)/1_000_000;
@@ -12,10 +13,14 @@ class BudgetError extends Error {
 const bad=m=>{throw new BudgetError(400,m);};
 
 function entryInput(body,today){
-  if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['id','category','amountBs','date','purpose'].includes(k)))
+  if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['id','category','amountBs','date','purpose','walletId','walletCurrency','walletAmount'].includes(k)))
     bad('Datos del retiro no válidos.');
   if(typeof body.id!=='string'||!uuid.test(body.id))bad('No se pudo identificar el formulario. Vuelve a abrirlo.');
-  if(!categories.includes(body.category))bad('Selecciona Sueldo, Garantías o Marketing.');
+  if(!categories.includes(body.category))bad('Selecciona un rubro del presupuesto.');
+  const walletFields=['walletId','walletCurrency','walletAmount'];
+  const linked=walletFields.some(k=>Object.hasOwn(body,k));
+  if(!linked&&body.category==='expansion')bad('Selecciona la cuenta de salida para registrar un gasto de expansión.');
+  if(linked&&body.category==='salary')bad('Usa Retiro desde billetera para el sueldo, con sus controles de saldo y deuda.');
   const amount=(typeof body.amountBs==='string'||typeof body.amountBs==='number')&&/^(0|[1-9][0-9]{0,6})(?:[.,]([0-9]{1,2}))?$/.exec(String(body.amountBs).trim());
   const amountCents=amount&&Number(amount[1])*100+Number((amount[2]||'').padEnd(2,'0'));
   if(!amountCents||amountCents<1)bad('Indica un importe positivo en Bs con hasta dos decimales.');
@@ -26,7 +31,13 @@ function entryInput(body,today){
     bad('La fecha del retiro debe ser válida y no posterior a hoy.');
   const purpose=typeof body.purpose==='string'?body.purpose.trim():'';
   if(!purpose||purpose.length>200||/[\p{Cc}\p{Cf}]/u.test(purpose))bad('Escribe el motivo del retiro (hasta 200 caracteres).');
-  return {id:body.id.toLowerCase(),category:body.category,amountCents,date:body.date,purpose};
+  const input={id:body.id.toLowerCase(),category:body.category,amountCents,date:body.date,purpose};
+  if(!linked)return input;
+  if(typeof body.walletId!=='string'||body.walletId.length>100||!body.walletId||!['BOB','USDT'].includes(body.walletCurrency))bad('Selecciona una cuenta de salida en Bs o USDT.');
+  const cash=typeof body.walletAmount==='string'||typeof body.walletAmount==='number'?String(body.walletAmount).trim().replace(',','.') : '';
+  if(!/^(0|[1-9][0-9]{0,6})(?:\.[0-9]{1,6})?$/.test(cash)||units(cash)<=0n)bad('Indica un importe positivo en la moneda de la cuenta.');
+  if(body.walletCurrency==='BOB'&&units(cash)!==BigInt(amountCents)*10_000n)bad('Si pagaste en Bs, el importe del gasto debe coincidir con la salida de la cuenta.');
+  return {...input,walletId:body.walletId,walletCurrency:body.walletCurrency,walletAmount:decimal(units(cash))};
 }
 
 export function repeatBudgetWithdrawal(saved,input){
@@ -40,18 +51,26 @@ function budgetEntryView(entry,countsTowardBudget){
 }
 export function budgetEntryInPeriod(entry,since){
   if(!since)return true;
-  return new Date(entry.createdAt).getTime()>=new Date(since).getTime();
+  return new Date(entry.createdAt||entry.recordedAt||entry.date).getTime()>=new Date(since).getTime();
 }
 
 export function financeBudgetView({state,operations,withdrawals}){
   const since=state.financeBaseline?.date;
   const spent=Object.fromEntries(categories.map(k=>[k,0n]));
   for(const entry of withdrawals)if(budgetEntryInPeriod(entry,since))spent[entry.category]+=BigInt(entry.amountCents)*10_000n;
+  const undone=new Set(operations.filter(o=>o.reverses).map(o=>o.reverses));
+  const linkedRows=operations.filter(o=>o.type==='budget_expense'&&categories.includes(o.budgetCategory)).map(o=>({
+    id:o.id,category:o.budgetCategory,amountBs:toBs(units(o.budgetAmountBOB)),date:o.budgetDate,purpose:o.note,source:'linked',
+    walletName:o.budgetWalletName,walletCurrency:o.budgetWalletCurrency,walletAmount:o.budgetWalletAmount,
+    countsTowardBudget:budgetEntryInPeriod(o,since)&&!undone.has(o.id),reversed:undone.has(o.id),
+  }));
+  const linked=Object.fromEntries(categories.map(k=>[k,0n]));
+  for(const o of operations)if(o.type==='budget_expense'&&categories.includes(o.budgetCategory)&&!undone.has(o.id)&&budgetEntryInPeriod(o,since))linked[o.budgetCategory]+=units(o.budgetAmountBOB);
   const finance=financialReport(state,operations,spent.salary);
-  const allocations={salary:finance.projectedSalaryBOB,guarantees:finance.projectedWarrantyBOB,marketing:finance.projectedMarketingBOB};
+  const allocations={salary:finance.projectedSalaryBOB,expansion:finance.projectedExpansionBOB,guarantees:finance.projectedWarrantyBOB,marketing:finance.projectedMarketingBOB};
   const cashSalary=units(finance.salaryWithdrawnBOB);
   const budget=Object.fromEntries(categories.map(category=>{
-    const allocated=units(allocations[category]),cash=category==='salary'?cashSalary:0n;
+    const allocated=units(allocations[category]),cash=category==='salary'?cashSalary:linked[category];
     const manual=spent[category],total=cash+manual;
     return [category,{allocatedBs:toBs(allocated),withdrawnBs:toBs(total),availableBs:toBs(allocated-total),
       cashWithdrawnBs:toBs(cash),manualWithdrawnBs:toBs(manual)}];
@@ -61,7 +80,7 @@ export function financeBudgetView({state,operations,withdrawals}){
       purpose:o.note||'Retiro de caja registrado en Capital',source:'cash',
       countsTowardBudget:budgetEntryInPeriod({createdAt:o.recordedAt||o.date},since)}));
   return {budget,salaryCashAvailableBs:toBs(units(finance.salaryAvailableBOB)),
-    withdrawals:[...withdrawals.map(entry=>budgetEntryView(entry,budgetEntryInPeriod(entry,since))),...cashRows]
+    withdrawals:[...withdrawals.map(entry=>budgetEntryView(entry,budgetEntryInPeriod(entry,since))),...cashRows,...linkedRows]
       .sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id))};
 }
 
@@ -71,6 +90,18 @@ export async function financeBudgetApi({store,actor,method,body,send,today}){
     if(method==='GET')return send(200,financeBudgetView(await store.readFinanceBudget()));
     if(method==='POST'){
       const input=entryInput(await body(),today());
+      if(input.walletId){
+        const key=BUDGET_EXPENSE_KEY_PREFIX+input.id;
+        try{
+          const saved=await store.operation({type:'budget_expense',walletId:input.walletId,walletCurrency:input.walletCurrency,
+            walletAmount:input.walletAmount,budgetAmountBOB:decimal(BigInt(input.amountCents)*10_000n),budgetCategory:input.category,budgetDate:input.date,note:input.purpose},key,actor);
+          return send(200,{operationId:saved.id,source:'linked'});
+        }catch(e){
+          if(e.message==='La clave ya corresponde a otra operación.'||e.message==='El formulario ya está registrado en otro modo.')throw new BudgetError(409,'Ese formulario ya corresponde a otro gasto. Actualiza la lista.');
+          if(/^(Método de capital no disponible|Selecciona una cuenta líquida|La moneda de la cuenta cambió|Saldo insuficiente)/.test(e.message))bad(e.message);
+          throw e;
+        }
+      }
       const saved=await store.createBudgetWithdrawal(input,actor);
       return send(200,{withdrawal:budgetEntryView(saved)});
     }
