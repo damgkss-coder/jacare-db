@@ -24,24 +24,27 @@ async function financeUi(){
     salary:{allocatedBs:183.80,withdrawnBs:25,availableBs:158.80},
     guarantees:{allocatedBs:91.9,withdrawnBs:0,availableBs:91.9},
     marketing:{allocatedBs:45.95,withdrawnBs:50,availableBs:-4.05}},
-    withdrawals:[{id:'proof',category:'salary',amountBs:25,date:'2026-12-16',purpose:'Motivo <demo>',source:'budget'}]};render()`,context);
+    withdrawals:[{id:'new',category:'expansion',amountBs:187.68,date:'2026-12-20',purpose:'Alta de panel',source:'linked',walletName:'Binance',walletAmount:'16.000000',walletCurrency:'USDT'},{id:'proof',category:'salary',amountBs:25,date:'2026-12-16',purpose:'Motivo <demo>',source:'budget'}]};render()`,context);
   return {document,context};
 }
-test('Asesoría: retiro de Bs25 deja Bs158,80 del sueldo previsto, y expansión sigue reservada',async()=>{
+test('Asesoría: retiro de Bs25 deja Bs158,80 del sueldo previsto, y reinversión habilita registrar un gasto',async()=>{
   const {document,context}=await financeUi();
   const root=document.querySelector('#finance-budget-content');
   assert.match(root.textContent,/Sueldo previsto.*183,80 Bs.*25,00 Bs.*158,80 Bs/s);
   assert.match(root.textContent,/Marketing previsto.*-4,05 Bs/s);
-  assert.match(root.textContent,/Expansión prevista.*137,85 Bs.*Reserva para reinversión/s);
-  assert.equal(root.querySelectorAll('[data-action="budget-new"]').length,3);
+  assert.match(root.textContent,/Reinversión del negocio.*137,85 Bs/s);
+  assert.equal(root.querySelectorAll('[data-action="budget-new"]').length,4);
   assert.equal(root.querySelector('demo'),null);
   assert.match(root.textContent,/Motivo <demo>/);
+  assert.match(root.textContent,/187,68 BsBinance · 16 USDT/);
   vm.runInContext("budgetForm('salary')",context);
   const form=document.querySelector('#finance-budget-form');
   assert.equal(form.dataset.category,'salary');
   for(const name of ['date','amountBs','purpose'])assert.ok(form.querySelector('[name="'+name+'"]'));
-  assert.equal(form.querySelector('[name="walletId"]'),null);
-  assert.match(form.textContent,/No mueve dinero/);
+  assert.equal(form.querySelector('[name="budgetWallet"]').value,'');
+  assert.match(form.textContent,/sueldo confirmado disponible/);
+  assert.ok(form.querySelector('[name="budgetWallet"] [value="bank"]'));
+  assert.ok(form.querySelector('[name="budgetWallet"] [value="binance"]'));
 });
 
 test('Comprar USDT separa banca móvil y Binance, y calcula la tasa de lo pagado',async()=>{
@@ -93,4 +96,29 @@ test('Historial separa costo confirmado de recarga BOB de transferencia entre US
   assert.match(result,/Tecno<\/td><td>30,00 USDT<\/td><td>363,00 Bs<\/td><td>12,10 Bs\/USDT/);
   assert.match(result,/Sky<\/td><td>4,00 USDT<\/td><td>4,00 USDT<\/td><td>—/);
   assert.doesNotMatch(result,/10,00 Bs\/USDT/);
+});
+
+test('Reinversión muestra salida de Binance y referencia en Bs sin escoger una cuenta por defecto',async()=>{
+  const {document,context}=await financeUi();
+  vm.runInContext(`state.wallets=[{id:'bank',name:'Banco',currency:'BOB'},{id:'binance',name:'Binance',currency:'USDT'},
+    {id:'tecno',name:'Tecno',currency:'USDT',providerId:'tech'}];budgetForm('expansion')`,context);
+  const form=document.querySelector('#finance-budget-form');
+  const payFrom=form.querySelector('[name="budgetWallet"]');
+  const native=form.querySelector('[name="walletAmount"]');
+  assert.equal(payFrom.value,'');
+  assert.ok(native.disabled);
+  assert.equal(payFrom.querySelector('[value="tecno"]'),null);
+  payFrom.value='binance';native.value='16';form.querySelector('[name="amountBs"]').value='187.68';
+  vm.runInContext('budgetPreview($("#finance-budget-form"))',context);
+  assert.ok(native.required);
+  assert.match(form.querySelector('[data-budget-preview]').textContent,/16 USDT de Binance · 187,68 Bs al presupuesto · 11,73 Bs\/USDT/);
+  payFrom.value='bank';
+  vm.runInContext('budgetPreview($("#finance-budget-form"))',context);
+  assert.ok(native.disabled);
+  assert.match(form.querySelector('[data-budget-preview]').textContent,/se descuenta de Banco y del rubro/);
+  for(const category of ['salary','guarantees','marketing']){
+    document.querySelector('#modal').close();
+    vm.runInContext('budgetForm('+JSON.stringify(category)+')',context);
+    for(const id of ['bank','binance'])assert.ok(document.querySelector('[name="budgetWallet"] [value='+id+']'));
+  }
 });

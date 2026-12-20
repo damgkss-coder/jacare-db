@@ -142,3 +142,68 @@ test('Los retiros previos al punto de partida siguen en el historial, fuera del 
     assert.equal((await admin(op,salary('cash-allowed-current-window',160))).status,200);
   }finally{await app.close();}
 });
+
+for(const storage of ['Memoria','PostgreSQL'])test(storage+': gasto de reinversión desde Binance, sobre y Capital sin dobles débitos',async()=>{
+  const db=storage==='PostgreSQL'?new PGlite():null;let store=new MemoryStore();
+  if(db){
+    await db.waitReady;
+    const query=async(sql,args)=>!args&&sql.includes('CREATE TABLE')?{rows:await db.exec(sql)}:db.query(sql,args);
+    store=new Store({query,connect:async()=>({query,release(){}})});await store.init();
+  }
+  const app=await boot(store);
+  try{
+    await seedBusiness(store);
+    await store.operation({type:'deposit',walletId:'binance',amount:'50',rate:'13',note:'Fondo ficticio'},'budget-binance-opening',actor);
+    const admin=await app.login('admin',pass),before=await store.read();
+    const initial=(await admin(path)).data;
+    const request={...manual('expansion','187.68','Acceso al panel ficticio'),walletId:'binance',walletCurrency:'USDT',walletAmount:'16'};
+    const accepted=await admin(path,request);
+    assert.equal(accepted.status,200,JSON.stringify(accepted.data));
+    assert.deepEqual((await admin(path,{...request,amountBs:'187,68',walletAmount:'16.000000'})).data,accepted.data);
+    assert.equal((await admin(path,{...request,amountBs:'170'})).status,409);
+    assert.equal((await admin(op,{key:'try-direct-budget',command:{type:'budget_expense'}})).status,400);
+    assert.equal((await admin(path,{...request,id:randomUUID(),walletCurrency:'BOB',walletAmount:'187.68'})).status,400);
+    assert.equal((await admin(path,{...request,id:randomUUID(),walletAmount:'999'})).status,400);
+    const after=await store.read();
+    assert.equal(after.wallets.find(w=>w.id==='binance').balance,'34.000000');
+    assert.equal(after.wallets.find(w=>w.id==='bank').balance,before.wallets.find(w=>w.id==='bank').balance);
+    assert.equal(after.operations.length,before.operations.length+1);
+    const view=(await admin(path)).data;
+    assert.equal(view.budget.expansion.allocatedBs,initial.budget.expansion.allocatedBs);
+    assert.equal(view.budget.expansion.withdrawnBs,187.68);
+    assert.equal(view.budget.expansion.availableBs,-49.83);
+    assert.equal(view.withdrawals.find(o=>o.id===accepted.data.operationId).walletAmount,'16.000000');
+    assert.equal((await admin('/api/report')).data.finance.profitBOB,'459.500000');
+    const revoke={key:'reverse-fictitious-budget-expense',command:{type:'reversal',targetId:accepted.data.operationId,rate:'13',note:'Corregir el registro ficticio'}};
+    assert.equal((await admin(op,revoke)).status,200);
+    assert.equal((await store.read()).wallets.find(w=>w.id==='binance').balance,'50.000000');
+    const reversed=(await admin(path)).data;
+    assert.equal(reversed.budget.expansion.withdrawnBs,0);
+    assert.equal(reversed.withdrawals.find(o=>o.id===accepted.data.operationId).reversed,true);
+    const bankExpense={...manual('marketing','10'),walletId:'bank',walletCurrency:'BOB',walletAmount:'10'};
+    assert.equal((await admin(path,{...bankExpense,walletAmount:'9'})).status,400);
+    assert.equal((await admin(path,bankExpense)).status,200);
+    assert.equal((await admin(path,{id:bankExpense.id,category:bankExpense.category,amountBs:bankExpense.amountBs,date:bankExpense.date,purpose:bankExpense.purpose})).status,409);
+    const manualExpense=manual('marketing','20');
+    assert.equal((await admin(path,manualExpense)).status,200);
+    assert.equal((await admin(path,{...manualExpense,walletId:'bank',walletCurrency:'BOB',walletAmount:'20'})).status,409);
+    assert.equal((await admin(path)).data.budget.marketing.withdrawnBs,30);
+    assert.equal((await store.read()).wallets.find(w=>w.id==='bank').balance,'790.000000');
+    const legacySalary=manual('salary','40');
+    assert.equal((await admin(path,legacySalary)).status,200);
+    const cashSalary={...manual('salary','50'),walletId:'binance',walletCurrency:'USDT',walletAmount:'4'};
+    const payroll=await admin(path,cashSalary);
+    assert.equal(payroll.status,200,JSON.stringify(payroll.data));
+    assert.equal((await admin(path,{...cashSalary,id:randomUUID(),amountBs:'100'})).status,400,'No gasta sueldo proyectado sin confirmar');
+    assert.equal((await admin(path)).data.budget.salary.withdrawnBs,90);
+    const report=(await admin('/api/report')).data.finance;
+    assert.equal(report.salaryWithdrawnBOB,'50.000000');
+    assert.equal(report.salaryAvailableBOB,'93.800000');
+    assert.equal((await store.read()).wallets.find(w=>w.id==='binance').balance,'46.000000');
+    assert.equal((await store.read()).wallets.find(w=>w.id==='bank').balance,'790.000000');
+    assert.equal((await admin(op,{key:'reverse-fictitious-wallet-salary',command:{type:'reversal',targetId:payroll.data.operationId,rate:'13',note:'Corregir retiro ficticio'}})).status,200);
+    assert.equal((await admin(path)).data.budget.salary.withdrawnBs,40);
+    assert.equal((await admin('/api/report')).data.finance.salaryAvailableBOB,'143.800000');
+    assert.equal((await store.read()).wallets.find(w=>w.id==='binance').balance,'50.000000');
+  }finally{await app.close();await db?.close();}
+});

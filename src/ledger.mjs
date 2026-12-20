@@ -49,6 +49,11 @@ function text(value, label) {
   if (typeof value !== 'string' || !value.trim() || value.length > 300) throw Error(label + ' requerido.');
   return value.trim();
 }
+function checkSalaryBudget(state,budgetBOB,manualSalary){
+  if(!state.financeBaseline)throw Error('Inicia primero la asesoría desde tus saldos actuales.');
+  if((state.loans||[]).some(l=>units(l.outstanding)>0n))throw Error('Liquida primero las deudas pendientes para liberar retiros personales.');
+  if(budgetBOB>units(financialReport(state,state.operations,manualSalary??0n).salaryAvailableBOB))throw Error('El retiro supera el sueldo reservado disponible.');
+}
 // Reintentos con la misma clave no duplican cobros. El servidor añade fecha e ID.
 export function applyOperation(original, command, meta) {
   const key = text(meta.idempotencyKey, 'Clave de operación');
@@ -66,7 +71,7 @@ export function applyOperation(original, command, meta) {
     if (previous.fingerprint !== fingerprint) throw Error('La clave ya corresponde a otra operación.');
     return { state: original, operation: previous, duplicate: true };
   }
-  const state = structuredClone(original), rate = positive(command.rate);
+  const state = structuredClone(original), rate = positive(command.type==='budget_expense'?original.settings.rate:command.rate);
   const op = { id: text(meta.id, 'Identificador'), date: meta.date, idempotencyKey: key,
     fingerprint, type: command.type, rate: decimal(rate), entries: [], profitUSDT: '0.000000', ...(meta.userId ? { userId: meta.userId, userName: String(meta.userName || '').slice(0, 100) } : {}) };
   function entry(w, delta, basis) { op.entries.push({ walletId: w.id, currency: w.currency, delta: decimal(delta), valueUSDT: decimal(basis) }); }
@@ -261,11 +266,9 @@ export function applyOperation(original, command, meta) {
       const delta=originalCost-replacement;op.profitUSDT=decimal(delta<0n?-divide(-delta*SCALE,rate):divide(delta*SCALE,rate));
     }
   } else if (command.type === 'salary') {
-    if(!state.financeBaseline)throw Error('Inicia primero la asesoría desde tus saldos actuales.');
-    const r=financialReport(state,state.operations,meta.budgetSalaryMicros??0n),w=wallet(state,command.walletId),amount=positive(command.amount);
+    const w=wallet(state,command.walletId),amount=positive(command.amount);
     if(w.currency!=='BOB'||w.providerId)throw Error('Registra el retiro personal desde tu banco en BOB.');
-    if((state.loans||[]).some(l=>units(l.outstanding)>0n))throw Error('Liquida primero las deudas pendientes para liberar retiros personales.');
-    if(amount>units(r.salaryAvailableBOB))throw Error('El retiro supera el sueldo reservado disponible.');
+    checkSalaryBudget(state,amount,meta.budgetSalaryMicros);
     const basis=debit(w,amount,rate);entry(w,-amount,-basis);op.salaryBOB=decimal(amount);op.note=text(command.note||'Retiro personal','Motivo');
   } else if (directedTransfer) {
     const source=wallet(state,command.sourceId),destination=wallet(state,command.destinationId);
@@ -311,6 +314,18 @@ export function applyOperation(original, command, meta) {
     op.profitUSDT = decimal(receivedUSD - sentUSD - feeUSD);
     op.sent=decimal(sent);op.received=decimal(received);op.fee=decimal(fee);
     op.commissionNote=String(command.commissionNote||'').slice(0,500);
+  } else if(command.type==='budget_expense'){
+    const w=wallet(state,command.walletId),amount=positive(command.walletAmount);
+    if(w.providerId||w.id==='loan-petty'||!['BOB','USDT'].includes(w.currency))throw Error('Selecciona una cuenta líquida del negocio, no un saldo de distribuidor ni caja chica.');
+    if(w.currency!==command.walletCurrency)throw Error('La moneda de la cuenta cambió. Actualiza el formulario.');
+    const budgetBOB=positive(command.budgetAmountBOB);
+    if(command.budgetCategory==='salary')checkSalaryBudget(state,budgetBOB,meta.budgetSalaryMicros);
+    const basis=debit(w,amount,rate);
+    entry(w,-amount,-basis);
+    if(w.currency==='USDT')op.rate=decimal(divide(budgetBOB*SCALE,amount));
+    Object.assign(op,{note:text(command.note,'Motivo'),budgetCategory:command.budgetCategory,budgetDate:command.budgetDate,
+      budgetAmountBOB:decimal(budgetBOB),budgetWalletName:w.name,budgetWalletCurrency:w.currency,budgetWalletAmount:decimal(amount)});
+    // Reduce el fondo y registra una salida real. No altera otra vez la ganancia base de las ventas.
   } else if (['deposit', 'withdrawal'].includes(command.type)) {
     const w = wallet(state, command.walletId), amount = positive(command.amount);
     if(w.id==='loan-petty')throw Error('Usa Registrar préstamo, Prestar capital o Devolver capital para la caja chica.');
