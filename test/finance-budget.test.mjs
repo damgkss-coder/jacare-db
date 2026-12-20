@@ -41,8 +41,13 @@ async function seedBusiness(store){
 }
 const salary=(key,amount)=>({key,command:{type:'salary',walletId:'bank',amount,rate:'13',note:'Sueldo ficticio'}});
 const manual=(category,amountBs,purpose='Retiro planificado de ejemplo')=>({id:randomUUID(),category,amountBs,purpose,date:today()});
+// Una nota sin cuenta solo entra como fixture de una versión anterior.
+function seedLegacy(store,{amountBs,...row}){
+  return store.createBudgetWithdrawal({...row,amountCents:Math.round(Number(String(amountBs).replace(',','.'))*100)},actor);
+}
 
-test('Retiros de presupuesto privados, idempotentes, sin mover caja y con saldo previsto negativo permitido',async()=>{
+
+test('Las notas antiguas se leen sin mover caja y no se pueden crear sin una cuenta',async()=>{
   const store=new MemoryStore(),app=await boot(store);
   try{
     await seedBusiness(store);
@@ -60,17 +65,19 @@ test('Retiros de presupuesto privados, idempotentes, sin mover caja y con saldo 
     assert.equal((await admin(path,input,{Origin:'https://otro.example'})).status,403);
     assert.equal((await admin(op,salary('cash-before-manual','30'))).status,200);
     const before=await store.read();
-    const [a,b]=await Promise.all([admin(path,input),admin(path,input)]);
-    assert.equal(a.status,200);assert.deepEqual(a.data,b.data);
-    assert.equal(a.data.withdrawal.source,'budget');assert.equal(a.data.withdrawal.amountBs,40);
-    assert.equal((await admin(path,{...input,amountBs:50})).status,409);
-    assert.equal((await admin(path,manual('guarantees',100,'Garantía de ejemplo'))).status,200);
-    assert.equal((await admin(path,manual('marketing','60.00','Anuncio de ejemplo'))).status,200);
+    for(const category of ['salary','expansion','guarantees','marketing']){
+      const reply=await admin(path,manual(category,'10'));
+      assert.equal(reply.status,400);
+      assert.match(reply.data.error,/Selecciona una cuenta de salida/);
+    }
+    await seedLegacy(store,input);
+    await seedLegacy(store,manual('guarantees',100,'Garantía de ejemplo'));
+    await seedLegacy(store,manual('marketing','60.00','Anuncio de ejemplo'));
     for(const invalid of [
-      manual('expansion',5),manual('marketing',0),manual('marketing','12.345'),manual('marketing',-5),
+      {...manual('marketing',0),walletAmount:'1'},{...manual('marketing','12.345'),walletAmount:'12.345'},
       {...manual('marketing',5),date:'2026-02-30'},{...manual('marketing',5),date:'2099-12-31'},
-      manual('marketing',5,'  '),{...manual('marketing',5),walletId:'bank'},
-    ])assert.equal((await admin(path,invalid)).status,400,JSON.stringify(invalid));
+      manual('marketing',5,'  '),{...manual('marketing',5),walletCurrency:'USDT'},
+    ])assert.equal((await admin(path,{walletId:'bank',walletCurrency:'BOB',walletAmount:'5',...invalid})).status,400,JSON.stringify(invalid));
     assert.deepEqual(await store.read(),before,'el presupuesto no cambia operaciones, inventario ni saldos');
 
     const tracked=(await admin(path)).data;
@@ -105,8 +112,8 @@ test('PostgreSQL conserva el registro, no duplica sueldo previamente pagado y pr
     const admin=await app.login('admin',pass);
     assert.equal((await admin(op,salary('cash-postgres-before-manual','20'))).status,200);
     const withdrawal=manual('salary','150.50','Sueldo de ejemplo');
-    const row=await admin(path,withdrawal);assert.equal(row.status,200);
-    assert.deepEqual((await admin(path,withdrawal)).data,row.data);
+    const row=await seedLegacy(store,withdrawal);
+    assert.deepEqual(await seedLegacy(store,withdrawal),row);
     assert.equal((await query('SELECT count(*)::int AS n FROM finance_budget_withdrawals')).rows[0].n,1);
     assert.equal((await query("SELECT count(*)::int AS n FROM audit WHERE action='finance-budget:withdrawal'")).rows[0].n,1);
     assert.equal((await query("SELECT count(*)::int AS n FROM operations WHERE data->>'type'='salary'")).rows[0].n,1);
@@ -127,11 +134,11 @@ test('Los retiros previos al punto de partida siguen en el historial, fuera del 
   try{
     const admin=await app.login('admin',pass);
     const previous=manual('salary',75,'Retiro de un período anterior');
-    assert.equal((await admin(path,previous)).status,200);
+    await seedLegacy(store,previous);
     await new Promise(resolve=>setTimeout(resolve,5));
     await seedBusiness(store);
     const current=manual('salary',15,'Retiro del período actual');
-    assert.equal((await admin(path,current)).status,200);
+    await seedLegacy(store,current);
     const view=(await admin(path)).data;
     assert.equal(view.withdrawals.find(x=>x.id===previous.id).countsTowardBudget,false);
     assert.equal(view.withdrawals.find(x=>x.id===current.id).countsTowardBudget,true);
@@ -164,7 +171,7 @@ for(const storage of ['Memoria','PostgreSQL'])test(storage+': gasto de reinversi
     assert.equal((await admin(op,{key:'try-direct-budget',command:{type:'budget_expense'}})).status,400);
     assert.equal((await admin(path,{...request,id:randomUUID(),walletCurrency:'BOB',walletAmount:'187.68'})).status,400);
     assert.equal((await admin(path,{...request,id:randomUUID(),walletAmount:'999'})).status,400);
-    const after=await store.read();
+    const after=(await admin('/api/state')).data;
     assert.equal(after.wallets.find(w=>w.id==='binance').balance,'34.000000');
     assert.equal(after.wallets.find(w=>w.id==='bank').balance,before.wallets.find(w=>w.id==='bank').balance);
     assert.equal(after.operations.length,before.operations.length+1);
@@ -180,20 +187,28 @@ for(const storage of ['Memoria','PostgreSQL'])test(storage+': gasto de reinversi
     const reversed=(await admin(path)).data;
     assert.equal(reversed.budget.expansion.withdrawnBs,0);
     assert.equal(reversed.withdrawals.find(o=>o.id===accepted.data.operationId).reversed,true);
+    const warranty={...manual('guarantees','10'),walletId:'bank',walletCurrency:'BOB',walletAmount:'10'};
+    const spentWarranty=await admin(path,warranty);
+    assert.equal(spentWarranty.status,200);
+    assert.equal((await admin('/api/state')).data.wallets.find(w=>w.id==='bank').balance,'790.000000');
+    assert.equal((await admin(path)).data.budget.guarantees.withdrawnBs,10);
+    assert.equal((await admin(op,{key:'reverse-fictitious-guarantee',command:{type:'reversal',targetId:spentWarranty.data.operationId,rate:'13',note:'Corregir garantía ficticia'}})).status,200);
     const bankExpense={...manual('marketing','10'),walletId:'bank',walletCurrency:'BOB',walletAmount:'10'};
     assert.equal((await admin(path,{...bankExpense,walletAmount:'9'})).status,400);
     assert.equal((await admin(path,bankExpense)).status,200);
-    assert.equal((await admin(path,{id:bankExpense.id,category:bankExpense.category,amountBs:bankExpense.amountBs,date:bankExpense.date,purpose:bankExpense.purpose})).status,409);
+    assert.equal((await admin('/api/state')).data.wallets.find(w=>w.id==='bank').balance,'790.000000');
+    assert.equal((await admin(path,{id:bankExpense.id,category:bankExpense.category,amountBs:bankExpense.amountBs,date:bankExpense.date,purpose:bankExpense.purpose})).status,400);
     const manualExpense=manual('marketing','20');
-    assert.equal((await admin(path,manualExpense)).status,200);
+    await seedLegacy(store,manualExpense);
     assert.equal((await admin(path,{...manualExpense,walletId:'bank',walletCurrency:'BOB',walletAmount:'20'})).status,409);
     assert.equal((await admin(path)).data.budget.marketing.withdrawnBs,30);
     assert.equal((await store.read()).wallets.find(w=>w.id==='bank').balance,'790.000000');
     const legacySalary=manual('salary','40');
-    assert.equal((await admin(path,legacySalary)).status,200);
+    await seedLegacy(store,legacySalary);
     const cashSalary={...manual('salary','50'),walletId:'binance',walletCurrency:'USDT',walletAmount:'4'};
     const payroll=await admin(path,cashSalary);
     assert.equal(payroll.status,200,JSON.stringify(payroll.data));
+    assert.equal((await admin('/api/state')).data.wallets.find(w=>w.id==='binance').balance,'46.000000');
     assert.equal((await admin(path,{...cashSalary,id:randomUUID(),amountBs:'100'})).status,400,'No gasta sueldo proyectado sin confirmar');
     assert.equal((await admin(path)).data.budget.salary.withdrawnBs,90);
     const report=(await admin('/api/report')).data.finance;

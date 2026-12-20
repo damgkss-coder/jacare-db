@@ -1,3 +1,4 @@
+import { normalizeRenewability } from './renewability.mjs';
 import {isAdmin} from './scope.mjs';
 import {ADMIN_ID} from './users.mjs';
 import {units,decimal} from './ledger.mjs';
@@ -121,12 +122,13 @@ export function resellerSaleView(s,admin,context){
     manual:s.manual===true,
     ...(s.manual?{
       clientName:s.clientName,clientPhone:s.clientPhone,serviceType:s.serviceType,
-      durationDays:s.durationDays,expiresAt:s.expiresAt,accountEmail:s.accountEmail,hasPassword:s.hasPassword===true||!!s.sealed,
+      durationDays:s.durationDays,expiresAt:s.expiresAt,renewability:s.renewability??'unknown',accountEmail:s.accountEmail,hasPassword:s.hasPassword===true||!!s.sealed,
       ...(s.clientId?{clientId:s.clientId}:{}),
     }:{}),
     ...(admin?{
       ...(s.accountId?{accountId:s.accountId,accountLabel:s.accountLabel}:{}),
       ...providerAttribution(s,context),
+      ...(s.accountArchived===true?{accountArchived:true}:{}),
       supplierCostBs:toBs(s.supplierCostCents),
       supplierSettlement:supplierSettlementView(s.supplierSettlement),
       supplierSettlementSuggested:s.supplierSettlementSuggested===true,
@@ -156,7 +158,7 @@ export function resellerSaleInput(body,actor){
   };
 }
 const manualFields=['id','product','clientId','clientName','clientPhone','serviceType','date','wholesaleBs','retailBs',
-  'durationDays','expiresAt','accountEmail','accountPassword'];
+  'durationDays','expiresAt','accountEmail','accountPassword','renewability'];
 const manualPayload=b=>b&&(typeof b==='object')&&manualFields.slice(2).some(k=>!['date','wholesaleBs','retailBs'].includes(k)&&own(b,k));
 function manualText(value,max,label,{optional=false}={}){
   if(optional&&(value==null||value===''))return '';
@@ -188,11 +190,14 @@ function manualSaleInput(body,actor,secret){
   const duration=body.durationDays==null||body.durationDays===''?null:String(body.durationDays);
   if(duration!==null&&(!/^[1-9][0-9]{0,3}$/.test(duration)||Number(duration)>3650))invalid('Registra entre 1 y 3650 días.');
   const durationDays=duration===null?null:Number(duration);
+  let renewability;
+  try{renewability=normalizeRenewability(body.renewability);}catch(e){invalid(e.message);}
   const record={
     id,resellerId:actor.id,product:manualText(body.product,160,'Producto'),manual:true,clientId,clientName,clientPhone,
     serviceType:manualText(body.serviceType,150,'Tipo de servicio'),date,
     wholesaleCents:cents(body.wholesaleBs,'Costo del revendedor',{zero:true}),retailCents:cents(body.retailBs,'Precio cobrado'),
     supplierCostCents:null,durationDays,expiresAt:manualExpiry(date,expiryInput),accountEmail,
+    ...(renewability!=='unknown'?{renewability}:{}),
   };
   // Una huella con clave permite comparar un reintento sin duplicar datos personales ni guardar
   // la contraseña en original. Se sella con un contexto separado de las cuentas inventariadas.
@@ -275,6 +280,14 @@ export function resendResellerSale(old,next){
 export function amendResellerSale(s,actor,body,now,providersById){
   const admin=isAdmin(actor);
   if(!s||(!admin&&s.resellerId!==actor.id))missing();
+  if(body&&own(body,'accountArchived')){
+    if(!admin)forbidden();
+    fields(body,['accountArchived']);
+    if(typeof body.accountArchived!=='boolean')invalid('Estado de archivo inválido.');
+    if(!s.manual||s.accountId||s.retailCents==null)invalid('Esta cuenta debe archivarse desde su ficha de Central.');
+    if(body.accountArchived&&(!s.expiresAt||s.expiresAt>=new Intl.DateTimeFormat('en-CA',{timeZone:'America/La_Paz',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now))))invalid('Solo se pueden archivar cuentas vencidas.');
+    return !!s.accountArchived===body.accountArchived?s:{...s,accountArchived:body.accountArchived};
+  }
   if(body&&(own(body,'providerId')||own(body,'centralSaleBs')||hasQuote(body)||(own(body,'supplierCostBs')&&!own(body,'status')))){
     if(!admin)forbidden();
     fields(body,['supplierCostBs','providerId','centralSaleBs',...quoteFields]);
