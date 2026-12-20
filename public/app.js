@@ -84,7 +84,8 @@ function render(){
   $('#ai-toggle').hidden=isSeller();
   window.jacareChat?.setSession(isSeller()?null:state.me?.id, payload=>api('chat',payload));
 }
-const comboBlankItem=()=>({name:'',cost:'',standalone:''});
+const comboBlankItem=()=>({name:'',providerId:'',duration:'',accountType:'',cost:'',standalone:''});
+const comboProviderOptions=id=>opt('','Por confirmar',id)+(id&&!activeProviders().some(p=>p.id===id)?opt(id,'Proveedor no disponible',id):'')+providerOptions(id);
 const comboNew=()=>({id:crypto.randomUUID(),version:0,name:'',duration:'1 mes',items:[comboBlankItem(),comboBlankItem()],finalPrice:'',targetProfit:'20'});
 let comboDraft=null,comboPlans=null,comboError='',comboLoading=false,comboSaving=false,comboEpoch=0,comboSearch='';
 function resetComboPlans(){comboEpoch++;comboDraft=null;comboPlans=null;comboError='';comboLoading=false;comboSaving=false;comboSearch='';}
@@ -101,7 +102,10 @@ function comboGeneratorView(){
     field('name','Nombre del combo',d.name,'text',true)+field('duration','Duración',d.duration,'text',true)+
     '<div class="full combo-plan-rows">'+d.items.map((row,i)=>
       '<fieldset class="combo-plan-row"><legend>Servicio '+(i+1)+'</legend>'+
-      field('item-name-'+i,'Servicio o variante',row.name,'text',true)+
+      '<div class="form full">'+field('item-name-'+i,'Servicio o variante',row.name,'text',true)+
+      select('item-provider-'+i,'Proveedor',comboProviderOptions(row.providerId||''))+
+      field('item-duration-'+i,'Duración del servicio (si difiere)',row.duration||'')+
+      field('item-type-'+i,'Tipo de cuenta (perfil, completa…)',row.accountType||'')+'</div>'+
       comboAmountField('item-cost-'+i,'Costo (Bs)',row.cost)+comboAmountField('item-sale-'+i,'Venta por separado (Bs)',row.standalone)+
       (d.items.length>2?button('combo-plan-remove','Quitar',String(i),'aria-label="Quitar servicio '+(i+1)+'"'):'')+
       '</fieldset>').join('')+'</div>'+
@@ -119,7 +123,8 @@ function collectComboPlan(form){
   const value=name=>form.elements[name]?.value??'';
   const d=comboDraft;
   return {id:d.id,version:d.version,name:value('name'),duration:value('duration'),
-    items:d.items.map((_,i)=>({name:value('item-name-'+i),cost:value('item-cost-'+i),standalone:value('item-sale-'+i)})),
+    items:d.items.map((_,i)=>({name:value('item-name-'+i),providerId:value('item-provider-'+i),duration:value('item-duration-'+i),
+      accountType:value('item-type-'+i),cost:value('item-cost-'+i),standalone:value('item-sale-'+i)})),
     finalPrice:value('finalPrice'),targetProfit:value('targetProfit')};
 }
 function renderComboPlanTotals(){
@@ -1088,7 +1093,14 @@ document.addEventListener('change',async e=>{try{
   if(t.id==='account-section'){accountSection=t.value;render();$('#account-section')?.focus();}
   if(t.id==='account-filter'){accountFilter=t.value;render();}
   if(t.name==='accountProvider'&&t.closest('#account-form')){const custom=t.value===':manual:',field=t.form.elements.accountProviderName;field.parentElement.hidden=!custom;field.required=custom;field.disabled=!custom;if(custom)field.focus();}
-  if(t.closest('#combo-form'))updateComboItems();
+  if(t.closest('#combo-form')){
+    const form=$('#combo-form');updateComboItems();
+    if(t.name==='destinationId'&&form?.dataset.templateAmount&&wallet(t.value)?.currency!=='BOB'&&
+      form.elements.received.value===form.dataset.templateAmount){
+      form.elements.received.value='';form.elements.templateReviewed.checked=false;
+      form.querySelector('[data-combo-template-status]').textContent='La sugerencia estaba en Bs. Ingresa el cobro real en la nueva moneda.';
+    }
+  }
   if(t.name==='accountClient'&&t.closest('#account-form,#combo-form')){const c=(state.clients||[]).find(c=>c.id===t.value);if(c){t.form.elements.clientName.value=c.name;t.form.elements.phone.value=c.phone;}}
   if(t.id==='seller-finance-month'){sellerFinanceMonth=t.value;renderSellerFinance();}
   if(t.closest('#reseller-cost-form')&&['supplierCurrency','providerId','settlementChoice'].includes(t.name)){updateSupplierCostPreview();updateSupplierSettlement();}
@@ -1185,7 +1197,8 @@ document.addEventListener('click',async e=>{
     else if(action==='user-toggle'){const u=usersData.users.find(x=>x.id===id);if(u&&confirm((u.active===false?'¿Activar a ':'¿Desactivar a ')+u.name+'? '+(u.active===false?'':'Perderá el acceso de inmediato.'))){await api('users/active',{id,active:u.active===false});await loadUsers();render();}}
     else if(action==='my-password')openModal('Cambiar mi contraseña',`<form id="password-form" class="form"><label>Contraseña actual<input name="current" type="password" autocomplete="current-password" required maxlength="256"></label><label>Nueva contraseña (mínimo 10 caracteres)<input name="password" type="password" autocomplete="new-password" required minlength="10" maxlength="256"></label>${submit('Cambiar contraseña')}</form>`);
     else if(action==='reset-capital')openModal('Restablecer saldos',`<form id="reset-form" class="form"><div class="notice warning full">Todos los saldos pasarán a cero y el historial de capital y ventas quedará archivado. Se conservan clientes, cuentas, catálogo, distribuidores y usuarios. Primero se descargará un respaldo completo; guárdalo.</div><label class="full">Escribe RESTABLECER para confirmar<input name="confirm" autocomplete="off" required></label>${submit('Descargar respaldo y restablecer')}</form>`);
-    else if(action==='combo-new')comboForm();
+    else if(action==='combo-new'&&!isSeller())comboForm();
+    else if(action==='combo-sale-template'&&!isSeller())applyComboSaleTemplate();
     else if(action==='combo-add-item')addComboRow();
     else if(action==='combo-remove-item'){b.closest('[data-combo-line]')?.remove();updateComboItems();}
     else if(action==='account-new'||action==='account-edit')accountForm(id);
@@ -1346,7 +1359,7 @@ function comboAccountRows(rows){
  });
 }
 let comboRowNumber=0;
-function addComboRow(){
+function addComboRow(seed={}){
  const container=$('#combo-items');if(!container||container.children.length>=10)return;
  const k=String(++comboRowNumber),eligible=(state.inventory||[]).filter(x=>!x.cancelled);
  const slots=eligible.flatMap(b=>b.slots.filter(s=>!s.saleId&&!s.reserved).map(s=>opt(JSON.stringify([b.id,s.number]),b.product+' · Perfil '+s.number+' · vence '+date(b.expiresAt),''))).join('');
@@ -1355,10 +1368,10 @@ function addComboRow(){
   ${select('slot_'+k,'Perfil de inventario propio',opt('','Sin vincular a inventario','')+slots)}
   ${field('expiry_'+k,'Vencimiento','','date')}
   <div class="form full" data-combo-manual>
-   ${field('product_'+k,'Servicio','','text',true)}
-   ${field('type_'+k,'Modalidad (opcional)')}
-   <div class="form full" data-combo-item-cost>${select('provider_'+k,'Proveedor',opt('','Selecciona el proveedor','')+providerOptions(''))}
-   ${amount('cost_'+k,'Costo de esta cuenta')}
+   ${field('product_'+k,'Servicio',seed.name||'','text',true)}
+   ${field('type_'+k,'Tipo de cuenta / duración (opcional)',seed.serviceType||'')}
+   <div class="form full" data-combo-item-cost>${select('provider_'+k,'Proveedor',opt('','Selecciona el proveedor',seed.providerId||'')+providerOptions(seed.providerId||''))}
+   ${amount('cost_'+k,'Costo de esta cuenta',seed.cost||'')}
    ${select('costCurrency_'+k,'Moneda del costo ya pagado',opt('BOB','Bolivianos','BOB')+opt('USDT','USDT','BOB'))}
    ${select('alreadyPaid_'+k,'Compra del proveedor',opt('true','Ya pagada: no descontar otra vez','true')+opt('false','Registrar costo contra el saldo del proveedor','true'))}</div>
   </div>
@@ -1398,9 +1411,58 @@ function updateComboItems(){
  });
  f.querySelector('[data-action="combo-add-item"]').disabled=rows.length>=10;
 }
+const comboSalePlans=new WeakMap();
+async function loadComboSaleTemplates(form){
+ if(isSeller()||!form)return;
+ const status=form.querySelector('[data-combo-template-status]');
+ try{
+  const data=await api('combo-plans');
+  if($('#combo-form')!==form||isSeller())return;
+  const plans=Array.isArray(data?.plans)?data.plans:[];
+  comboSalePlans.set(form,plans);
+  const picker=form.elements.saleTemplate;
+  picker.innerHTML=opt('','Elegir combo guardado','')+plans.map(p=>opt(p.id,p.name+' · '+p.duration+' · '+comboBs(comboCents(p.finalPrice)),'')).join('');
+  picker.disabled=!plans.length;
+  form.querySelector('[data-action="combo-sale-template"]').disabled=!plans.length;
+  status.textContent=plans.length?'Cargar reemplaza el nombre, los servicios y el importe sugerido, no el cliente ni la fecha.':'No hay plantillas guardadas. Podés registrar el combo manualmente.';
+ }catch{if($('#combo-form')===form)status.textContent='No pude cargar las plantillas. Podés registrar el combo manualmente.';}
+}
+function applyComboSaleTemplate(){
+ const form=$('#combo-form');if(!form||isSeller())return;
+ const plan=(comboSalePlans.get(form)||[]).find(p=>p.id===form.elements.saleTemplate.value);
+ if(!plan||!Array.isArray(plan.items)||plan.items.length<2||plan.items.length>10)return;
+ const shared=form.elements.historyMode.value==='history-total';
+ form.elements.product.value=plan.name;
+ const container=form.querySelector('#combo-items');container.innerHTML='';comboRowNumber=0;
+ let incomplete=false;
+ for(const item of plan.items){
+  const providerId=activeProviders().some(p=>p.id===item.providerId)?item.providerId:'';
+  const cost=comboCents(item.cost)>0?item.cost.replace(',','.'):'';
+  if(!providerId||!cost)incomplete=true;
+  addComboRow({name:item.name,serviceType:[item.accountType,item.duration||plan.duration].filter(Boolean).join(' · ').slice(0,100),
+    providerId:shared?'':providerId,cost:shared?'':cost});
+ }
+ const bob=wallet(form.elements.destinationId.value)?.currency==='BOB';
+ form.elements.received.value=bob?plan.finalPrice.replace(',','.'):'';
+ form.dataset.templateAmount=bob?form.elements.received.value:'';
+ form.dataset.templateLoaded='1';
+ form.elements.templateReviewed.disabled=false;
+ form.elements.templateReviewed.checked=false;
+ const review=form.querySelector('[data-combo-template-review]');review.hidden=false;
+ form.querySelector('[data-combo-template-status]').textContent=
+   'Plantilla cargada; verificá los importes reales, el pago al proveedor y los vencimientos. No se registró nada.'+
+   (shared?' El costo total y el proveedor de la compra conjunta se completan manualmente.':incomplete?' Hay costos o proveedores sin confirmar; completalos antes de guardar.':'')+
+   (!bob?' El precio de la plantilla está en Bs; anota el cobro en la moneda elegida.':'');
+}
 function comboForm(){
  comboRowNumber=0;
  openModal('Registrar venta de combo',`<form id="combo-form" class="form">
+  <fieldset class="panel form full"><legend>Usar plantilla (opcional)</legend>
+   ${select('saleTemplate','Combo guardado',opt('','Elegir combo guardado',''))}
+   <div class="actions">${button('combo-sale-template','Cargar plantilla','','disabled')}</div>
+   <p class="help full" role="status" data-combo-template-status>Cargando combos…</p>
+   <label class="full" data-combo-template-review hidden><input type="checkbox" name="templateReviewed" required disabled> Revisé los datos, el costo y el total cobrado de esta venta.</label>
+  </fieldset>
   ${field('product','Nombre del combo (ej.: Promo del 13/12)','','text',true)}
   ${select('accountClient','Cliente guardado',opt('','Escribir cliente','')+(state.clients||[]).map(c=>opt(c.id,c.name,'')).join(''))}
   ${field('clientName','Nombre del cliente','','text',true)}
@@ -1421,8 +1483,10 @@ function comboForm(){
   ${submit('Registrar un solo cobro y guardar las cuentas')}
  </form>`);
  for(let i=0;i<3;i++)addComboRow();
+ const form=$('#combo-form');form.elements.saleTemplate.disabled=true;void loadComboSaleTemplates(form);
 }
 function comboCommand(f,b){
+ if(f.dataset.templateLoaded&&b.templateReviewed!=='on')throw Error('Revisa los datos y confirma los importes reales de la plantilla antes de guardar.');
  const ids=[...f.querySelectorAll('[data-combo-line]')].map(row=>row.dataset.comboLine);
  const links=new Set(),shared=b.historyMode==='history-total';
  const items=ids.map(k=>{

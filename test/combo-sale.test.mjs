@@ -1,3 +1,4 @@
+import {comboCents} from '../public/combo-plan.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -87,7 +88,7 @@ test('Cuentas: formulario con tres filas, cliente y cobro únicos; agrupación y
  Object.defineProperty(window.HTMLElement.prototype,'elements',{configurable:true,get(){return this.tagName==='FORM'?new Proxy({}, {get:(_,k)=>this.querySelector('[name="'+k+'"]')}):undefined;}});
  const store=new MemoryStore();await store.operation(fixture(),'combo-fixture');
  const state=await store.read(),data=report(state,state.operations);
- const context=vm.createContext({document,window,Intl,Date,URL,AbortSignal,setTimeout,clearTimeout,setInterval:()=>0,fetch:async url=>({ok:true,json:async()=>url.includes('/report')?data:state})});
+ const context=vm.createContext({document,window,comboCents,Intl,Date,URL,AbortSignal,setTimeout,clearTimeout,setInterval:()=>0,fetch:async url=>({ok:true,json:async()=>url.includes('/report')?data:state})});
  vm.runInContext(code.replace(/^import[^\n]+\n/gm,'')+';globalThis.ready=reload();',context);
  await context.ready;
  vm.runInContext("page='accounts';accountSearch='Combo <Promo>';render();",context);
@@ -117,6 +118,34 @@ test('Cuentas: formulario con tres filas, cliente y cobro únicos; agrupación y
  const grouped=vm.runInContext('JSON.parse(JSON.stringify(comboCommand(form,fake)))',context);
  assert.equal(grouped.historical,true);assert.equal(grouped.sharedPurchase.totalBOB,'51.27');
  assert.deepEqual(Object.keys(grouped.items[0]).sort(),['expiresAt','product']);
+ const plan={id:'plantilla-prueba',name:'Plantilla \"demo\"',duration:'1 mes',finalPrice:'92.00',items:[
+   {name:'Canal de prueba',cost:'25.00',providerId:'gudfy',duration:'15 días',accountType:'Perfil'},
+   {name:'Cine de prueba',cost:'17.50',providerId:'no-existe',accountType:'Cuenta completa'}
+ ]};
+ context.plan=plan;
+ vm.runInContext("comboSalePlans.set(form,[plan])",context);
+ form.elements.saleTemplate.innerHTML='<option selected value="plantilla-prueba">Plantilla</option>';
+ form.elements.sharedTotal.value='44.99';
+ form.elements.clientName.value='Se conserva';
+ form.elements.saleDate.value='2020-04-15';
+ vm.runInContext("applyComboSaleTemplate()",context);
+ assert.equal(form.elements.sharedTotal.value,'44.99','no reemplaza el importe real del combo histórico');
+ assert.equal(form.elements.clientName.value,'Se conserva');
+ assert.equal(form.elements.saleDate.value,'2020-04-15');
+ assert.equal(form.elements.cost_1.value,'','no reparte el costo en modo histórico total');
+ assert.equal(form.elements.type_1.value,'Perfil · 15 días');
+ assert.equal(form.elements.type_2.value,'Cuenta completa · 1 mes');
+ assert.equal(form.elements.received.value,'92.00');
+ assert.equal(form.elements.expiry_1.value,'','la plantilla no inventa vencimiento');
+ assert.throws(()=>vm.runInContext('comboCommand(form,fake)',context),/confirma los importes reales/);
+ for(const option of form.elements.historyMode.options)option.toggleAttribute('selected',option.value==='current');
+ vm.runInContext("updateComboItems();applyComboSaleTemplate()",context);
+ assert.equal(form.elements.cost_1.value,'25.00');
+ assert.equal(form.elements.provider_1.value,'gudfy');
+ assert.equal(form.elements.provider_2.value,'');
+ assert.equal(form.elements.alreadyPaid_1.value,'true');
+ assert.equal(document.querySelectorAll('[data-combo-line]').length,2);
+ assert.equal(state.operations.length,1,'cargar solo prepara el formulario');
 });
 
 
