@@ -45,7 +45,7 @@ export class Store {
     }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
   }
   async readBudgetSalaryMicros(since=null){return budgetSalaryIn(this.pool,since);}
-  async readFinanceBudget(){
+  async readFinanceBudget({history=false}={}){
     const c=await this.pool.connect();
     try{
       await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -60,7 +60,8 @@ export class Store {
         id text,type text,reverses text,"originalType" text,date text,"recordedAt" text,
         "pricePending" boolean,"costBOB" text,"costUSDT" text,rate text,"profitBOB" text,"profitUSDT" text,
         "incomeBOB" text,"loanId" text,"costEvidence" text,historical boolean,"loanSettlementBOB" text,"salaryBOB" text,note text,
-        "budgetCategory" text,"budgetDate" text,"budgetAmountBOB" text,"budgetWalletName" text,"budgetWalletCurrency" text,"budgetWalletAmount" text)
+        "budgetCategory" text,"budgetDate" text,"budgetAmountBOB" text,"budgetWalletName" text,"budgetWalletCurrency" text,"budgetWalletAmount" text
+        ${history?', "saleDate" text,product text,"serviceType" text,"inventoryId" text':''})
         WHERE o.type IN ('sale','reversal','salary','transfer','loan_repay','budget_expense') ORDER BY t.created_at,t.id`);
       const {rows}=await c.query('SELECT '+budgetColumns+' FROM finance_budget_withdrawals ORDER BY spent_on DESC,created_at DESC,id DESC');
       await c.query('COMMIT');

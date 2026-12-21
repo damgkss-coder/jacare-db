@@ -69,7 +69,7 @@ async function api(path,data,method=data===undefined?'GET':'POST'){
   if(path==='login')keepAccountScope(result.user?.id);
   return result;
 }
-function login(){resetComboPlans();resetFinanceBudget();resellerEpoch++;resellerData=null;resellerBusy=false;resellerError='';salesView='standard';resetAccountViews();sellerFinanceMonth='';clearResellerSecret();portalVisibleRows=[];portalData=null;portalEpoch++;portalBusy=false;portalError='';portalQuery='';portalType='';portalStock='';portalPage=0;priceReview=null;priceRunId=null;priceReviewEpoch++;hideAccountSecrets();if(modal.open)modal.close();app.innerHTML=`<section class="panel login">${centralMark()}<h1>Jacaré Central</h1><p class="help">Panel privado de cuentas, ventas y distribuidores.</p><form id="login-form"><label>Usuario<input name="username" autocomplete="username" required maxlength="60"></label><label>Contraseña<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label><button class="primary">Entrar al panel</button><p id="login-error" class="error login-status" role="alert"></p></form></section>`;$('#ai-toggle').hidden=true;$('#ai-panel').hidden=true;window.jacareChat?.setSession(null);}
+function login(){resetComboPlans();resetFinanceBudget();openBudgetHistory.clear();resellerEpoch++;resellerData=null;resellerBusy=false;resellerError='';salesView='standard';resetAccountViews();sellerFinanceMonth='';clearResellerSecret();portalVisibleRows=[];portalData=null;portalEpoch++;portalBusy=false;portalError='';portalQuery='';portalType='';portalStock='';portalPage=0;priceReview=null;priceRunId=null;priceReviewEpoch++;hideAccountSecrets();if(modal.open)modal.close();app.innerHTML=`<section class="panel login">${centralMark()}<h1>Jacaré Central</h1><p class="help">Panel privado de cuentas, ventas y distribuidores.</p><form id="login-form"><label>Usuario<input name="username" autocomplete="username" required maxlength="60"></label><label>Contraseña<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label><button class="primary">Entrar al panel</button><p id="login-error" class="error login-status" role="alert"></p></form></section>`;$('#ai-toggle').hidden=true;$('#ai-panel').hidden=true;window.jacareChat?.setSession(null);}
 async function loadUsers(){usersData=await api('users'+(reportMonth?'?month='+reportMonth:''));}
 async function reload(){[state,summary]=await Promise.all([api('state'),api('report'+(reportMonth?'?month='+reportMonth:''))]);if(!Object.keys(navNames()).includes(page))page='overview';if(page==='users'&&!isSeller())await loadUsers();if(page==='finance'&&!isSeller())resetFinanceBudget();if(onResellerAccounts()){resellerEpoch++;resellerData=null;resellerBusy=false;resellerError='';}render();if(!binanceQuote)refreshBinance();}
 function render(){
@@ -1220,6 +1220,12 @@ document.addEventListener('click',async e=>{
     else if(action==='wa-connect')connectWhatsapp();
     else if(action==='form-eye'){const el=b.closest('form').elements[b.dataset.field];el.type=el.type==='password'?'text':'password';b.textContent=el.type==='text'?'Ocultar':'👁 Mostrar';}
     else if(action==='budget-new')budgetForm(id);
+    else if(action==='budget-history'){
+      if(!budgetRollover.some(x=>x.id===id)||isSeller()||page!=='finance')return;
+      if(openBudgetHistory.has(id))openBudgetHistory.delete(id);else openBudgetHistory.add(id);
+      if(openBudgetHistory.size&&!financeBudget?.history)await loadFinanceBudget();else renderFinanceBudget();
+      document.getElementById('budget-history-button-'+id)?.focus();
+    }
     else if(action==='start-finance-baseline'){if(state.financeBaseline){toast('La asesoría ya tiene punto de inicio.');return;}if(confirm('Esto marca tus saldos y deudas actuales como punto de partida. Las ventas anteriores se conservan, pero dejarán de formar parte del nuevo reparto. ¿Iniciar la asesoría desde hoy?'))await saveOperation({type:'finance_baseline',rate:state.settings.rate});}
     else if(action==='loan_refill'){ const l=(state.loans||[]).find(l=>l.pool&&Number(l.outstanding)>0&&(!id||l.id===id));if(!l){toast('No tienes un préstamo activo de caja chica para reponer.');return;}financeForm('loan_repay',l.id);const f=$('#finance-form');f.elements.returnTo.value='pool';loanFormPreview();}
     else if(action==='refresh')await reload();
@@ -1669,35 +1675,53 @@ const budgetRollover=[
   {id:'marketing',title:'Marketing previsto',percent:10,field:'projectedMarketingBOB',action:'Registrar gasto'},
 ];
 let financeBudget=null,financeBudgetBusy=false,financeBudgetError='',financeBudgetEpoch=0;
+const openBudgetHistory=new Set();
 const resetFinanceBudget=()=>{financeBudget=null;financeBudgetBusy=false;financeBudgetError='';financeBudgetEpoch++;};
 function financeBudgetPanel(){
   return '<section class="panel"><h2>Presupuesto disponible por rubro</h2><p class="help">Previsto = reparto estimado. Disponible = previsto menos los gastos anotados. Estos importes no son saldos de Capital. Las nuevas salidas requieren elegir una cuenta y se descuentan del rubro y de esa cuenta. Las notas antiguas no cambian saldos.</p><p id="finance-budget-status" class="help" role="status"></p><div id="finance-budget-content"></div></section>';
+}
+function budgetSigned(value){
+ const n=Number(value)||0;
+ return (n<0?'−':n>0?'+':'')+money(Math.abs(n))+' Bs';
+}
+function budgetHistoryTable(b,records){
+ const expenses=records.filter(row=>row.category===b.id);
+ const positive=financeBudget?.history||[];
+ const entries=[...positive.map(row=>({...row,change:row.contributions[b.id]})),...expenses.map(row=>({...row,kind:'expense',change:row.countsTowardBudget===false?0:-row.amountBs}))]
+  .sort((a,c)=>(c.date||'').localeCompare(a.date||''));
+ return (financeBudget?.history?'':'<p class="help">Cargando aportes del reparto…</p>')+(entries.length?`<div class="table-wrap"><table>
+   <thead><tr><th>Fecha</th><th>Venta o gasto</th><th>Movimiento del rubro</th></tr></thead><tbody>${entries.map(row=>{
+    const name=row.kind==='expense'?esc(row.purpose):esc(row.product)+(row.variant?' · '+esc(row.variant):'');
+    const extras=row.kind==='sale'?`<small>Venta ${money(row.grossBs)} Bs · Costo ${money(row.costBs)} Bs${row.estimated?' (estimado)':''} · Ganancia ${budgetSigned(row.profitBs)}</small>`:
+      row.kind==='expense'?`<small>${row.source==='linked'?esc(row.walletName)+' · '+esc(String(Number(row.walletAmount)))+' '+currency(row.walletCurrency):row.source==='cash'?'Retiro desde billetera':'Nota histórica · no descontó saldo'}${row.reversed?' · Anulado':row.countsTowardBudget===false?' · Período anterior':''}</small>`:'';
+    return `<tr><td>${row.date?date(row.date):'—'}</td><td>${name}${extras}</td><td class="${row.change<0?'negative':''}">${row.kind==='expense'&&row.countsTowardBudget===false?`— <small>${money(row.amountBs)} Bs registrados</small>`:budgetSigned(row.change)}</td></tr>`;
+   }).join('')}</tbody></table></div>`:financeBudget?.history?empty('Todavía no hay movimientos en este rubro.'):'');
 }
 function renderFinanceBudget(){
   const content=$('#finance-budget-content'),status=$('#finance-budget-status');if(!content||!status||isSeller()||!summary?.finance)return;
   status.textContent=financeBudgetError||(financeBudgetBusy?'Cargando los movimientos…':'');
   const records=financeBudget?.withdrawals||[],plan=financeBudget?.budget||{};
   content.innerHTML=`<div class="stats">${budgetRollover.map(b=>{
-    const info=plan[b.id];
+    const info=plan[b.id],open=openBudgetHistory.has(b.id);
     const planned=info?.allocatedBs??summary.finance[b.field];
-    return `<article class="card"><div class="card-label">${b.title} · ${b.percent}%</div><div class="value">${money(planned)} Bs</div>
-      ${b.action?info?`<small>Registrado: ${money(info.withdrawnBs)} Bs</small>
-        <p><b class="${Number(info.availableBs)<0?'negative':''}">Queda del plan: ${money(info.availableBs)} Bs</b></p>`:'<p class="help">Disponible por consultar.</p>':'<p class="help">Reserva para reinversión. No se registran retiros aquí.</p>'}
-      ${b.action?button('budget-new',b.action,b.id):button('nav','Ver Capital','capital')}</article>`;
+    return `<article class="card"><div class="card-label">${b.title} · ${b.percent}%</div>
+      <small>Disponible del plan</small><div class="value ${Number(info?.availableBs)<0?'negative':''}">${info?money(info.availableBs)+' Bs':'—'}</div>
+      <small>Asignado: ${money(planned)} Bs · Gastado: ${info?money(info.withdrawnBs)+' Bs':'—'}</small>
+      ${b.id==='salary'&&financeBudget?.salaryCashAvailableBs!=null?`<small>Sueldo confirmado para retirar: ${money(financeBudget.salaryCashAvailableBs)} Bs</small>`:''}
+      <div class="actions gap">${button('budget-new',b.action,b.id)}
+        ${button('budget-history',open?'Ocultar historial':'Ver historial',b.id,`id="budget-history-button-${b.id}" aria-expanded="${open}" aria-controls="budget-history-${b.id}"`)}</div></article>`;
     }).join('')}</div>
-    ${budgetRollover.filter(b=>b.action).map(b=>{
-      const rows=records.filter(row=>row.category===b.id);
-      return `<details class="gap"><summary>${b.title}: movimientos (${rows.length})</summary>
-        ${rows.length?`<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Motivo</th><th>Importe</th><th>Registro</th></tr></thead>
-          <tbody>${rows.map(row=>`<tr><td>${date(row.date)}</td><td>${esc(row.purpose)}</td><td>${money(row.amountBs)} Bs</td><td>${row.source==='linked'?esc(row.walletName)+' · '+esc(String(Number(row.walletAmount)))+' '+currency(row.walletCurrency):row.source==='cash'?'Retiro desde billetera':'Nota histórica · no descontó saldo'}${row.reversed?'<small>Anulado</small>':row.countsTowardBudget===false?'<small>Período anterior</small>':''}</td></tr>`).join('')}</tbody></table></div>`:empty('Todavía no hay movimientos en este rubro.')}</details>`;
-    }).join('')}`;
+    ${budgetRollover.map(b=>`<section id="budget-history-${b.id}" class="gap"${openBudgetHistory.has(b.id)?'':' hidden'}><h3>${b.title}: historial</h3>
+      <p class="help">El aporte usa el resultado acumulado del plan y sus redondeos. Las ventas estimadas no son efectivo confirmado.</p>
+      ${openBudgetHistory.has(b.id)?budgetHistoryTable(b,records):''}</section>`).join('')}`;
 }
 async function loadFinanceBudget(){
   if(!state||isSeller()||page!=='finance'||financeBudgetBusy)return;
   const epoch=++financeBudgetEpoch;financeBudgetBusy=true;financeBudgetError='';renderFinanceBudget();
-  try{const data=await api('finance-budget');if(epoch===financeBudgetEpoch)financeBudget=data;}
+  const history=openBudgetHistory.size>0;
+  try{const data=await api('finance-budget'+(history?'?history=1':''));if(epoch===financeBudgetEpoch)financeBudget=data;}
   catch(err){if(epoch===financeBudgetEpoch)financeBudgetError=err.message;}
-  finally{if(epoch===financeBudgetEpoch){financeBudgetBusy=false;renderFinanceBudget();}}
+  finally{if(epoch===financeBudgetEpoch){financeBudgetBusy=false;renderFinanceBudget();if(!history&&!financeBudgetError&&openBudgetHistory.size&&!financeBudget?.history)loadFinanceBudget();}}
 }
 const eligibleBudgetWallet=w=>!!w&&!w.archived&&!w.providerId&&w.id!=='loan-petty'&&['BOB','USDT'].includes(w.currency);
 function budgetPreview(f){
