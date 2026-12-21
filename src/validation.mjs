@@ -50,11 +50,26 @@ export function validateBackup(b){
   for(const w of s.wallets){if(typeof w.id!=='string'||ids.has(w.id)||!['BOB','USDT','CREDIT'].includes(w.currency)||typeof w.name!=='string')throw Error('Billetera inválida.');ids.add(w.id);units(w.balance);if(w.currency==='CREDIT')units(w.basisUSDT);balances.set(w.id,0n);bases.set(w.id,0n);}
   const opIds=new Set(),keys=new Set(),recognizedSales=new Set();
   for(const o of b.operations){
-    if(typeof o.id!=='string'||typeof o.idempotencyKey!=='string'||opIds.has(o.id)||keys.has(o.idempotencyKey)||!Number.isFinite(Date.parse(o.date))||!['sale','transfer','deposit','withdrawal','reversal','set_balance','loan_receive','loan_repay','loan_draw','loan_refill','inventory_purchase','salary','finance_baseline','supplier_payment'].includes(o.type)||typeof o.fingerprint!=='string'||!Array.isArray(o.entries))throw Error('Operación inválida.');
+    if(typeof o.id!=='string'||typeof o.idempotencyKey!=='string'||opIds.has(o.id)||keys.has(o.idempotencyKey)||!Number.isFinite(Date.parse(o.date))||!['sale','transfer','deposit','withdrawal','reversal','set_balance','loan_receive','loan_repay','loan_draw','loan_refill','inventory_purchase','salary','finance_baseline','supplier_payment','budget_expense'].includes(o.type)||typeof o.fingerprint!=='string'||!Array.isArray(o.entries))throw Error('Operación inválida.');
     if(o.comboCostBasis!==undefined&&!Array.isArray(o.comboItems))throw Error('Costo de combo sin sus cuentas.');
     if(o.historical&&(o.entries.length||!['sale','reversal','inventory_purchase'].includes(o.type)))throw Error('Venta histórica con movimientos inválidos.');
     opIds.add(o.id);keys.add(o.idempotencyKey);signed(o.profitUSDT);units(o.rate);
     if(o.type==='sale'){for(const k of ['costUSDT','feeUSDT'])units(o[k]);if(o.pricePending){if(!o.historical||o.entries.length||o.loanId||o.comboItems||o.received!=null||o.unitPrice!=null||o.incomeUSDT!=null||o.incomeBOB!=null||o.profitBOB!=null||units(o.feeUSDT)!==0n||units(o.profitUSDT)!==0n)throw Error('Precio pendiente inválido.');}else units(o.incomeUSDT);if(typeof o.client?.name!=='string')throw Error('Cliente inválido.');}
+    if(o.type==='budget_expense'){
+      const [entry]=o.entries, day=String(o.budgetDate??'');
+      const date=new Date(day+'T12:00:00Z');
+      const wallet=entry&&s.wallets.find(w=>w.id===entry.walletId);
+      const amount=units(o.budgetAmountBOB),withdrawal=units(o.budgetWalletAmount);
+      if(!/^finance-budget-wallet:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(o.idempotencyKey)||
+         !['salary','expansion','guarantees','marketing'].includes(o.budgetCategory)||
+         !/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(day)||!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==day||
+         !wallet||wallet.providerId||wallet.id==='loan-petty'||!['BOB','USDT'].includes(wallet.currency)||
+         o.entries.length!==1||entry.currency!==wallet.currency||o.budgetWalletCurrency!==wallet.currency||
+         !amount||amount%10_000n!==0n||!withdrawal||signed(entry.delta)!==-withdrawal||signed(entry.valueUSDT)>0n||
+         (wallet.currency==='BOB'&&withdrawal!==amount)||signed(o.profitUSDT)!==0n||
+         (o.profitBOB!=null&&signed(o.profitBOB)!==0n)||typeof o.note!=='string'||!o.note.trim())
+        throw Error('Gasto de presupuesto inválido.');
+    }
     if(o.type==='supplier_payment'){
       const [entry]=o.entries;
       if(typeof o.resellerSaleId!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(o.resellerSaleId)||

@@ -1737,10 +1737,10 @@ setInterval(()=>{if(state&&page==='accounts'&&!document.hidden&&!modal.open)rend
 
 // Plan financiero acumulado. No se reinicia al seleccionar otro mes en Resumen.
 const budgetRollover=[
-  {id:'salary',title:'Sueldo previsto',percent:40,field:'projectedSalaryBOB',action:'Registrar retiro'},
-  {id:'expansion',title:'Reinversión del negocio',percent:30,field:'projectedExpansionBOB',action:'Registrar gasto'},
-  {id:'guarantees',title:'Garantías previstas',percent:20,field:'projectedWarrantyBOB',action:'Registrar gasto'},
-  {id:'marketing',title:'Marketing previsto',percent:10,field:'projectedMarketingBOB',action:'Registrar gasto'},
+  {id:'salary',title:'Sueldo previsto',action:'Registrar retiro'},
+  {id:'expansion',title:'Reinversión del negocio',action:'Registrar gasto'},
+  {id:'guarantees',title:'Garantías previstas',action:'Registrar gasto'},
+  {id:'marketing',title:'Marketing previsto',action:'Registrar gasto'},
 ];
 let financeBudget=null,financeBudgetBusy=false,financeBudgetError='',financeBudgetEpoch=0;
 const openBudgetHistory=new Set();
@@ -1760,11 +1760,10 @@ function budgetTotal(plan=financeBudget?.budget){
 }
 const budgetMoney=value=>value==null?'—':money(value)+' Bs';
 function budgetHeadline(){
- const total=budgetTotal(),plan=financeBudget?.budget;
- const sum=field=>budgetRollover.reduce((n,{id})=>n+(budgetCents(plan?.[id]?.[field])??0n),0n);
+ const total=budgetTotal();
  return `<section class="card gap" aria-label="Disponible del plan acumulado">
    <div class="card-label">Disponible del plan</div><div class="value${total!==null&&total<0n?' negative':''}" data-budget-total>${total===null?'—':budgetMoney(Number(total)/100)}</div>
-   <small>${total===null?'Pendiente de consultar.':`Total acumulado de los cuatro rubros · Asignado: ${budgetMoney(Number(sum('allocatedBs'))/100)} · Gastado: ${budgetMoney(Number(sum('withdrawnBs'))/100)}`}</small>
+   <small>${total===null?'Pendiente de consultar.':'Saldo de los cuatro rubros. Incluye costos estimados; no es el saldo del banco.'}</small>
    <small>No es el saldo de tus billeteras ni el sueldo que podés retirar.</small></section>`;
 }
 function budgetSigned(value){
@@ -1776,7 +1775,7 @@ function budgetHistoryTable(b,records){
  const positive=financeBudget?.history||[];
  const entries=[...positive.map(row=>({...row,change:row.contributions[b.id]})),...expenses.map(row=>({...row,kind:'expense',change:row.countsTowardBudget===false?0:-row.amountBs}))]
   .sort((a,c)=>(c.date||'').localeCompare(a.date||''));
- return (financeBudget?.history?'':'<p class="help">Cargando aportes del reparto…</p>')+(entries.length?`<div class="table-wrap"><table>
+ return (financeBudget?.history?'':'<p class="help">Cargando movimientos…</p>')+(entries.length?`<div class="table-wrap"><table>
    <thead><tr><th>Fecha</th><th>Venta o gasto</th><th>Movimiento del rubro</th></tr></thead><tbody>${entries.map(row=>{
     const name=row.kind==='expense'?esc(row.purpose):esc(row.product)+(row.variant?' · '+esc(row.variant):'');
     const extras=row.kind==='sale'?`<small>${row.source==='reseller'?'Venta de revendedor · ':''}Venta ${money(row.grossBs)} Bs · Costo ${money(row.costBs)} Bs${row.estimated?' (estimado)':''} · Ganancia ${budgetSigned(row.profitBs)}</small>`:
@@ -1797,25 +1796,27 @@ function budgetResellerReferences(){
          rows?empty('No hay ventas de revendedores registradas.'):'<p class="help">Consultando ventas de revendedores…</p>'}` : ''}
    </section></div>`;
 }
+function budgetCards({actions=false}={}){
+  const plan=financeBudget?.budget||{};
+  return `<div class="stats">${budgetRollover.map(b=>{
+    const info=plan[b.id],open=openBudgetHistory.has(b.id);
+    return `<article class="card"><div class="card-label">${b.title}</div>
+      <div class="value ${Number(info?.availableBs)<0?'negative':''}" data-budget-available="${b.id}">${budgetMoney(info?.availableBs)}</div>
+      ${actions?`<div class="actions gap">${button('budget-new',b.action,b.id)}
+        ${button('budget-history',open?'Ocultar historial':'Ver historial',b.id,`id="budget-history-button-${b.id}" aria-expanded="${open}" aria-controls="budget-history-${b.id}"`)}</div>`:''}</article>`;
+  }).join('')}</div>`;
+}
 function renderFinanceBudget(){
   if(isSeller()||!summary?.finance)return;
   const preview=$('#overview-finance-budget');
-  if(preview)preview.innerHTML=budgetHeadline();
+  if(preview)preview.innerHTML=budgetHeadline()+budgetCards();
   const content=$('#finance-budget-content'),status=$('#finance-budget-status');if(!content||!status)return;
   status.textContent=financeBudgetError||(financeBudgetBusy?'Cargando los movimientos…':'');
-  const records=financeBudget?.withdrawals||[],plan=financeBudget?.budget||{};
-  content.innerHTML=`${budgetHeadline()}<div class="stats">${budgetRollover.map(b=>{
-    const info=plan[b.id],open=openBudgetHistory.has(b.id);
-    const planned=info?.allocatedBs??summary.finance[b.field];
-    return `<article class="card"><div class="card-label">${b.title} · ${b.percent}%</div>
-      <small>Disponible del rubro</small><div class="value ${Number(info?.availableBs)<0?'negative':''}" data-budget-available="${b.id}">${budgetMoney(info?.availableBs)}</div>
-      <small>Asignado: ${money(planned)} Bs · Gastado: ${info?money(info.withdrawnBs)+' Bs':'—'}</small>
-      ${b.id==='salary'&&financeBudget?.salaryCashAvailableBs!=null?`<small>Sueldo confirmado para retirar: ${money(financeBudget.salaryCashAvailableBs)} Bs</small>`:''}
-      <div class="actions gap">${button('budget-new',b.action,b.id)}
-        ${button('budget-history',open?'Ocultar historial':'Ver historial',b.id,`id="budget-history-button-${b.id}" aria-expanded="${open}" aria-controls="budget-history-${b.id}"`)}</div></article>`;
-    }).join('')}</div>
+  const records=financeBudget?.withdrawals||[];
+  content.innerHTML=`${budgetHeadline()}${budgetCards({actions:true})}
+    ${financeBudget?.salaryCashAvailableBs==null?'':`<p class="help">Sueldo confirmado para retirar: ${budgetMoney(financeBudget.salaryCashAvailableBs)}. No se suma al disponible del plan.</p>`}
     ${budgetRollover.map(b=>`<section id="budget-history-${b.id}" class="gap"${openBudgetHistory.has(b.id)?'':' hidden'}><h3>${b.title}: historial</h3>
-      <p class="help">El aporte usa el resultado acumulado del plan y sus redondeos. Las ventas estimadas no son efectivo confirmado.</p>
+      <p class="help">Cada fila muestra lo que sumó o restó a este rubro. Los costos estimados pueden cambiar.</p>
       ${openBudgetHistory.has(b.id)?budgetHistoryTable(b,records):''}</section>`).join('')}
     ${budgetResellerReferences()}`;
 }
@@ -1856,7 +1857,7 @@ function budgetForm(category){
 
 function finance(){
  if(isSeller())return sellerFinanceView();
- const f=summary.finance,loans=state.loans||[],locked=loans.some(l=>Number(l.outstanding)>0);
+ const f=summary.finance,loans=state.loans||[];
  const amountRow=(title,value,note='')=>'<div class="row"><span>'+title+(note?'<small>'+note+'</small>':'')+'</span><b>'+money(value)+' Bs</b></div>';
  const startButton=f.baselineDate?'':button('start-finance-baseline','Iniciar asesoría desde hoy','','class="primary"');
  const startNote=f.baselineDate?'<div class="notice">Asesoría iniciada el '+date(f.baselineDate)+'. Los saldos y deudas de ese momento son tu punto de partida; solo las ventas posteriores generan un nuevo reparto.</div>':'<div class="notice warning">La asesoría aún suma ventas anteriores y no sabe cuánto capital te queda disponible de ellas. Iníciala desde hoy para tomar tus saldos actuales como capital inicial y empezar el reparto de cero.</div>';
@@ -1864,18 +1865,13 @@ function finance(){
  const saleRows=state.operations.filter(o=>o.type==='sale'&&!o.pricePending&&!reversedSales.has(o.id)&&(!f.baselineDate||Date.parse(o.date)>Date.parse(f.baselineDate))).sort((a,b)=>a.date.localeCompare(b.date));
  const saleGross=o=>o.incomeBOB??(Number(o.costBOB||0)+Number(o.profitBOB||0));
  const incomeAudit='<details class="panel gap"><summary>Ver de dónde salen los '+money(f.incomeBOB)+' Bs · '+f.totalSales+' ventas</summary><p class="help">'+(f.baselineDate?'Solo se muestran movimientos de ventas posteriores al punto de inicio.':'Las ventas anteriores ya están reflejadas en tus saldos actuales. Se muestran aquí para el historial y la asesoría, pero no representan nuevos cobros en el banco.')+'</p><div class="row"><span>Ventas anteriores · sin movimiento de saldo ('+f.historicalSales+')</span><b>'+money(f.historicalIncomeBOB)+' Bs</b></div><div class="row"><span>Ventas nuevas · movieron saldos ('+(f.totalSales-f.historicalSales)+')</span><b>'+money(f.currentIncomeBOB)+' Bs</b></div><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Origen</th><th>Producto</th><th>Cliente</th><th>Cobro</th></tr></thead><tbody>'+saleRows.map(o=>'<tr><td>'+date(o.date)+'</td><td>'+(o.historical?'Anterior · sin mover saldos':'Nueva · movimiento registrado')+'</td><td>'+esc(o.product||'Servicio')+'</td><td>'+esc(o.client?.name||'Sin cliente')+'</td><td>'+money(saleGross(o))+' Bs</td></tr>').join('')+'</tbody></table></div></details>';
- return head('Protege el capital. Reparte la ganancia.',f.baselineDate?'Asesoría desde '+date(f.baselineDate)+'. Las ventas anteriores forman parte del capital inicial.':'Todas las ventas registradas, incluidas las antiguas. Inicia la asesoría desde tus saldos actuales.',button('loan_receive','＋ Registrar préstamo')+startButton)+startNote+
+ return head('Asesoría financiera',f.baselineDate?'Asesoría desde '+date(f.baselineDate)+'. Las ventas anteriores forman parte del capital inicial.':'Todas las ventas registradas, incluidas las antiguas. Inicia la asesoría desde tus saldos actuales.',button('loan_receive','＋ Registrar préstamo')+startButton)+startNote+
  '<div class="notice">El costo registrado protege la reposición de esa venta; el precio futuro puede cambiar. Los porcentajes no mueven dinero. No sumes estas reservas al capital de tus billeteras.</div>'+
  financeBudgetPanel()+
- '<details class="panel"><summary>Ver cobros, costos y ganancia de las ventas</summary>'+
- amountRow(f.baselineDate?'Cobros desde el inicio':'Cobros históricos acumulados',f.incomeBOB,f.totalSales+' ventas registradas; no es el saldo del banco')+
- amountRow('Capital de reposición',f.costBOB,'Costo registrado, ajustado al liquidar préstamos')+
- amountRow('Ganancia bruta de las ventas',f.profitBOB,'Cobros menos costos; puede incluir estimaciones')+
- amountRow('Resultado antes de usar el plan',f.netResultBOB,'Ganancia más resultado de transferencias; no descuenta lo gastado del plan')+
- '<p class="help">Sobre la base positiva del plan, redondeada a centavos, se asigna 40% a sueldo, 30% a reinversión, 20% a garantías y el restante a marketing. Por ejemplo, Bs 496,77 generan Bs 198,71 asignados a Sueldo; si anotaste Bs 61,00, quedan Bs 137,71 del plan.</p></details>'+incomeAudit+
- '<details class="panel"><summary>Cómo se calcula el reparto confirmado</summary><p class="help">Solo sirve para determinar el sueldo que puede retirarse. No vuelve a sumarse al presupuesto ni al saldo de Capital. Margen sobre ingreso: '+money(f.marginPct)+' %. Estimaciones pendientes: '+money(f.pendingProfitBOB)+' Bs. Resultado de transferencias: '+money(f.otherResultBOB)+' Bs.</p>'+
- amountRow('Base confirmada para repartir',f.allocationBaseBOB)+amountRow('40% · Sueldo personal antes de retiros',f.salaryBOB)+amountRow('30% · Reinversión',f.expansionBOB)+amountRow('20% · Garantías',f.warrantyBOB)+amountRow('10% · Marketing / operaciones',f.marketingBOB,'Incluye el ajuste de redondeo')+'</details>'+
- '<div class="grid"><section class="panel"><h2>Referencias de ganancia y sueldo</h2><div class="row"><span>Caja del negocio (referencia)</span><b>'+money(f.businessBoxBOB)+' Bs</b></div><p class="help">Reposición + reinversión + garantías + marketing. Es un flujo acumulado de ventas, no el dinero actual del banco: un mismo capital puede haberse reutilizado.</p><div class="row"><span>Retiros desde billetera registrados</span><b>'+money(f.salaryWithdrawnBOB)+' Bs</b></div><div class="row"><span>Sueldo confirmado disponible para retirar</span><b>'+money(f.salaryAvailableBOB)+' Bs</b></div><p class="help">'+(locked?'Retiros bloqueados mientras haya deuda pendiente.':'El retiro requiere saldo suficiente en la cuenta de salida y sueldo confirmado disponible.')+'</p>'+(Number(f.salaryOverdrawnBOB)>0?'<p class="error">Lo ya registrado contra sueldo excede el reparto confirmado en '+money(f.salaryOverdrawnBOB)+' Bs. No hay más sueldo disponible.</p>':'')+'</section><section class="panel"><h2>Costo real y tasa comercial</h2><p>7 USDT → 84,35 Bs implica 12,05 Bs/USDT. Si cobras 100 Bs, el resultado es 15,65 Bs; a la tasa comercial de 13 sería 9 Bs.</p><p class="help">Si 84,35 Bs aparece con ≈ en Binance Pay, registra “Equivalente aproximado”. Para repartir esa ganancia, utiliza el costo confirmado de adquisición. Los préstamos se ajustan al costo de reponer el principal cuando se termina de devolver.</p><p class="help">Las ventas antiguas registradas sí alimentan este plan, sin volver a mover saldos. Los aportes y préstamos no son ganancias. Los datos del archivo v3 deben incorporarse como ventas para incluirse.</p></section></div>'+
+ '<details class="panel"><summary>Ver cobros y costo de lo vendido</summary>'+
+ amountRow('Cobros',f.incomeBOB,f.totalSales+' ventas registradas; no es el saldo del banco')+
+ amountRow('Costo de lo vendido',f.costBOB,'Costo registrado, ajustado al liquidar préstamos')+
+ '</details>'+incomeAudit+
  '<section class="panel"><h2>Capital prestado</h2><p class="help">Debes devolver la moneda original. Registrar un préstamo no es ingreso por venta; devolver el principal no es un gasto operativo. Los préstamos no incluyen intereses.</p><div class="table-wrap"><table><thead><tr><th>Prestamista</th><th>Principal</th><th>Usado en ventas</th><th>Pendiente</th><th></th></tr></thead><tbody>'+loans.map(l=>'<tr><td>'+esc(l.lender)+'<small>'+date(l.date)+'</small></td><td>'+money(l.principal)+' '+currency(l.currency)+'</td><td>'+money(l.used)+' '+currency(l.currency)+'</td><td>'+money(l.outstanding)+' '+currency(l.currency)+'</td><td>'+(Number(l.outstanding)>0?button('loan_repay','Registrar devolución',l.id):'<span class="pill">Liquidado</span>')+'</td></tr>').join('')+'</tbody></table></div>'+(loans.length?'':empty('Todavía no hay préstamos registrados.'))+'</section>';
 }
 function financeForm(type,id=''){
@@ -1917,6 +1913,6 @@ function capitalLoans(){
 function financialSummary(){
  const f=summary.finance;
  return '<section class="panel gap"><div class="panel-top"><h2>Asesoría financiera · todas tus ventas</h2>'+button('nav','Ver detalle','finance')+
-  '</div><div id="overview-finance-budget">'+budgetHeadline()+'</div><p class="help">'+f.totalSales+' ventas '+(f.baselineDate?'desde el inicio de asesoría':'acumuladas; incluye ventas anteriores')+
-  '. El presupuesto no cambia al seleccionar el mes en Resumen.</p><div class="row"><span>Resultado de ventas y transferencias, antes de gastar el plan</span><b>'+money(f.netResultBOB)+' Bs</b></div><div class="row"><span>Costo de perfiles aún sin vender</span><b>'+money(f.inventoryBOB)+' Bs</b></div><div class="row"><span>Sueldo confirmado disponible para retirar</span><b>'+money(f.salaryAvailableBOB)+' Bs</b></div></section>';
+  '</div><div id="overview-finance-budget">'+budgetHeadline()+budgetCards()+'</div><p class="help">'+f.totalSales+' ventas '+(f.baselineDate?'desde el inicio de asesoría':'acumuladas; incluye ventas anteriores')+
+  '. El presupuesto no cambia al seleccionar el mes en Resumen.</p><div class="row"><span>Cobros</span><b>'+money(f.incomeBOB)+' Bs</b></div><div class="row"><span>Costo de lo vendido</span><b>'+money(f.costBOB)+' Bs</b></div><div class="row"><span>Costo de perfiles aún sin vender</span><b>'+money(f.inventoryBOB)+' Bs</b></div><div class="row"><span>Sueldo confirmado disponible para retirar</span><b>'+money(f.salaryAvailableBOB)+' Bs</b></div></section>';
 }

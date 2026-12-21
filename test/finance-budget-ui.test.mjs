@@ -30,14 +30,15 @@ async function financeUi(){
     withdrawals:[{id:'new',category:'expansion',amountBs:187.68,date:'2026-12-20',purpose:'Alta de panel',source:'linked',walletName:'Binance',walletAmount:'16.000000',walletCurrency:'USDT'},{id:'proof',category:'salary',amountBs:25,date:'2026-12-16',purpose:'Motivo <demo>',source:'budget'},{id:'yango',category:'salary',amountBs:7,date:'2026-12-18',purpose:'Yango Moto',source:'linked',walletName:'Banca Móvil',walletAmount:'7',walletCurrency:'BOB'}]};render()`,context);
   return {document,context};
 }
-test('Asesoría: saldo disponible primero, montos secundarios e historial del rubro opcional',async()=>{
+test('Asesoría: solo saldo disponible por rubro e historial del rubro opcional',async()=>{
   const {document,context}=await financeUi();
   const root=document.querySelector('#finance-budget-content');
   assert.equal(root.querySelector('[data-budget-total]').textContent,'335,81 Bs');
   const salary=root.querySelector('[data-budget-available="salary"]');
   assert.equal(salary.textContent,'137,71 Bs');
-  assert.match(salary.closest('.card').textContent,/Asignado: 198,71 Bs · Gastado: 61,00 Bs/);
-  assert.match(salary.closest('.card').textContent,/Sueldo confirmado para retirar: 92,30 Bs/);
+  assert.doesNotMatch(salary.closest('.card').textContent,/198,71|61,00|Asignado|Gastado/);
+  assert.doesNotMatch(salary.closest('.card').textContent,/92,30/);
+  assert.match(root.textContent,/Sueldo confirmado para retirar: 92,30 Bs/);
   assert.doesNotMatch([...document.querySelectorAll('main .value')].map(e=>e.textContent).join(' '),/198,71/);
   assert.ok(document.querySelector('#budget-history-salary').hasAttribute('hidden'));
   document.querySelector('#budget-history-button-salary').click();
@@ -46,7 +47,9 @@ test('Asesoría: saldo disponible primero, montos secundarios e historial del ru
   assert.match(document.querySelector('#budget-history-salary').textContent,/Yango Moto.*−7,00 Bs/s);
   document.querySelector('#budget-history-button-expansion').click();
   assert.match(root.textContent,/Marketing previsto.*-4,05 Bs/s);
-  assert.match(root.textContent,/Reinversión del negocio.*137,85 Bs/s);
+  assert.equal(root.querySelector('[data-budget-available=expansion]').textContent,'110,25 Bs');
+  assert.doesNotMatch(document.querySelector('main').textContent,/198,71|137,85|61,00|Referencias de ganancia y sueldo|Costo real y tasa comercial|Ganancia bruta|para repartir/i);
+  assert.match(document.querySelector('main').textContent,/Cobros.*Costo de lo vendido.*Capital prestado/s);
   assert.equal(root.querySelectorAll('[data-action="budget-new"]').length,4);
   assert.equal(root.querySelector('demo'),null);
   assert.match(root.textContent,/Motivo <demo>/);
@@ -165,6 +168,8 @@ test('Resumen y Asesoría usan el disponible acumulado y nunca la asignación br
  const {document,context}=await financeUi();
  vm.runInContext("page='overview';render()",context);
  assert.equal(document.querySelector('#overview-finance-budget [data-budget-total]').textContent,'335,81 Bs');
+ assert.equal(document.querySelector('#overview-finance-budget [data-budget-available=salary]').textContent,'137,71 Bs');
+ assert.doesNotMatch(document.querySelector('#overview-finance-budget').textContent,/198,71|61,00|Asignado|Gastado/);
  assert.doesNotMatch([...document.querySelectorAll('main .value')].map(e=>e.textContent).join('|'),/198,71/);
  vm.runInContext("financeBudget=null;renderFinanceBudget()",context);
  assert.equal(document.querySelector('#overview-finance-budget [data-budget-total]').textContent,'—');
