@@ -141,3 +141,17 @@ test('Reinversión muestra salida de Binance y referencia en Bs sin escoger una 
     for(const id of ['bank','binance'])assert.ok(selector.querySelector('[value='+id+']'));
   }
 });
+
+test('Referencias de revendedores se despliegan sin cambiar el saldo del plan',async()=>{
+ const {document,context}=await financeUi();
+ vm.runInContext("financeBudget.resellerReferences=[{date:'2026-12-18',product:'Acceso <demo>',variant:'Perfil',reseller:'Reseller ficticio',grossBs:30,costBs:26,marginBs:4},{date:'2026-12-19',product:'Pendiente demo',reseller:'Reseller ficticio',grossBs:null,costBs:20,marginBs:null}];render()",context);
+ assert.ok(document.querySelector('#budget-history-resellers').hasAttribute('hidden'));
+ assert.equal(document.querySelector('#finance-budget-content .card .value').textContent,'137,71 Bs');
+ document.querySelector('#budget-history-button-resellers').click();
+ const section=document.querySelector('#budget-history-resellers');
+ assert.equal(section.hasAttribute('hidden'),false);
+ assert.match(section.textContent,/solo referencia.*No cambian el presupuesto.*Acceso <demo> · Perfil.*30,00 Bs.*26,00 Bs.*\+4,00 Bs/s);
+ assert.match(section.textContent,/Pendiente demo.*Pendiente.*20,00 Bs.*Pendiente/s);
+ assert.equal(section.querySelector('demo'),null);
+ assert.equal(document.querySelector('#finance-budget-content .card .value').textContent,'137,71 Bs');
+});

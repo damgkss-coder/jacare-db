@@ -166,3 +166,19 @@ test('Cuentas separa las fichas propias y los revendedores, con vencimiento visi
  assert.equal(document.querySelector('#account-scope-resellers'),null);
  assert.doesNotMatch(document.querySelector('main').textContent,/Solo Central|servicio@example.test/);
 });
+
+test('Usuarios muestra una venta, ingreso y ganancia en Bs; Ver ventas abre solo las del vendedor',async()=>{
+  const {document,context}=await adminUi();
+  vm.runInContext(`page='users';usersData={month:'2026-12',
+    admin:{id:'admin',name:'Piero',username:'admin',stats:{sales:0,incomeBOB:0,profitBOB:0}},
+    users:[{id:'s1',name:'Patrick',username:'patrick',stats:{sales:1,resellerSales:1,incomeBOB:40,profitBOB:13,lastSaleAt:'2026-12-16'}}]};
+    window.scrollTo=()=>{};render()`,context);
+  const row=[...document.querySelectorAll('tbody tr')].find(r=>r.textContent.includes('Patrick'));
+  assert.deepEqual([...row.querySelectorAll('td.money')].map(n=>n.textContent),['1','40,00 Bs','13,00 Bs']);
+  row.querySelector('[data-action="user-sales"]').dispatchEvent(new document.defaultView.Event('click',{bubbles:true}));
+  assert.equal(vm.runInContext('salesView',context),'assigned');
+  vm.runInContext(`resellerData={sales:[record,{...record,resellerId:'other',product:'Venta ajena'},
+    {...record,date:'2026-11-16',product:'Venta otro mes'}]};renderResellerRows()`,context);
+  assert.match(document.querySelector('#reseller-rows').textContent,/Spotify/);
+  assert.doesNotMatch(document.querySelector('#reseller-rows').textContent,/Venta ajena|Venta otro mes/);
+});

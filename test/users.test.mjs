@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {MemoryStore,Store} from '../src/store.mjs';
 import {makeServer} from '../src/server.mjs';
+import {userSummaries} from '../src/analytics.mjs';
 import {validateBackup} from '../src/validation.mjs';
 import {PGlite} from '@electric-sql/pglite';
 const secret='secreto-multiusuario-de-prueba-con-mas-de-32-caracteres',adminPass='contrasena-madre-de-prueba-larga';
@@ -110,4 +111,16 @@ test('PostgreSQL: usuarios únicos, lectura por vendedor y restablecer archiva l
   assert.equal((await db.query('SELECT count(*)::int AS n FROM operations_archive')).rows[0].n,3);
   validateBackup(await s.backup());assert.equal((await s.read()).clients.length,2);
  }finally{await db.close();}
+});
+
+
+test('Usuarios: una anulación posterior no deja ventas fantasmas ni un total negativo en otro mes',()=>{
+ const origin={id:'legacy-a',userId:'p',type:'sale',date:'2026-12-02T13:00:00Z',saleDate:'2026-11-30',
+  incomeUSDT:'3.000000',incomeBOB:'40.000000',costUSDT:'2.000000',profitUSDT:'1.000000',profitBOB:'10.000000',rate:'13.000000'};
+ const undo={id:'undo',type:'reversal',originalType:'sale',reverses:origin.id,date:'2026-12-03T13:00:00Z'};
+ const reported={date:'2026-11-29',status:'reported',resellerId:'p',retailCents:3500,wholesaleCents:2300};
+ const result=userSummaries([origin,undo],'2026-11',[reported],{activeOnly:true});
+ assert.equal(result.p.sales,1);assert.equal(result.p.legacySales,0);assert.equal(result.p.resellerSales,1);
+ assert.equal(result.p.incomeBOB,'35.000000');assert.equal(result.p.profitBOB,'12.000000');
+ assert.deepEqual(userSummaries([origin,undo],'2026-12',[reported],{activeOnly:true}),{});
 });

@@ -263,3 +263,43 @@ test('Historial solicitado desde Asesoría: PostgreSQL proyecta venta y variante
   assert.doesNotMatch(JSON.stringify(response.data),/Dato privado|\+59170000000|sealed|password/);
  }finally{await app.close();await db.close();}
 });
+
+for(const storage of ['Memoria','PostgreSQL'])test(storage+': ventas de revendedores informan solo el margen explícito de Central, sin sumar al plan',async()=>{
+ const db=storage==='PostgreSQL'?new PGlite():null;
+ const query=async(sql,args)=>!args&&sql.includes('CREATE TABLE')?{rows:await db.exec(sql)}:db.query(sql,args);
+ if(db)await db.waitReady;
+ const store=db?new Store({query,connect:async()=>({query,release(){}})}):new MemoryStore();
+ if(db)await store.init();
+ await seedBusiness(store);
+ const app=await boot(store);
+ try{
+  const call=await app.login('admin',pass);
+  const made=await call('/api/users/save',{username:'referencia',role:'seller',name:'Vendedor de prueba',password:sellerPass});
+  assert.equal(made.status,200);
+  const seller=await app.login('referencia',sellerPass);
+  const before=(await call(path+'?history=1&resellers=1')).data, books=await store.read();
+  const base={resellerId:made.data.id,resellerName:'Ejemplo',date:today(),createdAt:new Date().toISOString(),status:'reported',serviceType:'Perfil',createdBy:'admin',retailCents:4000,wholesaleCents:2800,
+    clientName:'Dato privado de ejemplo',accountEmail:'cuenta-privada@example.test',sealed:'dato-privado'};
+  await store.createResellerSale({...base,id:randomUUID(),product:'Completa',centralSaleCents:3000,supplierCostCents:2500});
+  await store.createResellerSale({...base,id:randomUUID(),product:'Sin precio Central',supplierCostCents:2500,status:'confirmed'});
+  await store.createResellerSale({...base,id:randomUUID(),product:'Sin costo Central',centralSaleCents:3000});
+  await store.createResellerSale({...base,id:randomUUID(),product:'Solo asignada',status:'assigned',retailCents:null});
+  await store.createResellerSale({...base,id:randomUUID(),product:'Estado inconsistente',status:'assigned'});
+  const after=(await call(path+'?history=1&resellers=1')).data;
+  assert.deepEqual(after.budget,before.budget);
+  assert.equal(after.salaryCashAvailableBs,before.salaryCashAvailableBs);
+  assert.deepEqual(after.history,before.history);
+  assert.equal(after.resellerReferences.length,3);
+  assert.deepEqual(after.resellerReferences.find(x=>x.product==='Completa'),{date:today(),product:'Completa',variant:'Perfil',reseller:'Ejemplo',grossBs:30,costBs:25,marginBs:5});
+  assert.equal(after.resellerReferences.find(x=>x.product==='Sin precio Central').marginBs,null);
+  assert.equal(after.resellerReferences.find(x=>x.product==='Sin costo Central').marginBs,null);
+  assert.doesNotMatch(JSON.stringify(after.resellerReferences),/privad|sealed|wholesale|retail/i);
+  assert.equal((await seller(path+'?resellers=1')).status,403);
+  assert.equal((await call(path+'?history=1')).data.resellerReferences,undefined);
+  const onlyReferences=(await call(path+'?resellers=1')).data;
+  assert.equal(onlyReferences.history,undefined);
+  assert.deepEqual(onlyReferences.resellerReferences,after.resellerReferences);
+  assert.equal((await call(path)).data.resellerReferences,undefined);
+  assert.deepEqual((await store.read()).wallets,books.wallets);
+ }finally{await app.close();if(db)await db.close();}
+});
