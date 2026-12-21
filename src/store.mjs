@@ -45,7 +45,7 @@ export class Store {
     }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
   }
   async readBudgetSalaryMicros(since=null){return budgetSalaryIn(this.pool,since);}
-  async readFinanceBudget({history=false}={}){
+  async readFinanceBudget({history=false,resellers=false}={}){
     const c=await this.pool.connect();
     try{
       await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -64,8 +64,13 @@ export class Store {
         ${history?', "saleDate" text,product text,"serviceType" text,"inventoryId" text':''})
         WHERE o.type IN ('sale','reversal','salary','transfer','loan_repay','budget_expense') ORDER BY t.created_at,t.id`);
       const {rows}=await c.query('SELECT '+budgetColumns+' FROM finance_budget_withdrawals ORDER BY spent_on DESC,created_at DESC,id DESC');
+      // Solo campos administrativos para la referencia, nunca correos, clientes o credenciales.
+      const references=resellers?(await c.query(`SELECT to_jsonb(o) AS data FROM reseller_sales AS t
+        CROSS JOIN LATERAL jsonb_to_record(t.data) AS o(date text,product text,"serviceType" text,"resellerName" text,status text,"retailCents" bigint,
+          "centralSaleCents" bigint,"supplierCostCents" bigint)
+        WHERE o."retailCents">0 AND o.status IN ('reported','confirmed') ORDER BY o.date DESC,t.created_at DESC,t.id`)).rows.map(x=>x.data):[];
       await c.query('COMMIT');
-      return {state:state||{},operations:ops.map(r=>r.data),withdrawals:rows.map(budgetRow)};
+      return {state:state||{},operations:ops.map(r=>r.data),withdrawals:rows.map(budgetRow),resellerReferences:references};
     }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
   }
   async createBudgetWithdrawal(input,actor){
@@ -360,9 +365,12 @@ export class MemoryStore {
       sum+BigInt(row.amountCents)*10_000n:sum,0n);
   }
   async readBudgetSalaryMicros(since=null){return this.budgetSalaryMicros(since);}
-  async readFinanceBudget(){
+  async readFinanceBudget({history=false,resellers=false}={}){
+    const resellerReferences=resellers?[...this.resellerSales.values()].filter(r=>r.retailCents>0&&['reported','confirmed'].includes(r.status))
+      .map(({date,product,serviceType,resellerName,status,retailCents,centralSaleCents,supplierCostCents})=>
+        ({date,product,serviceType,resellerName,status,retailCents,centralSaleCents,supplierCostCents})):[];
     return structuredClone({state:{financeBaseline:this.state.financeBaseline,loans:this.state.loans},operations:this.state.operations,
-      withdrawals:[...this.budgetWithdrawals.values()]});
+      withdrawals:[...this.budgetWithdrawals.values()],resellerReferences});
   }
   async createBudgetWithdrawal(input,actor){
     const run=this.tail.then(()=>{

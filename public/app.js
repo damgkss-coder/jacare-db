@@ -1233,9 +1233,9 @@ document.addEventListener('click',async e=>{
     else if(action==='form-eye'){const el=b.closest('form').elements[b.dataset.field];el.type=el.type==='password'?'text':'password';b.textContent=el.type==='text'?'Ocultar':'👁 Mostrar';}
     else if(action==='budget-new')budgetForm(id);
     else if(action==='budget-history'){
-      if(!budgetRollover.some(x=>x.id===id)||isSeller()||page!=='finance')return;
+      if((id!=='resellers'&&!budgetRollover.some(x=>x.id===id))||isSeller()||page!=='finance')return;
       if(openBudgetHistory.has(id))openBudgetHistory.delete(id);else openBudgetHistory.add(id);
-      if(openBudgetHistory.size&&!financeBudget?.history)await loadFinanceBudget();else renderFinanceBudget();
+      if((openBudgetHistory.has('resellers')&&!financeBudget?.resellerReferences)||([...openBudgetHistory].some(x=>x!=='resellers')&&!financeBudget?.history))await loadFinanceBudget();else renderFinanceBudget();
       document.getElementById('budget-history-button-'+id)?.focus();
     }
     else if(action==='start-finance-baseline'){if(state.financeBaseline){toast('La asesoría ya tiene punto de inicio.');return;}if(confirm('Esto marca tus saldos y deudas actuales como punto de partida. Las ventas anteriores se conservan, pero dejarán de formar parte del nuevo reparto. ¿Iniciar la asesoría desde hoy?'))await saveOperation({type:'finance_baseline',rate:state.settings.rate});}
@@ -1710,6 +1710,19 @@ function budgetHistoryTable(b,records){
     return `<tr><td>${row.date?date(row.date):'—'}</td><td>${name}${extras}</td><td class="${row.change<0?'negative':''}">${row.kind==='expense'&&row.countsTowardBudget===false?`— <small>${money(row.amountBs)} Bs registrados</small>`:budgetSigned(row.change)}</td></tr>`;
    }).join('')}</tbody></table></div>`:financeBudget?.history?empty('Todavía no hay movimientos en este rubro.'):'');
 }
+function budgetResellerReferences(){
+ const open=openBudgetHistory.has('resellers'),rows=financeBudget?.resellerReferences;
+ return `<div class="gap">${button('budget-history',open?'Ocultar ventas de revendedores':'Ver ventas de revendedores','resellers',`id="budget-history-button-resellers" aria-expanded="${open}" aria-controls="budget-history-resellers"`)}
+   <section id="budget-history-resellers" class="gap"${open?'':' hidden'}>
+     ${open?`<h3>Ventas de revendedores · solo referencia</h3>
+       <p class="help">No cambian el presupuesto, el sueldo confirmado ni Capital. Los montos informados no acreditan por sí solos un ingreso recibido por Jacaré Central.</p>
+       ${rows?.length?`<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Servicio / revendedor</th><th>Precio de Central</th><th>Costo de Central</th><th>Margen de Central</th></tr></thead><tbody>${rows.map(r=>
+         `<tr><td>${r.date?date(r.date):'—'}</td><td>${esc(r.product)}${r.variant?' · '+esc(r.variant):''}<small>${esc(r.reseller)}</small></td>
+          <td>${r.grossBs==null?'Pendiente':money(r.grossBs)+' Bs'}</td><td>${r.costBs==null?'Pendiente':money(r.costBs)+' Bs'}</td>
+          <td>${r.marginBs==null?'Pendiente':budgetSigned(r.marginBs)}</td></tr>`).join('')}</tbody></table></div>`:
+         rows?empty('No hay ventas de revendedores registradas.'):'<p class="help">Consultando ventas de revendedores…</p>'}` : ''}
+   </section></div>`;
+}
 function renderFinanceBudget(){
   const content=$('#finance-budget-content'),status=$('#finance-budget-status');if(!content||!status||isSeller()||!summary?.finance)return;
   status.textContent=financeBudgetError||(financeBudgetBusy?'Cargando los movimientos…':'');
@@ -1726,15 +1739,17 @@ function renderFinanceBudget(){
     }).join('')}</div>
     ${budgetRollover.map(b=>`<section id="budget-history-${b.id}" class="gap"${openBudgetHistory.has(b.id)?'':' hidden'}><h3>${b.title}: historial</h3>
       <p class="help">El aporte usa el resultado acumulado del plan y sus redondeos. Las ventas estimadas no son efectivo confirmado.</p>
-      ${openBudgetHistory.has(b.id)?budgetHistoryTable(b,records):''}</section>`).join('')}`;
+      ${openBudgetHistory.has(b.id)?budgetHistoryTable(b,records):''}</section>`).join('')}
+    ${budgetResellerReferences()}`;
 }
 async function loadFinanceBudget(){
   if(!state||isSeller()||page!=='finance'||financeBudgetBusy)return;
   const epoch=++financeBudgetEpoch;financeBudgetBusy=true;financeBudgetError='';renderFinanceBudget();
-  const history=openBudgetHistory.size>0;
-  try{const data=await api('finance-budget'+(history?'?history=1':''));if(epoch===financeBudgetEpoch)financeBudget=data;}
+  const history=[...openBudgetHistory].some(id=>id!=='resellers'),resellers=openBudgetHistory.has('resellers');
+  const query=[history?'history=1':'',resellers?'resellers=1':''].filter(Boolean).join('&');
+  try{const data=await api('finance-budget'+(query?'?'+query:''));if(epoch===financeBudgetEpoch)financeBudget=data;}
   catch(err){if(epoch===financeBudgetEpoch)financeBudgetError=err.message;}
-  finally{if(epoch===financeBudgetEpoch){financeBudgetBusy=false;renderFinanceBudget();if(!history&&!financeBudgetError&&openBudgetHistory.size&&!financeBudget?.history)loadFinanceBudget();}}
+  finally{if(epoch===financeBudgetEpoch){financeBudgetBusy=false;renderFinanceBudget();if(!financeBudgetError&&((!history&&[...openBudgetHistory].some(x=>x!=='resellers')&&!financeBudget?.history)||(!resellers&&openBudgetHistory.has('resellers')&&!financeBudget?.resellerReferences)))loadFinanceBudget();}}
 }
 const eligibleBudgetWallet=w=>!!w&&!w.archived&&!w.providerId&&w.id!=='loan-petty'&&['BOB','USDT'].includes(w.currency);
 function budgetPreview(f){

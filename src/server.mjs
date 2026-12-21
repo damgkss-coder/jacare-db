@@ -437,7 +437,7 @@ export function makeServer(store,config){
         const b=await body(),s=await store.read(admin?null:me.id),a=s.accounts?.find(a=>a.id===b.id&&!a.archived&&!a.cancelled);
         if(!a||!canSeeAccount(me,a))throw Error('Cuenta no disponible.');return send(200,unseal(a,config.secret));
       }
-      if(p===FINANCE_BUDGET_PATH)return await financeBudgetApi({store,actor:me,method:req.method,body,send,today,history:url.searchParams.get('history')==='1'});
+      if(p===FINANCE_BUDGET_PATH)return await financeBudgetApi({store,actor:me,method:req.method,body,send,today,history:url.searchParams.get('history')==='1',resellers:url.searchParams.get('resellers')==='1'});
       if(p==='/api/report'&&req.method==='GET'){
         const month=url.searchParams.get('month')||'';if(month&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw Error('Mes inválido.');
         if(!admin){

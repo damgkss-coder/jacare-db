@@ -49,7 +49,16 @@ export function budgetEntryInPeriod(entry,since){
   return new Date(entry.createdAt||entry.recordedAt||entry.date).getTime()>=new Date(since).getTime();
 }
 
-export function financeBudgetView({state,operations,withdrawals},{history=false}={}){
+const referenceCents=value=>Number.isSafeInteger(value)&&value>=0?value:null;
+function resellerBudgetReferences(rows){
+  return rows.filter(row=>Number.isSafeInteger(row.retailCents)&&row.retailCents>0&&['reported','confirmed'].includes(row.status)).map(row=>{
+    const gross=referenceCents(row.centralSaleCents),cost=referenceCents(row.supplierCostCents);
+    const pesos=cents=>cents===null?null:cents/100;
+    return {date:row.date,product:row.product||'Venta sin nombre',variant:row.serviceType||'',reseller:row.resellerName||'Revendedor',
+      grossBs:pesos(gross),costBs:pesos(cost),marginBs:gross===null||cost===null?null:pesos(gross-cost)};
+  }).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
+}
+export function financeBudgetView({state,operations,withdrawals,resellerReferences=[]},{history=false,resellers=false}={}){
   const since=state.financeBaseline?.date;
   const spent=Object.fromEntries(categories.map(k=>[k,0n]));
   for(const entry of withdrawals)if(budgetEntryInPeriod(entry,since))spent[entry.category]+=BigInt(entry.amountCents)*10_000n;
@@ -74,15 +83,15 @@ export function financeBudgetView({state,operations,withdrawals},{history=false}
     .map(o=>({id:o.id,category:'salary',amountBs:toBs(units(o.salaryBOB)),date:businessDay.format(new Date(o.date)),
       purpose:o.note||'Retiro de caja registrado en Capital',source:'cash',
       countsTowardBudget:budgetEntryInPeriod({createdAt:o.recordedAt||o.date},since)&&!undone.has(o.id),reversed:undone.has(o.id)}));
-  return {budget,...(history?{history:finance.budgetHistory}:{}),salaryCashAvailableBs:toBs(units(finance.salaryAvailableBOB)),
+  return {budget,...(history?{history:finance.budgetHistory}:{}),...(resellers?{resellerReferences:resellerBudgetReferences(resellerReferences)}:{}),salaryCashAvailableBs:toBs(units(finance.salaryAvailableBOB)),
     withdrawals:[...withdrawals.map(entry=>budgetEntryView(entry,budgetEntryInPeriod(entry,since))),...cashRows,...linkedRows]
       .sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id))};
 }
 
-export async function financeBudgetApi({store,actor,method,body,send,today,history=false}){
+export async function financeBudgetApi({store,actor,method,body,send,today,history=false,resellers=false}){
   if(actor?.role!=='admin')return send(403,{error:'Esta acción solo la puede hacer el administrador.'});
   try{
-    if(method==='GET')return send(200,financeBudgetView(await store.readFinanceBudget({history}),{history}));
+    if(method==='GET')return send(200,financeBudgetView(await store.readFinanceBudget({history,resellers}),{history,resellers}));
     if(method==='POST'){
       const input=entryInput(await body(),today());
       const key=BUDGET_EXPENSE_KEY_PREFIX+input.id;
