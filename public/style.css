@@ -310,3 +310,8 @@ nav [data-id="settings"] {
 .combo-plan-list li{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .8rem}
 .combo-plan-list button{white-space:normal;text-align:left;overflow-wrap:anywhere}
 @media(max-width:650px){.combo-plan-row{grid-template-columns:repeat(2,minmax(0,1fr))}.combo-plan-row label:first-of-type{grid-column:1/-1}}
+
+/* Reference nested under the commercial rate, including small screens. */
+.top-actions .commercial-rate{display:inline-block;white-space:normal;line-height:1.35}
+.commercial-rate-reference{display:block;color:var(--muted);font-size:.72rem}
+@media(max-width:650px){.top-actions .commercial-rate{max-width:100%;font-size:.72rem}}

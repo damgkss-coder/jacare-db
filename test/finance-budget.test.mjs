@@ -5,6 +5,7 @@ import test from 'node:test';
 import {PGlite} from '@electric-sql/pglite';
 import {makeServer} from '../src/server.mjs';
 import {MemoryStore,Store,today} from '../src/store.mjs';
+import {financeBudgetView} from '../src/finance-budget.mjs';
 
 const pass='administrador-ficticio-para-presupuesto',sellerPass='vendedor-ficticio-para-presupuesto';
 const path='/api/finance-budget',op='/api/operation';
@@ -221,4 +222,44 @@ for(const storage of ['Memoria','PostgreSQL'])test(storage+': gasto de reinversi
     assert.equal((await admin('/api/report')).data.finance.salaryAvailableBOB,'143.800000');
     assert.equal((await store.read()).wallets.find(w=>w.id==='binance').balance,'50.000000');
   }finally{await app.close();await db?.close();}
+});
+
+test('Aportes al plan: usa diferencias del reparto acumulado para ventas, pérdidas, redondeos y otros ajustes',()=>{
+ const sale=(id,profit,date,extra={})=>({id,type:'sale',product:id,serviceType:'Perfil',date:'2026-12-'+date+'T12:00:00Z',saleDate:'2026-12-'+date,costBOB:'30',incomeBOB:String(30+profit),profitBOB:String(profit),costEvidence:'confirmed',...extra});
+ const operations=[sale('Anterior',40,'01'),sale('Netflix',10,'03'),sale('Ridículo',90,'04'),sale('Otro',0.01,'05',{costEvidence:'approximate'}),
+  sale('Pérdida',-12,'06'),{id:'undo',type:'reversal',date:'2026-12-07T12:00:00Z',reverses:'Ridículo',originalType:'sale'},sale('Recuperación',3.09,'08'),
+  {id:'fx',type:'transfer',date:'2026-12-09T12:00:00Z',rate:'12',profitUSDT:'-0.003'}];
+ const state={financeBaseline:{date:'2026-12-02T00:00:00Z'},loans:[]};
+ const result=financeBudgetView({state,operations,withdrawals:[]},{history:true});
+ assert.equal(result.history.length,5);
+ const found=result.history.find(r=>r.product==='Netflix');
+ assert.equal(found.date,'2026-12-03');assert.equal(found.variant,'Perfil');
+ assert.equal(found.grossBs,40);assert.equal(found.costBs,30);assert.equal(found.profitBs,10);
+ assert.deepEqual(found.contributions,{salary:4,expansion:3,guarantees:2,marketing:1});
+ assert.equal(result.history.find(r=>r.product==='Otro').estimated,true);
+ assert.equal(result.history.find(r=>r.product==='Pérdida').contributions.salary,-4);
+ for(const [k,v] of Object.entries(result.budget)){
+  assert.equal(result.history.reduce((sum,row)=>sum+Math.round(row.contributions[k]*100),0),Math.round(v.allocatedBs*100),k);
+ }
+ assert.equal(financeBudgetView({state,operations,withdrawals:[]}).history,undefined);
+});
+
+test('Historial solicitado desde Asesoría: PostgreSQL proyecta venta y variante sin clientes ni credenciales',async()=>{
+ const db=new PGlite();await db.waitReady;
+ const query=async(sql,args)=>!args&&sql.includes('CREATE TABLE')?{rows:await db.exec(sql)}:db.query(sql,args);
+ const store=new Store({query,connect:async()=>({query,release(){}})});
+ await store.init();const app=await boot(store);
+ try{
+  await seedBusiness(store);
+  await store.operation({type:'sale',providerId:'gudfy',destinationId:'bank',cost:'30',costCurrency:'BOB',received:'40',rate:'13',product:'Netflix',serviceType:'Perfil',
+   client:{name:'Dato privado cliente ficticio',phone:'+59170000000'},historical:true,saleDate:today()},'budget-history-sample',actor);
+  const admin=await app.login('admin',pass),anon=await app.login();
+  assert.equal((await anon(path+'?history=1')).status,401);
+  assert.equal((await admin(path)).data.history,undefined);
+  const response=await admin(path+'?history=1');
+  assert.equal(response.status,200);
+  const row=response.data.history.find(r=>r.product==='Netflix');assert.equal(row.variant,'Perfil');
+  assert.deepEqual(row.contributions,{salary:4,expansion:3,guarantees:2,marketing:1});
+  assert.doesNotMatch(JSON.stringify(response.data),/Dato privado|\+59170000000|sealed|password/);
+ }finally{await app.close();await db.close();}
 });

@@ -21,23 +21,33 @@ async function financeUi(){
   // Disable only automatic first boot; initial state here is a controlled simulated admin session.
   vm.runInContext(source.replace("Promise.resolve().then(()=>otherAccountPage()?login():reload()).catch(err=>{login();if(!err.message.includes('Inicia sesión'))$('#login-error').textContent=err.message;});",''),context);
   vm.runInContext(`state=fixture;summary=totals;page='finance';financeBudget={budget:{
-    salary:{allocatedBs:183.80,withdrawnBs:25,availableBs:158.80},
+    salary:{allocatedBs:198.71,withdrawnBs:61,availableBs:137.71},
     guarantees:{allocatedBs:91.9,withdrawnBs:0,availableBs:91.9},
     marketing:{allocatedBs:45.95,withdrawnBs:50,availableBs:-4.05}},
-    withdrawals:[{id:'new',category:'expansion',amountBs:187.68,date:'2026-12-20',purpose:'Alta de panel',source:'linked',walletName:'Binance',walletAmount:'16.000000',walletCurrency:'USDT'},{id:'proof',category:'salary',amountBs:25,date:'2026-12-16',purpose:'Motivo <demo>',source:'budget'}]};render()`,context);
+    salaryCashAvailableBs:92.30,
+    history:[{date:'2026-12-17',kind:'sale',product:'Netflix',variant:'Perfil',grossBs:40,costBs:30,profitBs:10,contributions:{salary:4,expansion:3,guarantees:2,marketing:1}}],
+    withdrawals:[{id:'new',category:'expansion',amountBs:187.68,date:'2026-12-20',purpose:'Alta de panel',source:'linked',walletName:'Binance',walletAmount:'16.000000',walletCurrency:'USDT'},{id:'proof',category:'salary',amountBs:25,date:'2026-12-16',purpose:'Motivo <demo>',source:'budget'},{id:'yango',category:'salary',amountBs:7,date:'2026-12-18',purpose:'Yango Moto',source:'linked',walletName:'Banca Móvil',walletAmount:'7',walletCurrency:'BOB'}]};render()`,context);
   return {document,context};
 }
-test('Asesoría: retiro de Bs25 deja Bs158,80 del sueldo previsto, y reinversión habilita registrar un gasto',async()=>{
+test('Asesoría: saldo disponible primero, montos secundarios e historial del rubro opcional',async()=>{
   const {document,context}=await financeUi();
   const root=document.querySelector('#finance-budget-content');
-  assert.match(root.textContent,/Sueldo previsto.*183,80 Bs.*25,00 Bs.*158,80 Bs/s);
+  assert.equal(root.querySelector('.card .value').textContent,'137,71 Bs');
+  assert.match(root.querySelector('.card').textContent,/Asignado: 198,71 Bs · Gastado: 61,00 Bs/);
+  assert.match(root.querySelector('.card').textContent,/Sueldo confirmado para retirar: 92,30 Bs/);
+  assert.ok(document.querySelector('#budget-history-salary').hasAttribute('hidden'));
+  document.querySelector('#budget-history-button-salary').click();
+  assert.equal(document.querySelector('#budget-history-button-salary').getAttribute('aria-expanded'),'true');
+  assert.match(document.querySelector('#budget-history-salary').textContent,/Netflix · Perfil.*Venta 40,00 Bs · Costo 30,00 Bs · Ganancia \+10,00 Bs.*\+4,00 Bs/s);
+  assert.match(document.querySelector('#budget-history-salary').textContent,/Yango Moto.*−7,00 Bs/s);
+  document.querySelector('#budget-history-button-expansion').click();
   assert.match(root.textContent,/Marketing previsto.*-4,05 Bs/s);
   assert.match(root.textContent,/Reinversión del negocio.*137,85 Bs/s);
   assert.equal(root.querySelectorAll('[data-action="budget-new"]').length,4);
   assert.equal(root.querySelector('demo'),null);
   assert.match(root.textContent,/Motivo <demo>/);
   assert.match(root.textContent,/Nota histórica · no descontó saldo/);
-  assert.match(root.textContent,/187,68 BsBinance · 16 USDT/);
+  assert.match(root.textContent,/Alta de panel.*Binance · 16 USDT.*−187,68 Bs/s);
   vm.runInContext("budgetForm('salary')",context);
   const form=document.querySelector('#finance-budget-form');
   assert.equal(form.dataset.category,'salary');

@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+const app=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+const helper=app.slice(app.indexOf('function freshMoneyQuote'),app.indexOf('function renderMoneyQuote'));
+test('market reference handles missing, fresh, and stale quotes without changing the commercial input',()=>{
+ const header={dataset:{marketRate:'compact'}};
+ const detail={dataset:{marketRate:'detail'}};
+ const settings={rate:13};
+ const input={value:'13.75'};
+ const ctx=vm.createContext({settings,input,document:{querySelectorAll(selector){assert.equal(selector,'[data-market-rate]');return [header,detail];}}});
+ vm.runInContext(app.match(/^const money=n=>[^\n]+/m)[0]+'\nlet binanceQuote=null;\n'+helper,ctx);
+ assert.match(vm.runInContext('marketRateText(null)',ctx),/consultando/);
+ assert.match(vm.runInContext('marketRateText({})',ctx),/sin cotización disponible/);
+ vm.runInContext("binanceQuote={rate:'11.25',checkedAt:new Date().toISOString()};renderMarketRate()",ctx);
+ assert.match(header.textContent,/11,25 Bs\/USDT.*\(BO\)/);
+ assert.match(detail.textContent,/compra de USDT/);
+ assert.doesNotMatch(detail.textContent,/dato antiguo/);
+ assert.match(vm.runInContext("marketRateText({...binanceQuote,stale:true})",ctx),/dato antiguo/);
+ assert.match(vm.runInContext("marketRateText({...binanceQuote,checkedAt:'2020-01-01T00:00:00Z'})",ctx),/dato antiguo/);
+ assert.equal(settings.rate,13);
+ assert.equal(input.value,'13.75');
+ assert.match(app,/Guardar tasa<\/button>[\s\S]{0,300}data-market-rate="detail"/);
+});

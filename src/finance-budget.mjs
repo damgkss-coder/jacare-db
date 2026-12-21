@@ -49,7 +49,7 @@ export function budgetEntryInPeriod(entry,since){
   return new Date(entry.createdAt||entry.recordedAt||entry.date).getTime()>=new Date(since).getTime();
 }
 
-export function financeBudgetView({state,operations,withdrawals}){
+export function financeBudgetView({state,operations,withdrawals},{history=false}={}){
   const since=state.financeBaseline?.date;
   const spent=Object.fromEntries(categories.map(k=>[k,0n]));
   for(const entry of withdrawals)if(budgetEntryInPeriod(entry,since))spent[entry.category]+=BigInt(entry.amountCents)*10_000n;
@@ -61,7 +61,7 @@ export function financeBudgetView({state,operations,withdrawals}){
   }));
   const linked=Object.fromEntries(categories.map(k=>[k,0n]));
   for(const o of operations)if(o.type==='budget_expense'&&categories.includes(o.budgetCategory)&&!undone.has(o.id)&&budgetEntryInPeriod(o,since))linked[o.budgetCategory]+=units(o.budgetAmountBOB);
-  const finance=financialReport(state,operations,spent.salary);
+  const finance=financialReport(state,operations,spent.salary,{budgetHistory:history});
   const allocations={salary:finance.projectedSalaryBOB,expansion:finance.projectedExpansionBOB,guarantees:finance.projectedWarrantyBOB,marketing:finance.projectedMarketingBOB};
   const cashSalary=units(finance.salaryWithdrawnBOB);
   const budget=Object.fromEntries(categories.map(category=>{
@@ -73,16 +73,16 @@ export function financeBudgetView({state,operations,withdrawals}){
   const cashRows=operations.filter(o=>o.type==='salary')
     .map(o=>({id:o.id,category:'salary',amountBs:toBs(units(o.salaryBOB)),date:businessDay.format(new Date(o.date)),
       purpose:o.note||'Retiro de caja registrado en Capital',source:'cash',
-      countsTowardBudget:budgetEntryInPeriod({createdAt:o.recordedAt||o.date},since)}));
-  return {budget,salaryCashAvailableBs:toBs(units(finance.salaryAvailableBOB)),
+      countsTowardBudget:budgetEntryInPeriod({createdAt:o.recordedAt||o.date},since)&&!undone.has(o.id),reversed:undone.has(o.id)}));
+  return {budget,...(history?{history:finance.budgetHistory}:{}),salaryCashAvailableBs:toBs(units(finance.salaryAvailableBOB)),
     withdrawals:[...withdrawals.map(entry=>budgetEntryView(entry,budgetEntryInPeriod(entry,since))),...cashRows,...linkedRows]
       .sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id))};
 }
 
-export async function financeBudgetApi({store,actor,method,body,send,today}){
+export async function financeBudgetApi({store,actor,method,body,send,today,history=false}){
   if(actor?.role!=='admin')return send(403,{error:'Esta acción solo la puede hacer el administrador.'});
   try{
-    if(method==='GET')return send(200,financeBudgetView(await store.readFinanceBudget()));
+    if(method==='GET')return send(200,financeBudgetView(await store.readFinanceBudget({history}),{history}));
     if(method==='POST'){
       const input=entryInput(await body(),today());
       const key=BUDGET_EXPENSE_KEY_PREFIX+input.id;
