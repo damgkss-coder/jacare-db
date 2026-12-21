@@ -71,16 +71,16 @@ async function api(path,data,method=data===undefined?'GET':'POST'){
 }
 function login(){userSalesScope=null;resetComboPlans();resetFinanceBudget();openBudgetHistory.clear();resellerEpoch++;resellerData=null;resellerBusy=false;resellerError='';salesView='standard';resetAccountViews();sellerFinanceMonth='';clearResellerSecret();portalVisibleRows=[];portalData=null;portalEpoch++;portalBusy=false;portalError='';portalQuery='';portalType='';portalStock='';portalPage=0;priceReview=null;priceRunId=null;priceReviewEpoch++;hideAccountSecrets();if(modal.open)modal.close();app.innerHTML=`<section class="panel login">${centralMark()}<h1>Jacaré Central</h1><p class="help">Panel privado de cuentas, ventas y distribuidores.</p><form id="login-form"><label>Usuario<input name="username" autocomplete="username" required maxlength="60"></label><label>Contraseña<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label><button class="primary">Entrar al panel</button><p id="login-error" class="error login-status" role="alert"></p></form></section>`;$('#ai-toggle').hidden=true;$('#ai-panel').hidden=true;window.jacareChat?.setSession(null);}
 async function loadUsers(){usersData=await api('users'+(reportMonth?'?month='+reportMonth:''));}
-async function reload(){[state,summary]=await Promise.all([api('state'),api('report'+(reportMonth?'?month='+reportMonth:''))]);if(!Object.keys(navNames()).includes(page))page='overview';if(page==='users'&&!isSeller())await loadUsers();if(page==='finance'&&!isSeller())resetFinanceBudget();if(onResellerAccounts()){resellerEpoch++;resellerData=null;resellerBusy=false;resellerError='';}render();if(!binanceQuote)refreshBinance();}
+async function reload(){[state,summary]=await Promise.all([api('state'),api('report'+(reportMonth?'?month='+reportMonth:''))]);if(!Object.keys(navNames()).includes(page))page='overview';if(page==='users'&&!isSeller())await loadUsers();if(!isSeller())resetFinanceBudget();if(onResellerAccounts()){resellerEpoch++;resellerData=null;resellerBusy=false;resellerError='';}render();if(!binanceQuote)refreshBinance();}
 function render(){
   hideAccountSecrets();
   if(!state)return login();
-  app.innerHTML=`<header><div class="topbar"><div class="brand">${centralMark()}<div>${isSeller()?'JACARE «'+esc(state.me.name)+'»<small>PANEL DE VENTAS</small>':'JACARÉ CENTRAL<small>PANEL ADMINISTRATIVO</small>'}</div></div><div class="top-actions">${state.me?`<span class="pill">${esc(state.me.name)}${isSeller()?'':' · administrador'}</span>`:''}<span class="pill${isSeller()?'':' commercial-rate'}">Tasa comercial: 1 USDT = ${money(state.settings.rate)} Bs${isSeller()?'':`<small class="commercial-rate-reference" data-market-rate="compact">${esc(marketRateText(binanceQuote,true))}</small>`}</span>${button(page==='portal'?'portal-refresh':resellerViewActive()?'reseller-refresh':'refresh','↻ Actualizar')}${isSeller()?button('my-password','Mi contraseña'):''}${button('logout','Salir')}</div></div><nav aria-label="Navegación principal">${Object.entries(navNames()).map(([id,name])=>button('nav',name,id,`class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}`)).join('')}</nav></header><main>${state.demo?'<div class="notice warning">DEMO TEMPORAL · Los datos se borran al reiniciar. No registres información real. Gemini está desactivado.</div>':''}${({overview,sales,accountsView,capitalView,comboGenerator:comboGeneratorView,finance,providersView,prices:priceCatalogView,portal:sellerPortalView,usersView,settings})[({accounts:'accountsView',capital:'capitalView',providers:'providersView',users:'usersView'}[page]||page)]()}</main>`;
+  app.innerHTML=`<header><div class="topbar"><div class="brand">${centralMark()}<div>${isSeller()?'JACARE «'+esc(state.me.name)+'»<small>PANEL DE VENTAS</small>':'JACARÉ CENTRAL<small>PANEL ADMINISTRATIVO</small>'}</div></div><div class="top-actions">${state.me?`<span class="pill">${esc(state.me.name)}${isSeller()?'':' · administrador'}</span>`:''}<span class="pill${isSeller()?'':' commercial-rate'}">Tasa comercial: 1 USDT = ${money(state.settings.rate)} Bs</span><div class="refresh-group">${isSeller()?'':`<span class="market-rate-badge" data-market-rate="compact">${esc(marketRateText(binanceQuote,true))}</span>`}${button(page==='portal'?'portal-refresh':resellerViewActive()?'reseller-refresh':'refresh','↻ Actualizar')}</div>${isSeller()?button('my-password','Mi contraseña'):''}${button('logout','Salir')}</div></div><nav aria-label="Navegación principal">${Object.entries(navNames()).map(([id,name])=>button('nav',name,id,`class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}`)).join('')}</nav></header><main>${state.demo?'<div class="notice warning">DEMO TEMPORAL · Los datos se borran al reiniciar. No registres información real. Gemini está desactivado.</div>':''}${({overview,sales,accountsView,capitalView,comboGenerator:comboGeneratorView,finance,providersView,prices:priceCatalogView,portal:sellerPortalView,usersView,settings})[({accounts:'accountsView',capital:'capitalView',providers:'providersView',users:'usersView'}[page]||page)]()}</main>`;
   if(page==='comboGenerator'&&!isSeller()){renderComboPlanTotals();renderComboPlanList();if(!comboPlans&&!comboLoading&&!comboError)loadComboPlans();}
   if(page==='prices'&&!isSeller()){syncReviewClock();renderPriceRows();if(!priceReview&&!priceReviewBusy)refreshPriceCatalog();}
   if(page==='portal'&&isSeller()){renderPortalRows();if(!portalData&&!portalBusy)loadSellerPortal();}
   if(resellerViewActive()){renderResellerRows();renderSellerFinance();renderResellerAccounts();if(!resellerData&&!resellerBusy&&!resellerError)loadResellerSales();}
-  if(page==='finance'&&!isSeller()){renderFinanceBudget();if(!financeBudget&&!financeBudgetBusy&&!financeBudgetError)loadFinanceBudget();}
+  if(['overview','finance'].includes(page)&&!isSeller()){renderFinanceBudget();if(!financeBudget&&!financeBudgetBusy&&!financeBudgetError)loadFinanceBudget();}
   $('#ai-toggle').hidden=isSeller();
   window.jacareChat?.setSession(isSeller()?null:state.me?.id, payload=>api('chat',payload));
 }
@@ -244,7 +244,7 @@ function resellerSharedRows(){
     <td class="wide"><small>${esc(s.accountEmail||'Sin correo guardado')}</small>
     ${s.hasPassword?button('reseller-detail','Ver contraseña',s.id,`data-reveal="1" ${s.legacy?'data-legacy="1"':''}`):'Sin contraseña guardada'}</td>
     <td><div class="actions">${button('reseller-detail','Ver detalle',s.id,s.legacy?'data-legacy="1"':'')}
-    ${seller?'':button('reseller-cost','Origen y precios',s.id)}</div></td></tr>`).join('')}</tbody></table></div>`;
+    ${seller?'':button('reseller-cost','Origen y precios',s.id)+button('reseller-reconcile','Contabilizar en Jacaré',s.id)}</div></td></tr>`).join('')}</tbody></table></div>`;
 }
 let sellerFinanceMonth='',sellerFormClients=[];
 function sellerFinanceView(){
@@ -402,6 +402,37 @@ function resellerCostForm(id){
   updateSupplierCostPreview();updateSupplierSettlement();
 }
 
+async function resellerReconcileForm(id){
+  if(isSeller())return;
+  const sale=page==='finance'?financeBudget?.resellerReferences?.find(row=>row.id===id):
+    onAssignedSales()?finishedResellerRows().find(row=>row.id===id):null;
+  if(!sale)return;
+  const epoch=messageEpoch,currentPage=page;
+  const r=await api('resellers/reconcile?id='+encodeURIComponent(id));
+  if(epoch!==messageEpoch||currentPage!==page||isSeller())return;
+  if(r.status==='linked'||r.status==='recognized'){
+    openModal('Venta ya contabilizada',`<p>${esc(sale.product)} · ${r.status==='linked'?'Vinculada a una venta de Central.':'Registrada en el plan de Jacaré.'} No se vuelve a sumar.</p>`);
+    return;
+  }
+  const hasAmounts=Number.isSafeInteger(r.expectedCentralSaleCents)&&Number.isSafeInteger(r.expectedSupplierCostCents);
+  const candidates=r.candidates||[];
+  const canLink=hasAmounts&&candidates.length>0;
+  const canRecognize=hasAmounts&&r.canRecognize===true&&!canLink;
+  const priceBs=hasAmounts?r.expectedCentralSaleCents/100:null,costBs=hasAmounts?r.expectedSupplierCostCents/100:null;
+  const info=`<p class="full"><b>${esc(sale.product)}</b> · ${esc(sale.resellerName||sale.reseller||'Revendedor')}<br>
+      Ingreso de Jacaré: ${resellerBs(priceBs)} · Costo: ${resellerBs(costBs)} · Margen: ${hasAmounts?budgetSigned(priceBs-costBs):'Pendiente'}.</p>`;
+  if(!canLink&&!canRecognize){
+    openModal('Contabilizar venta de revendedor',info+`<p class="notice">${esc(r.blockedReason||'Registra el costo y el precio de Central en Origen y precios antes de contabilizar.')}</p>`);
+    return;
+  }
+  openModal('Contabilizar venta de revendedor',`<form id="reseller-reconcile-form" class="form" data-id="${esc(id)}" data-mode="${canLink?'link':'recognize'}" data-central-cents="${r.expectedCentralSaleCents}" data-cost-cents="${r.expectedSupplierCostCents}">
+      ${info}
+      ${canLink?select('centralOperationId','Vincula la venta que ya registraste',opt('','Selecciona la venta','')+candidates.map(o=>opt(o.id,[o.date?date(o.date):'',o.product||'Venta',resellerBs(o.centralSaleCents/100)].filter(Boolean).join(' · '),'')).join(''),true):''}
+      <label class="full"><input type="checkbox" name="confirmReceived" required> Confirmo que Jacaré ya recibió este importe.</label>
+      ${canLink?'':'<label class="full"><input type="checkbox" name="confirmNotPreviouslyRecorded" required> Verifiqué que este cobro no está registrado en otra venta de Central.</label>'}
+      <p class="help full">${canLink?'Solo se vincula: no se suma otra vez.':'Tu margen entra al reparto y queda en el historial. No se mueve dinero ni se vuelve a descontar el costo.'}</p>
+      ${submit(canLink?'Vincular venta':'Contabilizar margen')}</form>`);
+}
 const renderResellerRows=()=>resellerSharedRows();
 async function loadResellerSales(){
   if(!state||!resellerViewActive())return;
@@ -959,6 +990,18 @@ document.addEventListener('submit',async e=>{
       if(!state)return;
       modal.close();await loadResellerSales();toast('Venta guardada. No se movieron saldos.');
     }
+    else if(f.id==='reseller-reconcile-form'){
+      if(isSeller())return;
+      const mode=f.dataset.mode;
+      if(b.confirmReceived!=='on'||(mode==='recognize'&&b.confirmNotPreviouslyRecorded!=='on'))throw Error('Confirma el ingreso recibido y revisa que no esté duplicado.');
+      if(mode==='link'&&!b.centralOperationId)throw Error('Selecciona la venta que ya registraste.');
+      await api('resellers/reconcile',{id:f.dataset.id,mode,expectedCentralSaleCents:Number(f.dataset.centralCents),
+        expectedSupplierCostCents:Number(f.dataset.costCents),confirmReceived:true,
+        ...(mode==='link'?{centralOperationId:b.centralOperationId}:{confirmNotPreviouslyRecorded:true})});
+      modal.close();await reload();
+      if(onAssignedSales())await loadResellerSales();
+      toast(mode==='link'?'Venta vinculada sin duplicar el margen.':'Margen contabilizado. No se movió dinero.');
+    }
     else if(f.id==='reseller-cost-form'){
       if(isSeller())return;
       const data={};
@@ -1158,6 +1201,7 @@ document.addEventListener('click',async e=>{
     else if(action==='reseller-refresh')await loadResellerSales();
     else if(action==='seller-manual')saleForm();
     else if(action==='seller-expiry-use'){const f=b.closest('form');if(isSeller()&&f?.id==='seller-manual-form'&&b.dataset.due)f.querySelector('[name="expiresAt"]').value=b.dataset.due;}
+    else if(action==='reseller-reconcile'){await resellerReconcileForm(id);}
     else if(action==='reseller-detail'){
       const legacy=b.dataset.legacy==='1';
       resellerDetail(id,legacy);
@@ -1702,7 +1746,26 @@ let financeBudget=null,financeBudgetBusy=false,financeBudgetError='',financeBudg
 const openBudgetHistory=new Set();
 const resetFinanceBudget=()=>{financeBudget=null;financeBudgetBusy=false;financeBudgetError='';financeBudgetEpoch++;};
 function financeBudgetPanel(){
-  return '<section class="panel"><h2>Presupuesto disponible por rubro</h2><p class="help">Previsto = reparto estimado. Disponible = previsto menos los gastos anotados. Estos importes no son saldos de Capital. Las nuevas salidas requieren elegir una cuenta y se descuentan del rubro y de esa cuenta. Las notas antiguas no cambian saldos.</p><p id="finance-budget-status" class="help" role="status"></p><div id="finance-budget-content"></div></section>';
+  return '<section class="panel"><h2>Presupuesto disponible por rubro</h2><p class="help">Cada rubro muestra lo asignado menos lo gastado. El plan es acumulado y no es dinero en Capital. Las notas antiguas reducen el plan, pero no descuentan una cuenta. Registrar gastos no cambia los cobros de las ventas.</p><p id="finance-budget-status" class="help" role="status"></p><div id="finance-budget-content"></div></section>';
+}
+function budgetCents(value){
+ const m=/^(-?)(\d+)(?:\.(\d+))?$/.exec(String(value??''));
+ if(!m)return null;
+ const fraction=(m[3]||'').padEnd(3,'0');
+ return (m[1]?-1n:1n)*(BigInt(m[2])*100n+BigInt(fraction.slice(0,2))+(fraction[2]>='5'?1n:0n));
+}
+function budgetTotal(plan=financeBudget?.budget){
+ const cents=budgetRollover.map(({id})=>budgetCents(plan?.[id]?.availableBs));
+ return cents.some(n=>n===null)?null:cents.reduce((acc,n)=>acc+n,0n);
+}
+const budgetMoney=value=>value==null?'—':money(value)+' Bs';
+function budgetHeadline(){
+ const total=budgetTotal(),plan=financeBudget?.budget;
+ const sum=field=>budgetRollover.reduce((n,{id})=>n+(budgetCents(plan?.[id]?.[field])??0n),0n);
+ return `<section class="card gap" aria-label="Disponible del plan acumulado">
+   <div class="card-label">Disponible del plan</div><div class="value${total!==null&&total<0n?' negative':''}" data-budget-total>${total===null?'—':budgetMoney(Number(total)/100)}</div>
+   <small>${total===null?'Pendiente de consultar.':`Total acumulado de los cuatro rubros · Asignado: ${budgetMoney(Number(sum('allocatedBs'))/100)} · Gastado: ${budgetMoney(Number(sum('withdrawnBs'))/100)}`}</small>
+   <small>No es el saldo de tus billeteras ni el sueldo que podés retirar.</small></section>`;
 }
 function budgetSigned(value){
  const n=Number(value)||0;
@@ -1716,7 +1779,7 @@ function budgetHistoryTable(b,records){
  return (financeBudget?.history?'':'<p class="help">Cargando aportes del reparto…</p>')+(entries.length?`<div class="table-wrap"><table>
    <thead><tr><th>Fecha</th><th>Venta o gasto</th><th>Movimiento del rubro</th></tr></thead><tbody>${entries.map(row=>{
     const name=row.kind==='expense'?esc(row.purpose):esc(row.product)+(row.variant?' · '+esc(row.variant):'');
-    const extras=row.kind==='sale'?`<small>Venta ${money(row.grossBs)} Bs · Costo ${money(row.costBs)} Bs${row.estimated?' (estimado)':''} · Ganancia ${budgetSigned(row.profitBs)}</small>`:
+    const extras=row.kind==='sale'?`<small>${row.source==='reseller'?'Venta de revendedor · ':''}Venta ${money(row.grossBs)} Bs · Costo ${money(row.costBs)} Bs${row.estimated?' (estimado)':''} · Ganancia ${budgetSigned(row.profitBs)}</small>`:
       row.kind==='expense'?`<small>${row.source==='linked'?esc(row.walletName)+' · '+esc(String(Number(row.walletAmount)))+' '+currency(row.walletCurrency):row.source==='cash'?'Retiro desde billetera':'Nota histórica · no descontó saldo'}${row.reversed?' · Anulado':row.countsTowardBudget===false?' · Período anterior':''}</small>`:'';
     return `<tr><td>${row.date?date(row.date):'—'}</td><td>${name}${extras}</td><td class="${row.change<0?'negative':''}">${row.kind==='expense'&&row.countsTowardBudget===false?`— <small>${money(row.amountBs)} Bs registrados</small>`:budgetSigned(row.change)}</td></tr>`;
    }).join('')}</tbody></table></div>`:financeBudget?.history?empty('Todavía no hay movimientos en este rubro.'):'');
@@ -1726,23 +1789,26 @@ function budgetResellerReferences(){
  return `<div class="gap">${button('budget-history',open?'Ocultar ventas de revendedores':'Ver ventas de revendedores','resellers',`id="budget-history-button-resellers" aria-expanded="${open}" aria-controls="budget-history-resellers"`)}
    <section id="budget-history-resellers" class="gap"${open?'':' hidden'}>
      ${open?`<h3>Ventas de revendedores · solo referencia</h3>
-       <p class="help">No cambian el presupuesto, el sueldo confirmado ni Capital. Los montos informados no acreditan por sí solos un ingreso recibido por Jacaré Central.</p>
-       ${rows?.length?`<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Servicio / revendedor</th><th>Precio de Central</th><th>Costo de Central</th><th>Margen de Central</th></tr></thead><tbody>${rows.map(r=>
+       <p class="help">No cambian el presupuesto, el sueldo confirmado ni Capital por sí solas. Usa Contabilizar en Jacaré solo si el cobro ya ingresó. Una venta vinculada no se suma de nuevo.</p>
+       ${rows?.length?`<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Servicio / revendedor</th><th>Precio de Central</th><th>Costo de Central</th><th>Margen de Central</th><th>Revisión</th></tr></thead><tbody>${rows.map(r=>
          `<tr><td>${r.date?date(r.date):'—'}</td><td>${esc(r.product)}${r.variant?' · '+esc(r.variant):''}<small>${esc(r.reseller)}</small></td>
           <td>${r.grossBs==null?'Pendiente':money(r.grossBs)+' Bs'}</td><td>${r.costBs==null?'Pendiente':money(r.costBs)+' Bs'}</td>
-          <td>${r.marginBs==null?'Pendiente':budgetSigned(r.marginBs)}</td></tr>`).join('')}</tbody></table></div>`:
+          <td>${r.marginBs==null?'Pendiente':budgetSigned(r.marginBs)}</td><td>${r.id?button('reseller-reconcile','Contabilizar en Jacaré',r.id):'—'}</td></tr>`).join('')}</tbody></table></div>`:
          rows?empty('No hay ventas de revendedores registradas.'):'<p class="help">Consultando ventas de revendedores…</p>'}` : ''}
    </section></div>`;
 }
 function renderFinanceBudget(){
-  const content=$('#finance-budget-content'),status=$('#finance-budget-status');if(!content||!status||isSeller()||!summary?.finance)return;
+  if(isSeller()||!summary?.finance)return;
+  const preview=$('#overview-finance-budget');
+  if(preview)preview.innerHTML=budgetHeadline();
+  const content=$('#finance-budget-content'),status=$('#finance-budget-status');if(!content||!status)return;
   status.textContent=financeBudgetError||(financeBudgetBusy?'Cargando los movimientos…':'');
   const records=financeBudget?.withdrawals||[],plan=financeBudget?.budget||{};
-  content.innerHTML=`<div class="stats">${budgetRollover.map(b=>{
+  content.innerHTML=`${budgetHeadline()}<div class="stats">${budgetRollover.map(b=>{
     const info=plan[b.id],open=openBudgetHistory.has(b.id);
     const planned=info?.allocatedBs??summary.finance[b.field];
     return `<article class="card"><div class="card-label">${b.title} · ${b.percent}%</div>
-      <small>Disponible del plan</small><div class="value ${Number(info?.availableBs)<0?'negative':''}">${info?money(info.availableBs)+' Bs':'—'}</div>
+      <small>Disponible del rubro</small><div class="value ${Number(info?.availableBs)<0?'negative':''}" data-budget-available="${b.id}">${budgetMoney(info?.availableBs)}</div>
       <small>Asignado: ${money(planned)} Bs · Gastado: ${info?money(info.withdrawnBs)+' Bs':'—'}</small>
       ${b.id==='salary'&&financeBudget?.salaryCashAvailableBs!=null?`<small>Sueldo confirmado para retirar: ${money(financeBudget.salaryCashAvailableBs)} Bs</small>`:''}
       <div class="actions gap">${button('budget-new',b.action,b.id)}
@@ -1754,13 +1820,13 @@ function renderFinanceBudget(){
     ${budgetResellerReferences()}`;
 }
 async function loadFinanceBudget(){
-  if(!state||isSeller()||page!=='finance'||financeBudgetBusy)return;
+  if(!state||isSeller()||!['overview','finance'].includes(page)||financeBudgetBusy)return;
   const epoch=++financeBudgetEpoch;financeBudgetBusy=true;financeBudgetError='';renderFinanceBudget();
-  const history=[...openBudgetHistory].some(id=>id!=='resellers'),resellers=openBudgetHistory.has('resellers');
+  const history=page==='finance'&&[...openBudgetHistory].some(id=>id!=='resellers'),resellers=page==='finance'&&openBudgetHistory.has('resellers');
   const query=[history?'history=1':'',resellers?'resellers=1':''].filter(Boolean).join('&');
   try{const data=await api('finance-budget'+(query?'?'+query:''));if(epoch===financeBudgetEpoch)financeBudget=data;}
   catch(err){if(epoch===financeBudgetEpoch)financeBudgetError=err.message;}
-  finally{if(epoch===financeBudgetEpoch){financeBudgetBusy=false;renderFinanceBudget();if(!financeBudgetError&&((!history&&[...openBudgetHistory].some(x=>x!=='resellers')&&!financeBudget?.history)||(!resellers&&openBudgetHistory.has('resellers')&&!financeBudget?.resellerReferences)))loadFinanceBudget();}}
+  finally{if(epoch===financeBudgetEpoch){financeBudgetBusy=false;renderFinanceBudget();if(page==='finance'&&!financeBudgetError&&((!history&&[...openBudgetHistory].some(x=>x!=='resellers')&&!financeBudget?.history)||(!resellers&&openBudgetHistory.has('resellers')&&!financeBudget?.resellerReferences)))loadFinanceBudget();}}
 }
 const eligibleBudgetWallet=w=>!!w&&!w.archived&&!w.providerId&&w.id!=='loan-petty'&&['BOB','USDT'].includes(w.currency);
 function budgetPreview(f){
@@ -1791,7 +1857,7 @@ function budgetForm(category){
 function finance(){
  if(isSeller())return sellerFinanceView();
  const f=summary.finance,loans=state.loans||[],locked=loans.some(l=>Number(l.outstanding)>0);
- const card=(title,value,note='')=>'<section class="card"><div class="card-label">'+title+'</div><div class="value">'+money(value)+' Bs</div><small>'+note+'</small></section>';
+ const amountRow=(title,value,note='')=>'<div class="row"><span>'+title+(note?'<small>'+note+'</small>':'')+'</span><b>'+money(value)+' Bs</b></div>';
  const startButton=f.baselineDate?'':button('start-finance-baseline','Iniciar asesoría desde hoy','','class="primary"');
  const startNote=f.baselineDate?'<div class="notice">Asesoría iniciada el '+date(f.baselineDate)+'. Los saldos y deudas de ese momento son tu punto de partida; solo las ventas posteriores generan un nuevo reparto.</div>':'<div class="notice warning">La asesoría aún suma ventas anteriores y no sabe cuánto capital te queda disponible de ellas. Iníciala desde hoy para tomar tus saldos actuales como capital inicial y empezar el reparto de cero.</div>';
  const reversedSales=new Set(state.operations.filter(o=>o.type==='reversal'&&o.originalType==='sale').map(o=>o.reverses));
@@ -1800,9 +1866,16 @@ function finance(){
  const incomeAudit='<details class="panel gap"><summary>Ver de dónde salen los '+money(f.incomeBOB)+' Bs · '+f.totalSales+' ventas</summary><p class="help">'+(f.baselineDate?'Solo se muestran movimientos de ventas posteriores al punto de inicio.':'Las ventas anteriores ya están reflejadas en tus saldos actuales. Se muestran aquí para el historial y la asesoría, pero no representan nuevos cobros en el banco.')+'</p><div class="row"><span>Ventas anteriores · sin movimiento de saldo ('+f.historicalSales+')</span><b>'+money(f.historicalIncomeBOB)+' Bs</b></div><div class="row"><span>Ventas nuevas · movieron saldos ('+(f.totalSales-f.historicalSales)+')</span><b>'+money(f.currentIncomeBOB)+' Bs</b></div><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Origen</th><th>Producto</th><th>Cliente</th><th>Cobro</th></tr></thead><tbody>'+saleRows.map(o=>'<tr><td>'+date(o.date)+'</td><td>'+(o.historical?'Anterior · sin mover saldos':'Nueva · movimiento registrado')+'</td><td>'+esc(o.product||'Servicio')+'</td><td>'+esc(o.client?.name||'Sin cliente')+'</td><td>'+money(saleGross(o))+' Bs</td></tr>').join('')+'</tbody></table></div></details>';
  return head('Protege el capital. Reparte la ganancia.',f.baselineDate?'Asesoría desde '+date(f.baselineDate)+'. Las ventas anteriores forman parte del capital inicial.':'Todas las ventas registradas, incluidas las antiguas. Inicia la asesoría desde tus saldos actuales.',button('loan_receive','＋ Registrar préstamo')+startButton)+startNote+
  '<div class="notice">El costo registrado protege la reposición de esa venta; el precio futuro puede cambiar. Los porcentajes no mueven dinero. No sumes estas reservas al capital de tus billeteras.</div>'+
- '<div class="stats">'+card(f.baselineDate?'Cobros desde el inicio':'Cobros históricos acumulados',f.incomeBOB,f.baselineDate?f.totalSales+' ventas desde '+date(f.baselineDate):f.totalSales+' ventas · '+f.historicalSales+' anteriores incluidas; no son el saldo actual')+card('Capital de reposición',f.costBOB,'Costo registrado; ajustado al liquidar préstamos')+card('Ganancia bruta',f.profitBOB,'Incluye costos pendientes de confirmar')+card('Ganancia para repartir',f.allocationBaseBOB,'Confirmada, menos gastos de transferencias')+'</div>'+incomeAudit+
- financeBudgetPanel()+'<details class="panel"><summary>Cómo se calcula el reparto confirmado</summary><p class="help">Esta es la parte respaldada por costos confirmados; no se suma al presupuesto ni al saldo de Capital. Margen sobre ingreso: '+money(f.marginPct)+' %. Estimaciones pendientes: '+money(f.pendingProfitBOB)+' Bs. Resultado de transferencias: '+money(f.otherResultBOB)+' Bs. Las pérdidas reducen la base; nunca generan un reparto negativo.</p><div class="stats">'+card('40% · Sueldo personal',f.salaryBOB)+card('30% · Expansión',f.expansionBOB)+card('20% · Garantías',f.warrantyBOB)+card('10% · Marketing / operaciones',f.marketingBOB,'Incluye el ajuste de redondeo')+'</div></details>'+
- '<div class="grid"><section class="panel"><h2>Referencias de ganancia y sueldo</h2><div class="row"><span>Caja del negocio (referencia)</span><b>'+money(f.businessBoxBOB)+' Bs</b></div><p class="help">Reposición + expansión + garantías + marketing. Es un flujo acumulado de ventas, no el dinero actual del banco: un mismo capital puede haberse reutilizado.</p><div class="row"><span>Retiros desde billetera registrados</span><b>'+money(f.salaryWithdrawnBOB)+' Bs</b></div><div class="row"><span>Sueldo confirmado disponible para retirar</span><b>'+money(f.salaryAvailableBOB)+' Bs</b></div><p class="help">'+(locked?'Retiros bloqueados mientras haya deuda pendiente.':'El retiro requiere saldo suficiente en la cuenta de salida y sueldo confirmado disponible.')+'</p>'+(Number(f.salaryOverdrawnBOB)>0?'<p class="error">Lo ya registrado contra sueldo excede el reparto confirmado en '+money(f.salaryOverdrawnBOB)+' Bs. No hay más sueldo disponible.</p>':'')+'</section><section class="panel"><h2>Costo real y tasa comercial</h2><p>7 USDT → 84,35 Bs implica 12,05 Bs/USDT. Si cobras 100 Bs, el resultado es 15,65 Bs; a la tasa comercial de 13 sería 9 Bs.</p><p class="help">Si 84,35 Bs aparece con ≈ en Binance Pay, registra “Equivalente aproximado”. Para repartir esa ganancia, utiliza el costo confirmado de adquisición. Los préstamos se ajustan al costo de reponer el principal cuando se termina de devolver.</p><p class="help">Las ventas antiguas registradas sí alimentan este plan, sin volver a mover saldos. Los aportes y préstamos no son ganancias. Los datos del archivo v3 deben incorporarse como ventas para incluirse.</p></section></div>'+
+ financeBudgetPanel()+
+ '<details class="panel"><summary>Ver cobros, costos y ganancia de las ventas</summary>'+
+ amountRow(f.baselineDate?'Cobros desde el inicio':'Cobros históricos acumulados',f.incomeBOB,f.totalSales+' ventas registradas; no es el saldo del banco')+
+ amountRow('Capital de reposición',f.costBOB,'Costo registrado, ajustado al liquidar préstamos')+
+ amountRow('Ganancia bruta de las ventas',f.profitBOB,'Cobros menos costos; puede incluir estimaciones')+
+ amountRow('Resultado antes de usar el plan',f.netResultBOB,'Ganancia más resultado de transferencias; no descuenta lo gastado del plan')+
+ '<p class="help">Sobre la base positiva del plan, redondeada a centavos, se asigna 40% a sueldo, 30% a reinversión, 20% a garantías y el restante a marketing. Por ejemplo, Bs 496,77 generan Bs 198,71 asignados a Sueldo; si anotaste Bs 61,00, quedan Bs 137,71 del plan.</p></details>'+incomeAudit+
+ '<details class="panel"><summary>Cómo se calcula el reparto confirmado</summary><p class="help">Solo sirve para determinar el sueldo que puede retirarse. No vuelve a sumarse al presupuesto ni al saldo de Capital. Margen sobre ingreso: '+money(f.marginPct)+' %. Estimaciones pendientes: '+money(f.pendingProfitBOB)+' Bs. Resultado de transferencias: '+money(f.otherResultBOB)+' Bs.</p>'+
+ amountRow('Base confirmada para repartir',f.allocationBaseBOB)+amountRow('40% · Sueldo personal antes de retiros',f.salaryBOB)+amountRow('30% · Reinversión',f.expansionBOB)+amountRow('20% · Garantías',f.warrantyBOB)+amountRow('10% · Marketing / operaciones',f.marketingBOB,'Incluye el ajuste de redondeo')+'</details>'+
+ '<div class="grid"><section class="panel"><h2>Referencias de ganancia y sueldo</h2><div class="row"><span>Caja del negocio (referencia)</span><b>'+money(f.businessBoxBOB)+' Bs</b></div><p class="help">Reposición + reinversión + garantías + marketing. Es un flujo acumulado de ventas, no el dinero actual del banco: un mismo capital puede haberse reutilizado.</p><div class="row"><span>Retiros desde billetera registrados</span><b>'+money(f.salaryWithdrawnBOB)+' Bs</b></div><div class="row"><span>Sueldo confirmado disponible para retirar</span><b>'+money(f.salaryAvailableBOB)+' Bs</b></div><p class="help">'+(locked?'Retiros bloqueados mientras haya deuda pendiente.':'El retiro requiere saldo suficiente en la cuenta de salida y sueldo confirmado disponible.')+'</p>'+(Number(f.salaryOverdrawnBOB)>0?'<p class="error">Lo ya registrado contra sueldo excede el reparto confirmado en '+money(f.salaryOverdrawnBOB)+' Bs. No hay más sueldo disponible.</p>':'')+'</section><section class="panel"><h2>Costo real y tasa comercial</h2><p>7 USDT → 84,35 Bs implica 12,05 Bs/USDT. Si cobras 100 Bs, el resultado es 15,65 Bs; a la tasa comercial de 13 sería 9 Bs.</p><p class="help">Si 84,35 Bs aparece con ≈ en Binance Pay, registra “Equivalente aproximado”. Para repartir esa ganancia, utiliza el costo confirmado de adquisición. Los préstamos se ajustan al costo de reponer el principal cuando se termina de devolver.</p><p class="help">Las ventas antiguas registradas sí alimentan este plan, sin volver a mover saldos. Los aportes y préstamos no son ganancias. Los datos del archivo v3 deben incorporarse como ventas para incluirse.</p></section></div>'+
  '<section class="panel"><h2>Capital prestado</h2><p class="help">Debes devolver la moneda original. Registrar un préstamo no es ingreso por venta; devolver el principal no es un gasto operativo. Los préstamos no incluyen intereses.</p><div class="table-wrap"><table><thead><tr><th>Prestamista</th><th>Principal</th><th>Usado en ventas</th><th>Pendiente</th><th></th></tr></thead><tbody>'+loans.map(l=>'<tr><td>'+esc(l.lender)+'<small>'+date(l.date)+'</small></td><td>'+money(l.principal)+' '+currency(l.currency)+'</td><td>'+money(l.used)+' '+currency(l.currency)+'</td><td>'+money(l.outstanding)+' '+currency(l.currency)+'</td><td>'+(Number(l.outstanding)>0?button('loan_repay','Registrar devolución',l.id):'<span class="pill">Liquidado</span>')+'</td></tr>').join('')+'</tbody></table></div>'+(loans.length?'':empty('Todavía no hay préstamos registrados.'))+'</section>';
 }
 function financeForm(type,id=''){
@@ -1841,4 +1914,9 @@ function capitalLoans(){
  return '<details><summary>'+esc(l.lender)+(l.pool?' · Fondo original '+money(l.principal)+' USDT · disponible '+money(available)+' USDT · por reponer '+money(pending)+' USDT':'')+' · debes '+money(l.outstanding)+' '+currency(l.currency)+' · ≈ '+bob(Number(l.outstanding),l.currency)+'</summary><div class="row"><span>Préstamo recibido</span><b>'+money(l.principal)+' '+currency(l.currency)+'</b></div><div class="row"><span>Devuelto al prestamista</span><b>'+money(Number(l.principal)-Number(l.outstanding))+' '+currency(l.currency)+'</b></div>'+(l.pool?'<div class="row"><span>Disponible de este préstamo en caja chica</span><b>'+money(available)+' USDT</b></div><div class="row"><span>Tomado por el negocio, pendiente de reponer o devolver</span><b>'+money(pending)+' USDT<small>≈ '+bob(pending,'USDT')+'</small></b></div>':'<p class="help">Préstamo anterior registrado directamente en una billetera. Puedes devolverlo desde banco o Binance sin cargarlo otra vez.</p>')+'<div class="actions">'+(Number(l.outstanding)>0?(l.pool?button('loan_draw','Prestar capital',l.id)+button('loan_refill','Reponer caja chica',l.id):'')+button('loan_repay','Devolver capital',l.id):'<span class="pill">Liquidado</span>')+'</div><h3 class="gap">Movimientos</h3>'+moves.map(o=>'<div class="row"><span>'+date(o.date)+' · '+esc(({loan_receive:'Préstamo recibido',loan_draw:'Salida hacia el negocio',loan_refill:'Reposición a caja chica',loan_repay:'Pago al prestamista',sale:'Venta',reversal:'Anulación'})[o.type]||o.type)+'<small>'+esc(o.note||o.product||'')+'</small></span><b>'+money(o.type==='sale'?o.cost:o.amount||0)+' '+currency(l.currency)+(o.valuationRate?'<small>'+money(o.valuationBOB)+' Bs · tasa '+money(o.valuationRate)+' Bs/USDT · '+(o.valuationSource==='actual_bob'?'pago real':'valoración de referencia')+'</small>':'')+(o.sourceAmount?'<small>Salida: '+money(o.sourceAmount)+' '+currency(o.sourceCurrency)+'</small>':'')+'</b></div>').join('')+'<p class="help">Detalle visible de las últimas 1000 operaciones; el respaldo conserva todos los movimientos.</p></details>';
  }).join('')+'</section>';
 }
-function financialSummary(){const f=summary.finance;return '<section class="panel gap"><div class="panel-top"><h2>Asesoría financiera · todas tus ventas</h2>'+button('nav','Ver detalle','finance')+'</div><p class="help">'+f.totalSales+' ventas '+(f.baselineDate?'desde el inicio de asesoría':'acumuladas; incluye ventas anteriores')+'. El reparto se calcula sobre el resultado de este período de gestión. Costos pendientes de confirmar: '+money(f.pendingProfitBOB)+' Bs de resultado estimado.</p><div class="stats">'+[['Sueldo previsto · 40%',f.projectedSalaryBOB],['Expansión · 30%',f.projectedExpansionBOB],['Garantías · 20%',f.projectedWarrantyBOB],['Marketing · 10%',f.projectedMarketingBOB]].map(([label,value])=>'<div class="card"><div class="card-label">'+label+'</div><div class="value">'+money(value)+' Bs</div></div>').join('')+'</div><div class="row"><span>Resultado de ventas y movimientos</span><b>'+money(f.netResultBOB)+' Bs</b></div><div class="row"><span>Costo pendiente de perfiles sin vender</span><b>'+money(f.inventoryBOB)+' Bs</b></div><div class="row"><span>Sueldo confirmado restante</span><b>'+money(f.salaryAvailableBOB)+' Bs</b></div></section>';}
+function financialSummary(){
+ const f=summary.finance;
+ return '<section class="panel gap"><div class="panel-top"><h2>Asesoría financiera · todas tus ventas</h2>'+button('nav','Ver detalle','finance')+
+  '</div><div id="overview-finance-budget">'+budgetHeadline()+'</div><p class="help">'+f.totalSales+' ventas '+(f.baselineDate?'desde el inicio de asesoría':'acumuladas; incluye ventas anteriores')+
+  '. El presupuesto no cambia al seleccionar el mes en Resumen.</p><div class="row"><span>Resultado de ventas y transferencias, antes de gastar el plan</span><b>'+money(f.netResultBOB)+' Bs</b></div><div class="row"><span>Costo de perfiles aún sin vender</span><b>'+money(f.inventoryBOB)+' Bs</b></div><div class="row"><span>Sueldo confirmado disponible para retirar</span><b>'+money(f.salaryAvailableBOB)+' Bs</b></div></section>';
+}

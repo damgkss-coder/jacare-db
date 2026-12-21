@@ -8,13 +8,13 @@ import {MemoryStore} from '../src/store.mjs';
 const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
 const source=readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/gm,'');
 const record={id:crypto.randomUUID(),resellerId:'s1',resellerName:'Patrick',product:'Spotify <b>demo</b>',date:'2026-12-16',wholesaleBs:27,retailBs:40,supplierCostBs:25,resellerMarginBs:13,adminMarginBs:4,centralSaleBs:29,providerId:'priv-q',providerName:'Solo Central <demo>',status:'reported'};
-async function adminUi(){
+async function adminUi(fetchMock=async()=>({ok:true,json:async()=>({})})){
   const {document,window}=parseHTML(html);
   const state={...await new MemoryStore().read(),me:{id:'admin',name:'Piero',role:'admin'}};
   Object.defineProperty(window.HTMLElement.prototype,'elements',{configurable:true,get(){return this.tagName==='FORM'?{amount:this.querySelector('[name="amount"]')}:undefined;}});
   const dialog=document.querySelector('#modal');dialog.showModal=()=>dialog.open=true;dialog.close=()=>dialog.open=false;
-  const context=vm.createContext({document,window,console,Intl,Date,URL,AbortSignal,crypto,setTimeout:()=>0,clearTimeout(){},setInterval:()=>0,sessionStorage:{getItem:()=>null},fetch:async()=>({ok:true,json:async()=>({})}),stateFixture:state,record:structuredClone(record)});
-  vm.runInContext(source,context);
+  const context=vm.createContext({document,window,console,Intl,Date,URL,AbortSignal,crypto,setTimeout:()=>0,clearTimeout(){},setInterval:()=>0,sessionStorage:{getItem:()=>null},fetch:fetchMock,stateFixture:state,record:structuredClone(record)});
+  vm.runInContext(source.replace("Promise.resolve().then(()=>otherAccountPage()?login():reload()).catch(err=>{login();if(!err.message.includes('Inicia sesión'))$('#login-error').textContent=err.message;});",''),context);
   vm.runInContext("state=stateFixture;page='sales';salesView='assigned';resellerData={sales:[record],resellers:[{id:'s1',displayName:'Patrick'}],providers:[{id:'priv-q',name:'Solo Central <demo>'},{id:'priv-r',name:'Opción Central'}]};render()",context);
   return {document,context};
 }
@@ -181,4 +181,27 @@ test('Usuarios muestra una venta, ingreso y ganancia en Bs; Ver ventas abre solo
     {...record,date:'2026-11-16',product:'Venta otro mes'}]};renderResellerRows()`,context);
   assert.match(document.querySelector('#reseller-rows').textContent,/Spotify/);
   assert.doesNotMatch(document.querySelector('#reseller-rows').textContent,/Venta ajena|Venta otro mes/);
+});
+
+
+test('Contabilizar muestra margen de Jacaré y exige confirmar el cobro, sin contabilizar al abrir',async()=>{
+  const reads=[];
+  let payload={status:'unreconciled',canRecognize:true,expectedCentralSaleCents:2900,expectedSupplierCostCents:2500,candidates:[]};
+  const {document,context}=await adminUi(async(url,args={})=>{
+    if(String(url).includes('/resellers/reconcile'))reads.push({url,method:args.method||'GET'});
+    return {ok:true,json:async()=>String(url).includes('/resellers/reconcile')?payload:{}};
+  });
+  await vm.runInContext('resellerReconcileForm(record.id)',context);
+  const form=()=>document.querySelector('#reseller-reconcile-form');
+  assert.equal(form().dataset.mode,'recognize');
+  assert.match(form().textContent,/29,00 Bs.*25,00 Bs.*\+4,00 Bs/s);
+  assert.equal(form().querySelector('[name="confirmReceived"]').hasAttribute('required'),true);
+  assert.equal(form().querySelector('[name="confirmNotPreviouslyRecorded"]').hasAttribute('required'),true);
+  assert.equal(reads[0].method,'GET');
+  payload={...payload,canRecognize:false,candidates:[{id:'ya-contabilizada',date:'2026-12-16',product:'Spotify',centralSaleCents:2900,supplierCostCents:2500}]};
+  await vm.runInContext('resellerReconcileForm(record.id)',context);
+  assert.equal(form().dataset.mode,'link');
+  assert.ok(form().querySelector('[name="centralOperationId"] option[value="ya-contabilizada"]'));
+  assert.equal(form().querySelector('[name="confirmNotPreviouslyRecorded"]'),null);
+  assert.deepEqual(reads.map(x=>x.method),['GET','GET']);
 });

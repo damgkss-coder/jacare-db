@@ -12,6 +12,15 @@ export function validateBackup(b){
   for(const o of b.operations)if(o?.comboItems!==undefined){
     const rows=o.comboItems;
     if(o.type!=='sale'||!Array.isArray(rows)||rows.length<2||rows.length>10||!validDate(o.saleDate))throw Error('Combo inválido.');
+    if(o.resellerRecognition!==undefined){
+      const r=o.resellerRecognition;
+      if(o.type!=='sale'||o.pricePending||o.costEvidence!=='confirmed'||(o.userId||'admin')!=='admin'||
+        !r||!['link','recognize'].includes(r.mode)||!(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(r.resellerSaleId))||
+        r.by!=='admin'||!Number.isFinite(Date.parse(r.at))||recognizedSales.has(r.resellerSaleId)||
+        (r.mode==='recognize'&&(!o.historical||o.entries.length||o.idempotencyKey!=='reseller-recognition:'+r.resellerSaleId)))
+        throw Error('Conciliación de reventa inválida.');
+      recognizedSales.add(r.resellerSaleId);
+    }else if(o.idempotencyKey.startsWith('reseller-recognition:'))throw Error('Conciliación de reventa sin referencia.');
     if(o.comboCostBasis!==undefined&&o.comboCostBasis!=='total_bob')throw Error('Tipo de costo de combo inválido.');
     const shared=o.comboCostBasis==='total_bob';
     if(shared&&(o.historical!==true||!Array.isArray(o.entries)||o.entries.length||o.costEvidence!=='confirmed'||
@@ -39,7 +48,7 @@ export function validateBackup(b){
   const ids=new Set(),balances=new Map(),bases=new Map();
   const signed=v=>String(v).startsWith('-')?-units(String(v).slice(1)):units(v);
   for(const w of s.wallets){if(typeof w.id!=='string'||ids.has(w.id)||!['BOB','USDT','CREDIT'].includes(w.currency)||typeof w.name!=='string')throw Error('Billetera inválida.');ids.add(w.id);units(w.balance);if(w.currency==='CREDIT')units(w.basisUSDT);balances.set(w.id,0n);bases.set(w.id,0n);}
-  const opIds=new Set(),keys=new Set();
+  const opIds=new Set(),keys=new Set(),recognizedSales=new Set();
   for(const o of b.operations){
     if(typeof o.id!=='string'||typeof o.idempotencyKey!=='string'||opIds.has(o.id)||keys.has(o.idempotencyKey)||!Number.isFinite(Date.parse(o.date))||!['sale','transfer','deposit','withdrawal','reversal','set_balance','loan_receive','loan_repay','loan_draw','loan_refill','inventory_purchase','salary','finance_baseline','supplier_payment'].includes(o.type)||typeof o.fingerprint!=='string'||!Array.isArray(o.entries))throw Error('Operación inválida.');
     if(o.comboCostBasis!==undefined&&!Array.isArray(o.comboItems))throw Error('Costo de combo sin sus cuentas.');

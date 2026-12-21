@@ -1,3 +1,4 @@
+import {RESELLER_RECONCILE_PATH,RESELLER_RECONCILE_KEY,resellerReconciliationApi} from './reseller-reconciliation.mjs';
 import {checkOfferUrl,linkView} from './offer-links.mjs';
 import {saveAccount,publicAccount,unseal} from './accounts.mjs';
 import {syncSaleAccounts} from './account-model.mjs';
@@ -335,6 +336,7 @@ export function makeServer(store,config){
       if(isResellerSales)return await resellerSalesApi({store,me,method:req.method,id:resellerSaleId,secretId,secret:config.secret,body,send});
       // Los vendedores solo pueden usar estas rutas; el resto es del usuario madre.
       if(!admin&&!['/api/state','/api/report','/api/binance','/api/operation','/api/config','/api/accounts/save','/api/accounts/secret','/api/password','/api/service-portal'].includes(p))return forbid();
+      if(p===RESELLER_RECONCILE_PATH)return await resellerReconciliationApi({store,me,method:req.method,id:url.searchParams.get('id'),body,send,today});
       if(p===COMBO_PLAN_PATH)return await comboPlanApi({store,actor:me,method:req.method,body,send});
       if(p==='/api/hq'){
         if(!admin)return forbid();
@@ -453,6 +455,7 @@ export function makeServer(store,config){
         if(!admin)return send(403,{error:'Usá Mis ventas para registrar sin mover saldos.'});
         const b=await body();
         const key=label(b.key,100);
+        if(key.startsWith(RESELLER_RECONCILE_KEY))return send(400,{error:'Usa la revisión de cobros de revendedores.'});
         if(b.command?.type==='budget_expense'||key.startsWith(BUDGET_EXPENSE_KEY_PREFIX))return send(400,{error:'Registra el gasto desde Asesoría financiera.'});
         return send(200,await store.operation(b.command,key,me));
       }

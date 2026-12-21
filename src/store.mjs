@@ -25,6 +25,36 @@ const budgetSalaryIn=async (client,since=null)=>{
     WHERE category='salary' AND ($1::timestamptz IS NULL OR created_at >= $1::timestamptz)`,[since]);
   return BigInt(r.cents)*10_000n;
 };
+// Conciliación: las marcas viajan con el asiento existente y su respaldo, no con secretos de venta.
+const reconciliationOps=`SELECT to_jsonb(o) AS data FROM operations AS t CROSS JOIN LATERAL jsonb_to_record(t.data) AS o(
+  id text,type text,"userId" text,product text,date text,"saleDate" text,"pricePending" boolean,"costEvidence" text,
+  "incomeBOB" text,"costBOB" text,reverses text,"resellerRecognition" jsonb)
+  WHERE o.type IN ('sale','reversal') ORDER BY t.created_at DESC,t.id`;
+const reconciliationStateSql=`SELECT jsonb_build_object(
+  'settings',jsonb_build_object('rate',data#>>'{settings,rate}'),
+  'accounts',(SELECT COALESCE(jsonb_agg(to_jsonb(a)),'[]'::jsonb) FROM
+    jsonb_to_recordset(COALESCE(data->'accounts','[]')) AS a(id text,"saleId" text,"providerId" text)),
+  'providers',(SELECT COALESCE(jsonb_agg(to_jsonb(p)),'[]'::jsonb) FROM
+    jsonb_to_recordset(COALESCE(data->'providers','[]')) AS p(id text,archived boolean)),
+  'wallets',(SELECT COALESCE(jsonb_agg(to_jsonb(w)),'[]'::jsonb) FROM
+    jsonb_to_recordset(COALESCE(data->'wallets','[]')) AS w(id text,currency text,"providerId" text,archived boolean))
+  ) AS data FROM workspace WHERE id=1`;
+const reconciliationSaleSql=`SELECT to_jsonb(o) AS data FROM reseller_sales AS t CROSS JOIN LATERAL jsonb_to_record(t.data) AS o(
+  status text,product text,"serviceType" text,"resellerName" text,"accountId" text,"providerId" text,
+  "retailCents" bigint,"centralSaleCents" bigint,"supplierCostCents" bigint)
+  WHERE t.id=$1`;
+const recognitionFieldChanges=(before,after)=>['centralSaleCents','supplierCostCents','providerId'].some(k=>(before?.[k]??null)!==(after?.[k]??null));
+async function checkReconciledEdit(c,id,before,after){
+  if(!recognitionFieldChanges(before,after))return;
+  const {rows}=await c.query(`SELECT 1 FROM operations o WHERE o.data#>>'{resellerRecognition,resellerSaleId}'=$1
+    AND NOT EXISTS(SELECT 1 FROM operations r WHERE r.data->>'reverses'=o.id) LIMIT 1`,[id]);
+  if(rows.length)throw Error('El cobro ya está contabilizado. Primero revisa la venta vinculada en Central.');
+}
+async function readReconciliationSnapshot(c,id,state,sale){
+  const {rows:ops}=await c.query(reconciliationOps);
+  const {rows:prior}=await c.query("SELECT 1 FROM operations_archive WHERE data#>>'{resellerRecognition,resellerSaleId}'=$1 LIMIT 1",[id]);
+  return {sale,state,operations:ops.map(x=>x.data),archived:prior.length!==0};
+}
 export class Store {
   constructor(pool) { this.pool=pool; }
   async init() {
@@ -61,12 +91,12 @@ export class Store {
         "pricePending" boolean,"costBOB" text,"costUSDT" text,rate text,"profitBOB" text,"profitUSDT" text,
         "incomeBOB" text,"loanId" text,"costEvidence" text,historical boolean,"loanSettlementBOB" text,"salaryBOB" text,note text,
         "budgetCategory" text,"budgetDate" text,"budgetAmountBOB" text,"budgetWalletName" text,"budgetWalletCurrency" text,"budgetWalletAmount" text
-        ${history?', "saleDate" text,product text,"serviceType" text,"inventoryId" text':''})
+        ${history?', "saleDate" text,product text,"serviceType" text,"inventoryId" text,"resellerRecognition" jsonb':''})
         WHERE o.type IN ('sale','reversal','salary','transfer','loan_repay','budget_expense') ORDER BY t.created_at,t.id`);
       const {rows}=await c.query('SELECT '+budgetColumns+' FROM finance_budget_withdrawals ORDER BY spent_on DESC,created_at DESC,id DESC');
       // Solo campos administrativos para la referencia, nunca correos, clientes o credenciales.
       const references=resellers?(await c.query(`SELECT to_jsonb(o) AS data FROM reseller_sales AS t
-        CROSS JOIN LATERAL jsonb_to_record(t.data) AS o(date text,product text,"serviceType" text,"resellerName" text,status text,"retailCents" bigint,
+        CROSS JOIN LATERAL jsonb_to_record(t.data) AS o(id text,date text,product text,"serviceType" text,"resellerName" text,status text,"retailCents" bigint,
           "centralSaleCents" bigint,"supplierCostCents" bigint)
         WHERE o."retailCents">0 AND o.status IN ('reported','confirmed') ORDER BY o.date DESC,t.created_at DESC,t.id`)).rows.map(x=>x.data):[];
       await c.query('COMMIT');
@@ -267,6 +297,35 @@ export class Store {
       c(id text,"ownerId" text,name text,phone text) WHERE w.id=1 AND c."ownerId"=$1 AND c.id=$2 LIMIT 1`,[owner,id]);
     return client||null;
   }
+  async readReconciliation(id){
+    const c=await this.pool.connect();
+    try{
+      await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const {rows:[w]}=await c.query(reconciliationStateSql);
+      const {rows:[r]}=await c.query(reconciliationSaleSql,[id]);
+      const out=await readReconciliationSnapshot(c,id,w.data,r?.data);
+      await c.query('COMMIT');return out;
+    }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+  }
+  async saveReconciliation(id,actor,fn){
+    const c=await this.pool.connect();
+    try{
+      await c.query('BEGIN');
+      // Mismo orden que una asignación o liquidación: workspace, luego venta de revendedor.
+      const {rows:[w]}=await c.query(reconciliationStateSql+' FOR UPDATE');
+      const {rows:[r]}=await c.query(reconciliationSaleSql+' FOR UPDATE OF t',[id]);
+      const {journal,linkedId,marker,view}=fn(await readReconciliationSnapshot(c,id,w.data,r?.data));
+      if(journal)await c.query('INSERT INTO operations(id,idempotency_key,created_at,data) VALUES($1,$2,$3,$4)',
+        [journal.id,journal.idempotencyKey,journal.date,journal]);
+      if(linkedId)await c.query("UPDATE operations SET data=data||jsonb_build_object('resellerRecognition',$2::jsonb) WHERE id=$1",[linkedId,marker]);
+      if(journal||linkedId){
+        await c.query('UPDATE workspace SET revision=revision+1 WHERE id=1');
+        await c.query('INSERT INTO audit(action,details) VALUES($1,$2)',
+          ['reseller-sale:reconcile:'+view.status,{id,by:actor.id,operationId:view.operationId}]);
+      }
+      await c.query('COMMIT');return view;
+    }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+  }
   async getResellerSale(id){
     return (await this.pool.query('SELECT data FROM reseller_sales WHERE id=$1',[id])).rows[0]?.data||null;
   }
@@ -296,6 +355,7 @@ export class Store {
       const {rows:[r]}=await c.query('SELECT data FROM reseller_sales WHERE id=$1 FOR UPDATE',[id]);
       const {sale,journal}=fn(r?.data,w.data);
       if(sale!==r?.data){
+        await checkReconciledEdit(c,id,r?.data,sale);
         if(journal){
           await c.query('INSERT INTO operations(id,idempotency_key,created_at,data) VALUES($1,$2,$3,$4)',
             [journal.id,journal.idempotencyKey,journal.date,journal]);
@@ -315,6 +375,7 @@ export class Store {
       const {rows:[r]}=await c.query('SELECT data FROM reseller_sales WHERE id=$1 FOR UPDATE',[id]);
       const next=fn(r?.data);
       if(next!==r?.data){
+        await checkReconciledEdit(c,id,r?.data,next);
         await c.query('UPDATE reseller_sales SET data=$2 WHERE id=$1',[id,next]);
         const providerChanged=next.providerId!==r.data.providerId||next.providerName!==r.data.providerName;
         const centralSaleChanged=(next.centralSaleCents??null)!==(r.data.centralSaleCents??null);
@@ -374,8 +435,8 @@ export class MemoryStore {
   async readBudgetSalaryMicros(since=null){return this.budgetSalaryMicros(since);}
   async readFinanceBudget({history=false,resellers=false}={}){
     const resellerReferences=resellers?[...this.resellerSales.values()].filter(r=>r.retailCents>0&&['reported','confirmed'].includes(r.status))
-      .map(({date,product,serviceType,resellerName,status,retailCents,centralSaleCents,supplierCostCents})=>
-        ({date,product,serviceType,resellerName,status,retailCents,centralSaleCents,supplierCostCents})):[];
+      .map(({id,date,product,serviceType,resellerName,status,retailCents,centralSaleCents,supplierCostCents})=>
+        ({id,date,product,serviceType,resellerName,status,retailCents,centralSaleCents,supplierCostCents})):[];
     return structuredClone({state:{financeBaseline:this.state.financeBaseline,loans:this.state.loans},operations:this.state.operations,
       withdrawals:[...this.budgetWithdrawals.values()],resellerReferences});
   }
@@ -447,6 +508,26 @@ export class MemoryStore {
     const c=(this.state.clients||[]).find(c=>c.ownerId===owner&&c.id===id);
     return c?{name:c.name,phone:c.phone}:null;
   }
+  async readReconciliation(id){
+    return structuredClone({sale:this.resellerSales.get(id),state:this.state,operations:this.state.operations,
+      archived:this.archive.some(o=>o.resellerRecognition?.resellerSaleId===id)});
+  }
+  async saveReconciliation(id,actor,fn){
+    const run=this.tail.then(()=>{
+      const {journal,linkedId,marker,view}=fn(structuredClone({sale:this.resellerSales.get(id),state:this.state,operations:this.state.operations,
+        archived:this.archive.some(o=>o.resellerRecognition?.resellerSaleId===id)}));
+      if(journal)this.state.operations.push(journal);
+      if(linkedId)this.state.operations.find(o=>o.id===linkedId).resellerRecognition=marker;
+      if(journal||linkedId)this.state.revision++;
+      return structuredClone(view);
+    });
+    this.tail=run.catch(()=>{});return run;
+  }
+  checkReconciledEdit(id,before,after){
+    if(!recognitionFieldChanges(before,after))return;
+    const op=this.state.operations.find(o=>o.resellerRecognition?.resellerSaleId===id);
+    if(op&&!this.state.operations.some(o=>o.reverses===op.id))throw Error('El cobro ya está contabilizado. Primero revisa la venta vinculada en Central.');
+  }
   async getResellerSale(id){return structuredClone(this.resellerSales.get(id)||null);}
   async createResellerSale(sale){
     const old=this.resellerSales.get(sale.id);
@@ -458,6 +539,7 @@ export class MemoryStore {
       const current=this.resellerSales.get(id),state=structuredClone(this.state);
       const {sale,journal}=fn(current,state);
       if(sale!==current){
+        this.checkReconciledEdit(id,current,sale);
         if(journal){state.operations.push(journal);state.revision++;this.state=state;}
         this.resellerSales.set(id,structuredClone(sale));
       }
@@ -467,7 +549,7 @@ export class MemoryStore {
   }
   async changeResellerSale(id,actor,fn){
     const old=this.resellerSales.get(id),next=fn(old);
-    if(next!==old)this.resellerSales.set(id,structuredClone(next));
+    if(next!==old){this.checkReconciledEdit(id,old,next);this.resellerSales.set(id,structuredClone(next));}
     return structuredClone(next);
   }
   async allOperations(){return structuredClone(this.state.operations);}

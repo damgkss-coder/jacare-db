@@ -54,7 +54,7 @@ function resellerBudgetReferences(rows){
   return rows.filter(row=>Number.isSafeInteger(row.retailCents)&&row.retailCents>0&&['reported','confirmed'].includes(row.status)).map(row=>{
     const gross=referenceCents(row.centralSaleCents),cost=referenceCents(row.supplierCostCents);
     const pesos=cents=>cents===null?null:cents/100;
-    return {date:row.date,product:row.product||'Venta sin nombre',variant:row.serviceType||'',reseller:row.resellerName||'Revendedor',
+    return {id:row.id,date:row.date,product:row.product||'Venta sin nombre',variant:row.serviceType||'',reseller:row.resellerName||'Revendedor',
       grossBs:pesos(gross),costBs:pesos(cost),marginBs:gross===null||cost===null?null:pesos(gross-cost)};
   }).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
 }
