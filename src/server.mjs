@@ -14,7 +14,7 @@ import { Store, today } from './store.mjs';
 import { configure,label } from './config.mjs';
 import { importOffers,MAX_BULK_OFFERS } from './offer-import.mjs';
 import { BUDGET_EXPENSE_KEY_PREFIX,FINANCE_BUDGET_PATH,financeBudgetApi } from './finance-budget.mjs';
-import { report,csv,userSummaries } from './analytics.mjs';
+import { report,csv,userSummaries,emptyUserSalesStats } from './analytics.mjs';
 import { ADMIN_ID,publicUser,normalizeUsername,checkPassword,hashPassword,verifyPassword } from './users.mjs';
 import { isAdmin,scopeState,canSeeAccount,operationsOf } from './scope.mjs';
 import { randomUUID,createHash,timingSafeEqual } from 'node:crypto';
@@ -437,7 +437,7 @@ export function makeServer(store,config){
         const b=await body(),s=await store.read(admin?null:me.id),a=s.accounts?.find(a=>a.id===b.id&&!a.archived&&!a.cancelled);
         if(!a||!canSeeAccount(me,a))throw Error('Cuenta no disponible.');return send(200,unseal(a,config.secret));
       }
-      if(p===FINANCE_BUDGET_PATH)return await financeBudgetApi({store,actor:me,method:req.method,body,send,today,history:url.searchParams.get('history')==='1'});
+      if(p===FINANCE_BUDGET_PATH)return await financeBudgetApi({store,actor:me,method:req.method,body,send,today,history:url.searchParams.get('history')==='1',resellers:url.searchParams.get('resellers')==='1'});
       if(p==='/api/report'&&req.method==='GET'){
         const month=url.searchParams.get('month')||'';if(month&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw Error('Mes inválido.');
         if(!admin){
@@ -497,8 +497,8 @@ export function makeServer(store,config){
       }
       if(p==='/api/users'&&req.method==='GET'){
         const month=url.searchParams.get('month')||'';if(month&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw Error('Mes inválido.');
-        const [users,ops]=await Promise.all([store.listUsers(),store.allOperations()]),stats=userSummaries(ops,month);
-        const zero={sales:0,incomeUSDT:'0.000000',costUSDT:'0.000000',profitUSDT:'0.000000',profitBOB:'0.000000',lastSaleAt:null};
+        const [users,ops,resellerRows]=await Promise.all([store.listUsers(),store.allOperations(),store.listResellerSalesForUserTotals(month)]);
+        const stats=userSummaries(ops,month,resellerRows,{activeOnly:true}),zero=emptyUserSalesStats;
         return send(200,{month,admin:{id:ADMIN_ID,username:auth.admin.username,name:auth.admin.name,stats:stats[ADMIN_ID]||zero},users:users.map(u=>({...publicUser(u),stats:stats[u.id]||zero}))});
       }
       if(p==='/api/users/save'&&mutation){

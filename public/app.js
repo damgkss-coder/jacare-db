@@ -69,7 +69,7 @@ async function api(path,data,method=data===undefined?'GET':'POST'){
   if(path==='login')keepAccountScope(result.user?.id);
   return result;
 }
-function login(){resetComboPlans();resetFinanceBudget();openBudgetHistory.clear();resellerEpoch++;resellerData=null;resellerBusy=false;resellerError='';salesView='standard';resetAccountViews();sellerFinanceMonth='';clearResellerSecret();portalVisibleRows=[];portalData=null;portalEpoch++;portalBusy=false;portalError='';portalQuery='';portalType='';portalStock='';portalPage=0;priceReview=null;priceRunId=null;priceReviewEpoch++;hideAccountSecrets();if(modal.open)modal.close();app.innerHTML=`<section class="panel login">${centralMark()}<h1>Jacaré Central</h1><p class="help">Panel privado de cuentas, ventas y distribuidores.</p><form id="login-form"><label>Usuario<input name="username" autocomplete="username" required maxlength="60"></label><label>Contraseña<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label><button class="primary">Entrar al panel</button><p id="login-error" class="error login-status" role="alert"></p></form></section>`;$('#ai-toggle').hidden=true;$('#ai-panel').hidden=true;window.jacareChat?.setSession(null);}
+function login(){userSalesScope=null;resetComboPlans();resetFinanceBudget();openBudgetHistory.clear();resellerEpoch++;resellerData=null;resellerBusy=false;resellerError='';salesView='standard';resetAccountViews();sellerFinanceMonth='';clearResellerSecret();portalVisibleRows=[];portalData=null;portalEpoch++;portalBusy=false;portalError='';portalQuery='';portalType='';portalStock='';portalPage=0;priceReview=null;priceRunId=null;priceReviewEpoch++;hideAccountSecrets();if(modal.open)modal.close();app.innerHTML=`<section class="panel login">${centralMark()}<h1>Jacaré Central</h1><p class="help">Panel privado de cuentas, ventas y distribuidores.</p><form id="login-form"><label>Usuario<input name="username" autocomplete="username" required maxlength="60"></label><label>Contraseña<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label><button class="primary">Entrar al panel</button><p id="login-error" class="error login-status" role="alert"></p></form></section>`;$('#ai-toggle').hidden=true;$('#ai-panel').hidden=true;window.jacareChat?.setSession(null);}
 async function loadUsers(){usersData=await api('users'+(reportMonth?'?month='+reportMonth:''));}
 async function reload(){[state,summary]=await Promise.all([api('state'),api('report'+(reportMonth?'?month='+reportMonth:''))]);if(!Object.keys(navNames()).includes(page))page='overview';if(page==='users'&&!isSeller())await loadUsers();if(page==='finance'&&!isSeller())resetFinanceBudget();if(onResellerAccounts()){resellerEpoch++;resellerData=null;resellerBusy=false;resellerError='';}render();if(!binanceQuote)refreshBinance();}
 function render(){
@@ -190,13 +190,17 @@ function comboPlanAction(action,id){
   $('#combo-plan-form input[name="name"]')?.focus();
 }
 
-let resellerData=null,resellerBusy=false,resellerEpoch=0,resellerError='',salesView='standard';
+let resellerData=null,resellerBusy=false,resellerEpoch=0,resellerError='',salesView='standard',userSalesScope=null;
 const onAssignedSales=()=>page==='sales'&&(isSeller()||salesView==='assigned');
 const salesSwitcher=()=>`<div class="actions gap" aria-label="Vistas de ventas">${button('sales-view','Registro habitual','standard',`aria-pressed="${!onAssignedSales()}" class="${onAssignedSales()?"":"primary"}"`)}${button('sales-view','Revendedores','assigned',`aria-pressed="${onAssignedSales()}" class="${onAssignedSales()?"primary":""}"`)}</div>`;
 const resellerBs=value=>value==null?'—':money(value)+' Bs';
+function userSalesFilterBanner(){
+  return !userSalesScope||isSeller()?'':`<div class="notice"><b>${esc(userSalesScope.name)}</b> · ${userSalesScope.month?esc(userSalesScope.month):'Todo el historial'} ${button('user-sales-clear','Quitar filtro')}${button('nav','Volver a Usuarios','users')}</div>`;
+}
+const inUserSalesMonth=date=>!userSalesScope?.month||String(date||'').slice(0,7)===userSalesScope.month;
 function resellerSalesView(){
   return head(isSeller()?'Mis ventas':'Ventas de revendedores',isSeller()?'Registra la venta después de cobrar al cliente.':'Consulta las ventas registradas y anota el origen y tu costo interno.',
-    isSeller()?button('seller-manual','＋ Registrar venta','','class="primary"'):'')+(isSeller()?'':salesSwitcher())
+    isSeller()?button('seller-manual','＋ Registrar venta','','class="primary"'):'')+(isSeller()?'':salesSwitcher()+userSalesFilterBanner())
     +`<section class="panel"><p id="reseller-status" class="help" role="status"></p><div id="reseller-rows"></div></section>`;
 }
 const sellerFinanceActive=()=>page==='finance'&&isSeller();
@@ -224,7 +228,7 @@ function resellerSharedRows(){
   const target=$('#reseller-rows'),status=$('#reseller-status');if(!target||!status)return;
   status.textContent=resellerError||(resellerBusy?'Consultando Central…':'');
   const seller=isSeller();
-  const rows=[...finishedResellerRows(),...(seller?resellerLegacyRows():[])].sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+  const rows=[...finishedResellerRows(),...(seller?resellerLegacyRows():[])].filter(s=>seller||!userSalesScope||(s.resellerId===userSalesScope.id&&inUserSalesMonth(s.date))).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
   if(!rows.length){target.innerHTML=(!resellerData&&resellerBusy)?'':empty('Todavía no hay ventas registradas.');return;}
   target.innerHTML=`<div class="table-wrap"><table><thead><tr><th>Producto / cliente</th>${seller?'':'<th>Revendedor</th><th>Distribuidor</th>'}
     <th>Fecha / vencimiento</th><th>${seller?'Cobro':'Él cobró al cliente'}</th><th>${seller?'Mi costo':'Costo que él registró'}</th><th>Ganancia del vendedor</th>
@@ -467,8 +471,8 @@ function overview(){
 function rank(rows,name){return rows.length?rows.map(x=>`<div class="row"><span>${esc(name(x))}<small>${x.sales} ventas</small></span><b>${money(x.profitUSDT)} USDT</b></div>`).join(''):empty('Todavía no hay ventas.');}
 function sales(){
   if(onAssignedSales())return resellerSalesView();
-  const rows=state.operations.filter(o=>o.type==='sale'&&(!saleUser||(o.userId||'admin')===saleUser)&&(`${o.client.name} ${o.product} ${o.client.phone} ${o.comboItems?.map(x=>x.product).join(' ')||''}`).toLowerCase().includes(saleSearch.toLowerCase()));
-  return head('Una venta. Todo actualizado.','Cliente, costo y cobro en un solo formulario.',(isSeller()?'':button('restore-providers','Recuperar distribuidores iniciales'))+button('new-client','＋ Cliente')+(isSeller()?'':button('inventory-new','Comprar cuenta completa'))+button('new-sale','＋ Registrar venta','','class="primary"'))+salesSwitcher()+`<section class="panel"><div class="filters"><div class="full"><b>${(state.clients||[]).length} clientes guardados</b> ${button('clients','Ver / editar clientes')}</div><label>Buscar cliente o producto<input id="sale-search" value="${esc(saleSearch)}" placeholder="Nombre, teléfono o servicio"></label>${isSeller()?'':`<label>Vendedor<select id="sale-user">${opt('','Todos',saleUser)}${opt('admin','Administrador',saleUser)}${(state.users||[]).map(u=>opt(u.id,u.name,saleUser)).join('')}</select></label>`}</div><p class="help">Últimas ${Math.min(state.operationCount,1000)} operaciones. El reporte CSV incluye todo el período seleccionado.</p><div class="table-wrap"><table><thead><tr><th>Cliente / producto</th><th>Distribuidor</th><th>Fecha / vencimiento</th><th class="money">Cobro / costo</th><th class="money">Ganancia</th><th>Contacto</th></tr></thead><tbody>${rows.map(o=>`<tr><td class="wide"><b>${esc(o.client.name)}</b><small>${esc(o.product)}${o.comboItems?' · Combo':''}</small></td><td>${o.comboItems?esc([...new Set(o.comboItems.map(i=>provider(i.providerId)?.name||i.providerId))].join(' / ')):esc(provider(o.providerId)?.name||o.providerId)}${isSeller()?'':`<small>Vendedor: ${esc(o.userName||userName(o.userId))}</small>`}</td><td>${date(o.date)}<small>${o.expiresAt?date(o.expiresAt)+' · '+days(o.expiresAt)+' días':'Pago único / sin renovación'}</small></td><td class="money">${o.pricePending?'Precio pendiente':money(o.received)+' '+currency(o.receivedCurrency||'BOB')} / ${money(o.cost)} ${currency(o.costCurrency||'USDT')}<small>${o.quantity??1} unidades · ${money(o.costBOB??Number(o.costUSDT)*Number(o.rate))} Bs</small></td><td class="money ${Number(o.profitUSDT)<0?'negative':'positive'}">${o.pricePending?'Por calcular':money(o.profitBOB??Number(o.profitUSDT)*Number(o.rate))+' Bs'}<small>${esc(({confirmed:'Costo confirmado',approximate:'Equivalente aproximado',commercial:'Tasa comercial'})[o.costEvidence]||'Tasa comercial anterior')}${o.loanId?' · resultado inicial; ver cierre en Asesoría':''}</small>${o.historical?'<small>Venta anterior · sin movimiento de saldo</small>':''}</td><td>${isReversed(o.id)?'<span class="tag">Anulada</span>':(o.client.phone?button('whatsapp','WhatsApp',o.id):'Sin teléfono')+(isSeller()?'':' '+(o.pricePending?button('complete-sale-price','Completar precio',o.id):'')+' '+button('reverse','Anular',o.id))}</td></tr>`).join('')}</tbody></table></div>${!rows.length?empty('Registra tu primera venta después de cargar tu capital inicial.'):''}</section>`;
+  const rows=state.operations.filter(o=>o.type==='sale'&&(!userSalesScope||(!o.pricePending&&!isReversed(o.id)&&inUserSalesMonth(o.saleDate||o.date)))&&(!saleUser||(o.userId||'admin')===saleUser)&&(`${o.client.name} ${o.product} ${o.client.phone} ${o.comboItems?.map(x=>x.product).join(' ')||''}`).toLowerCase().includes(saleSearch.toLowerCase()));
+  return head('Una venta. Todo actualizado.','Cliente, costo y cobro en un solo formulario.',(isSeller()?'':button('restore-providers','Recuperar distribuidores iniciales'))+button('new-client','＋ Cliente')+(isSeller()?'':button('inventory-new','Comprar cuenta completa'))+button('new-sale','＋ Registrar venta','','class="primary"'))+salesSwitcher()+userSalesFilterBanner()+`<section class="panel"><div class="filters"><div class="full"><b>${(state.clients||[]).length} clientes guardados</b> ${button('clients','Ver / editar clientes')}</div><label>Buscar cliente o producto<input id="sale-search" value="${esc(saleSearch)}" placeholder="Nombre, teléfono o servicio"></label>${isSeller()?'':`<label>Vendedor<select id="sale-user">${opt('','Todos',saleUser)}${opt('admin','Administrador',saleUser)}${(state.users||[]).map(u=>opt(u.id,u.name,saleUser)).join('')}</select></label>`}</div><p class="help">Últimas ${Math.min(state.operationCount,1000)} operaciones. El reporte CSV incluye todo el período seleccionado.</p><div class="table-wrap"><table><thead><tr><th>Cliente / producto</th><th>Distribuidor</th><th>Fecha / vencimiento</th><th class="money">Cobro / costo</th><th class="money">Ganancia</th><th>Contacto</th></tr></thead><tbody>${rows.map(o=>`<tr><td class="wide"><b>${esc(o.client.name)}</b><small>${esc(o.product)}${o.comboItems?' · Combo':''}</small></td><td>${o.comboItems?esc([...new Set(o.comboItems.map(i=>provider(i.providerId)?.name||i.providerId))].join(' / ')):esc(provider(o.providerId)?.name||o.providerId)}${isSeller()?'':`<small>Vendedor: ${esc(o.userName||userName(o.userId))}</small>`}</td><td>${date(o.date)}<small>${o.expiresAt?date(o.expiresAt)+' · '+days(o.expiresAt)+' días':'Pago único / sin renovación'}</small></td><td class="money">${o.pricePending?'Precio pendiente':money(o.received)+' '+currency(o.receivedCurrency||'BOB')} / ${money(o.cost)} ${currency(o.costCurrency||'USDT')}<small>${o.quantity??1} unidades · ${money(o.costBOB??Number(o.costUSDT)*Number(o.rate))} Bs</small></td><td class="money ${Number(o.profitUSDT)<0?'negative':'positive'}">${o.pricePending?'Por calcular':money(o.profitBOB??Number(o.profitUSDT)*Number(o.rate))+' Bs'}<small>${esc(({confirmed:'Costo confirmado',approximate:'Equivalente aproximado',commercial:'Tasa comercial'})[o.costEvidence]||'Tasa comercial anterior')}${o.loanId?' · resultado inicial; ver cierre en Asesoría':''}</small>${o.historical?'<small>Venta anterior · sin movimiento de saldo</small>':''}</td><td>${isReversed(o.id)?'<span class="tag">Anulada</span>':(o.client.phone?button('whatsapp','WhatsApp',o.id):'Sin teléfono')+(isSeller()?'':' '+(o.pricePending?button('complete-sale-price','Completar precio',o.id):'')+' '+button('reverse','Anular',o.id))}</td></tr>`).join('')}</tbody></table></div>${!rows.length?empty('Registra tu primera venta después de cargar tu capital inicial.'):''}</section>`;
 }
 function inboxPanel(){
   const items=(state.inbox||[]).filter(i=>i.status!=='aplicado');if(isSeller()||!items.length)return '';
@@ -479,8 +483,8 @@ function importForm(){
 }
 function usersView(){
   const d=usersData;if(!d)return head('Tu equipo.','Cargando…');
-  const row=(u,self)=>{const s=u.stats;return `<tr><td class="wide"><b>${esc(u.name)}</b><small>${self?'Usuario madre · '+esc(u.username):'@'+esc(u.username)}</small></td><td>${self?'<span class="tag">Activo</span>':u.active===false?'<span class="tag">Desactivado</span>':'<span class="tag">Activo</span>'}</td><td class="money">${s.sales}</td><td class="money">${money(s.incomeUSDT)} USDT</td><td class="money">${money(s.profitUSDT)} USDT<small>${money(s.profitBOB)} Bs</small></td><td>${s.lastSaleAt?date(s.lastSaleAt):'—'}<small>${u.lastLoginAt?'Acceso: '+date(u.lastLoginAt):''}</small></td><td>${button('user-sales','Ver ventas',u.id)}${self?'':' '+button('user-edit','Editar',u.id)+' '+button('user-toggle',u.active===false?'Activar':'Desactivar',u.id)}</td></tr>`;};
-  return head('Tu equipo, a la vista.','Cada vendedor entra con su usuario y contraseña. Aquí ves cómo se mueve cada uno.',button('user-new','＋ Usuario','','class="primary"'))+`<section class="panel"><div class="filters"><label>Período<input id="report-month" type="month" value="${esc(reportMonth)}"></label>${button('all-months','Ver todo')}</div><div class="table-wrap"><table><thead><tr><th>Usuario</th><th>Estado</th><th class="money">Ventas</th><th class="money">Ingresos</th><th class="money">Ganancia</th><th>Última venta</th><th></th></tr></thead><tbody>${row(d.admin,true)}${d.users.map(u=>row(u,false)).join('')}</tbody></table></div>${d.users.length?'':empty('Todavía no hay vendedores. Crea uno con «＋ Usuario».')}<p class="help">Los vendedores solo ven y registran sus propias ventas, clientes y cuentas. No ven capital, deudas ni respaldos. Una venta anulada se descuenta del vendedor que la hizo.</p></section>`;
+  const row=(u,self)=>{const s=u.stats;return `<tr><td class="wide"><b>${esc(u.name)}</b><small>${self?'Usuario madre · '+esc(u.username):'@'+esc(u.username)}</small></td><td>${self?'<span class="tag">Activo</span>':u.active===false?'<span class="tag">Desactivado</span>':'<span class="tag">Activo</span>'}</td><td class="money">${s.sales}</td><td class="money">${money(s.incomeBOB)} Bs</td><td class="money">${money(s.profitBOB)} Bs</td><td>${s.lastSaleAt?date(s.lastSaleAt):'—'}<small>${u.lastLoginAt?'Acceso: '+date(u.lastLoginAt):''}</small></td><td>${button('user-sales','Ver ventas',u.id)}${self?'':' '+button('user-edit','Editar',u.id)+' '+button('user-toggle',u.active===false?'Activar':'Desactivar',u.id)}</td></tr>`;};
+  return head('Tu equipo, a la vista.','Cada vendedor entra con su usuario y contraseña. Aquí ves cómo se mueve cada uno.',button('user-new','＋ Usuario','','class="primary"'))+`<section class="panel"><div class="filters"><label>Período<input id="report-month" type="month" value="${esc(reportMonth)}"></label>${button('all-months','Ver todo')}</div><div class="table-wrap"><table><thead><tr><th>Usuario</th><th>Estado</th><th class="money">Ventas</th><th class="money">Ingreso cobrado</th><th class="money">Ganancia del vendedor</th><th>Última venta</th><th></th></tr></thead><tbody>${row(d.admin,true)}${d.users.map(u=>row(u,false)).join('')}</tbody></table></div>${d.users.length?'':empty('Todavía no hay vendedores. Crea uno con «＋ Usuario».')}<p class="help">Los vendedores solo ven y registran sus propias ventas, clientes y cuentas. No ven capital, deudas ni respaldos. Las ventas registradas por cada vendedor se suman a su historial anterior. La ganancia es lo que cobró menos su costo, no la ganancia de Central. No se cuentan cuentas asignadas aún sin venta.</p></section>`;
 }
 function userForm(id=''){
   const u=id?usersData.users.find(x=>x.id===id):null;
@@ -1123,7 +1127,7 @@ document.addEventListener('change',async e=>{try{
     }
     if(t.name==='date'||t.name==='durationDays')updateExpiryHint();
   }
-  if(t.id==='sale-user'){saleUser=t.value;render();}
+  if(t.id==='sale-user'){userSalesScope=null;saleUser=t.value;render();}
   if(t.id==='import-file'&&t.files[0]){const f=t.files[0];if(f.size>300000)return toast('El archivo es muy grande (máximo 300 KB).');const box=document.querySelector('#import-form textarea');if(box)box.value=(await f.text()).slice(0,20000);}
   if(t.id==='report-month'){reportMonth=t.value;await reload();}
   if(t.closest('#sale-form')){if(t.name==='savedClient'){const c=(state.clients||[]).find(c=>c.id===t.value);const f=t.form;f.elements.clientName.value=c?.name||'';f.elements.phone.value=c?.phone||'';}if(t.name==='providerId')saleProviderChanged();if(t.name==='offerId')offerSelected();if(t.name==='phone'){let p=t.value.replace(/[\s()-]/g,'');if(p.startsWith('00'))p='+'+p.slice(2);if(p.startsWith('+')){const f=t.form,code=['591','51','54','55','56','57','52','34','1'].find(c=>p.startsWith('+'+c));if(code){f.elements.country.value=code;t.value=p.slice(code.length+1);}else f.elements.country.value='other';}}}
@@ -1133,7 +1137,7 @@ document.addEventListener('change',async e=>{try{
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-action]');if(!b)return;const {action,id}=b.dataset;
   try{
-    if(action==='nav'){if(!Object.hasOwn(navNames(),id))return;page=id;if(id==='users')await loadUsers();if(id==='sales'){salesView='standard';}if(id==='accounts'&&!isSeller()){resellerEpoch++;resellerData=null;resellerError='';resellerBusy=false;}if(isSeller()&&(id==='sales'||id==='finance')){resellerEpoch++;resellerData=null;resellerError='';resellerBusy=false;}render();window.scrollTo(0,0);}
+    if(action==='nav'){if(!Object.hasOwn(navNames(),id))return;page=id;if(id==='users')await loadUsers();if(id==='sales'){salesView='standard';userSalesScope=null;saleUser='';}if(id==='accounts'&&!isSeller()){resellerEpoch++;resellerData=null;resellerError='';resellerBusy=false;}if(isSeller()&&(id==='sales'||id==='finance')){resellerEpoch++;resellerData=null;resellerError='';resellerBusy=false;}render();window.scrollTo(0,0);}
     else if(action?.startsWith('combo-plan-'))await comboPlanAction(action,id);
     else if(action==='sales-view'){
       if(page!=='sales'||!['standard','assigned'].includes(id)||salesView===id)return;
@@ -1215,7 +1219,14 @@ document.addEventListener('click',async e=>{
     else if(action==='inbox-extract'){b.disabled=true;const r=await api('inbox/extract',{id});await reload();toast(r.count+' ofertas encontradas. Asígnalas a un distribuidor.');}
     else if(action==='inbox-discard'){if(confirm('¿Descartar este elemento de la bandeja?')){await api('inbox/discard',{id});await reload();}}
     else if(action==='inbox-apply')openModal('Asignar a un distribuidor',`<form id="inbox-form" data-id="${esc(id)}" class="form">${select('providerId','Distribuidor',providerOptions(activeProviders()[0]?.id))}<div class="notice full">Las ofertas quedarán en «Observaciones por confirmar» del distribuidor. Allí revisas y guardas cada una.</div>${submit('Asignar')}</form>`);
-    else if(action==='user-sales'){saleUser=id;page='sales';salesView='standard';render();window.scrollTo(0,0);}
+    else if(action==='user-sales'){
+      const u=[usersData?.admin,...(usersData?.users||[])].find(u=>u?.id===id);if(!u||isSeller())return;
+      userSalesScope={id,name:u.name,month:usersData.month||''};saleUser=id;saleSearch='';page='sales';
+      salesView=u.stats?.resellerSales?'assigned':'standard';
+      if(salesView==='assigned'){resellerEpoch++;resellerData=null;resellerError='';resellerBusy=false;}
+      render();window.scrollTo(0,0);
+    }
+    else if(action==='user-sales-clear'){userSalesScope=null;saleUser='';render();}
     else if(action==='user-toggle'){const u=usersData.users.find(x=>x.id===id);if(u&&confirm((u.active===false?'¿Activar a ':'¿Desactivar a ')+u.name+'? '+(u.active===false?'':'Perderá el acceso de inmediato.'))){await api('users/active',{id,active:u.active===false});await loadUsers();render();}}
     else if(action==='my-password')openModal('Cambiar mi contraseña',`<form id="password-form" class="form"><label>Contraseña actual<input name="current" type="password" autocomplete="current-password" required maxlength="256"></label><label>Nueva contraseña (mínimo 10 caracteres)<input name="password" type="password" autocomplete="new-password" required minlength="10" maxlength="256"></label>${submit('Cambiar contraseña')}</form>`);
     else if(action==='reset-capital')openModal('Restablecer saldos',`<form id="reset-form" class="form"><div class="notice warning full">Todos los saldos pasarán a cero y el historial de capital y ventas quedará archivado. Se conservan clientes, cuentas, catálogo, distribuidores y usuarios. Primero se descargará un respaldo completo; guárdalo.</div><label class="full">Escribe RESTABLECER para confirmar<input name="confirm" autocomplete="off" required></label>${submit('Descargar respaldo y restablecer')}</form>`);
@@ -1233,9 +1244,9 @@ document.addEventListener('click',async e=>{
     else if(action==='form-eye'){const el=b.closest('form').elements[b.dataset.field];el.type=el.type==='password'?'text':'password';b.textContent=el.type==='text'?'Ocultar':'👁 Mostrar';}
     else if(action==='budget-new')budgetForm(id);
     else if(action==='budget-history'){
-      if(!budgetRollover.some(x=>x.id===id)||isSeller()||page!=='finance')return;
+      if((id!=='resellers'&&!budgetRollover.some(x=>x.id===id))||isSeller()||page!=='finance')return;
       if(openBudgetHistory.has(id))openBudgetHistory.delete(id);else openBudgetHistory.add(id);
-      if(openBudgetHistory.size&&!financeBudget?.history)await loadFinanceBudget();else renderFinanceBudget();
+      if((openBudgetHistory.has('resellers')&&!financeBudget?.resellerReferences)||([...openBudgetHistory].some(x=>x!=='resellers')&&!financeBudget?.history))await loadFinanceBudget();else renderFinanceBudget();
       document.getElementById('budget-history-button-'+id)?.focus();
     }
     else if(action==='start-finance-baseline'){if(state.financeBaseline){toast('La asesoría ya tiene punto de inicio.');return;}if(confirm('Esto marca tus saldos y deudas actuales como punto de partida. Las ventas anteriores se conservan, pero dejarán de formar parte del nuevo reparto. ¿Iniciar la asesoría desde hoy?'))await saveOperation({type:'finance_baseline',rate:state.settings.rate});}
@@ -1710,6 +1721,19 @@ function budgetHistoryTable(b,records){
     return `<tr><td>${row.date?date(row.date):'—'}</td><td>${name}${extras}</td><td class="${row.change<0?'negative':''}">${row.kind==='expense'&&row.countsTowardBudget===false?`— <small>${money(row.amountBs)} Bs registrados</small>`:budgetSigned(row.change)}</td></tr>`;
    }).join('')}</tbody></table></div>`:financeBudget?.history?empty('Todavía no hay movimientos en este rubro.'):'');
 }
+function budgetResellerReferences(){
+ const open=openBudgetHistory.has('resellers'),rows=financeBudget?.resellerReferences;
+ return `<div class="gap">${button('budget-history',open?'Ocultar ventas de revendedores':'Ver ventas de revendedores','resellers',`id="budget-history-button-resellers" aria-expanded="${open}" aria-controls="budget-history-resellers"`)}
+   <section id="budget-history-resellers" class="gap"${open?'':' hidden'}>
+     ${open?`<h3>Ventas de revendedores · solo referencia</h3>
+       <p class="help">No cambian el presupuesto, el sueldo confirmado ni Capital. Los montos informados no acreditan por sí solos un ingreso recibido por Jacaré Central.</p>
+       ${rows?.length?`<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Servicio / revendedor</th><th>Precio de Central</th><th>Costo de Central</th><th>Margen de Central</th></tr></thead><tbody>${rows.map(r=>
+         `<tr><td>${r.date?date(r.date):'—'}</td><td>${esc(r.product)}${r.variant?' · '+esc(r.variant):''}<small>${esc(r.reseller)}</small></td>
+          <td>${r.grossBs==null?'Pendiente':money(r.grossBs)+' Bs'}</td><td>${r.costBs==null?'Pendiente':money(r.costBs)+' Bs'}</td>
+          <td>${r.marginBs==null?'Pendiente':budgetSigned(r.marginBs)}</td></tr>`).join('')}</tbody></table></div>`:
+         rows?empty('No hay ventas de revendedores registradas.'):'<p class="help">Consultando ventas de revendedores…</p>'}` : ''}
+   </section></div>`;
+}
 function renderFinanceBudget(){
   const content=$('#finance-budget-content'),status=$('#finance-budget-status');if(!content||!status||isSeller()||!summary?.finance)return;
   status.textContent=financeBudgetError||(financeBudgetBusy?'Cargando los movimientos…':'');
@@ -1726,15 +1750,17 @@ function renderFinanceBudget(){
     }).join('')}</div>
     ${budgetRollover.map(b=>`<section id="budget-history-${b.id}" class="gap"${openBudgetHistory.has(b.id)?'':' hidden'}><h3>${b.title}: historial</h3>
       <p class="help">El aporte usa el resultado acumulado del plan y sus redondeos. Las ventas estimadas no son efectivo confirmado.</p>
-      ${openBudgetHistory.has(b.id)?budgetHistoryTable(b,records):''}</section>`).join('')}`;
+      ${openBudgetHistory.has(b.id)?budgetHistoryTable(b,records):''}</section>`).join('')}
+    ${budgetResellerReferences()}`;
 }
 async function loadFinanceBudget(){
   if(!state||isSeller()||page!=='finance'||financeBudgetBusy)return;
   const epoch=++financeBudgetEpoch;financeBudgetBusy=true;financeBudgetError='';renderFinanceBudget();
-  const history=openBudgetHistory.size>0;
-  try{const data=await api('finance-budget'+(history?'?history=1':''));if(epoch===financeBudgetEpoch)financeBudget=data;}
+  const history=[...openBudgetHistory].some(id=>id!=='resellers'),resellers=openBudgetHistory.has('resellers');
+  const query=[history?'history=1':'',resellers?'resellers=1':''].filter(Boolean).join('&');
+  try{const data=await api('finance-budget'+(query?'?'+query:''));if(epoch===financeBudgetEpoch)financeBudget=data;}
   catch(err){if(epoch===financeBudgetEpoch)financeBudgetError=err.message;}
-  finally{if(epoch===financeBudgetEpoch){financeBudgetBusy=false;renderFinanceBudget();if(!history&&!financeBudgetError&&openBudgetHistory.size&&!financeBudget?.history)loadFinanceBudget();}}
+  finally{if(epoch===financeBudgetEpoch){financeBudgetBusy=false;renderFinanceBudget();if(!financeBudgetError&&((!history&&[...openBudgetHistory].some(x=>x!=='resellers')&&!financeBudget?.history)||(!resellers&&openBudgetHistory.has('resellers')&&!financeBudget?.resellerReferences)))loadFinanceBudget();}}
 }
 const eligibleBudgetWallet=w=>!!w&&!w.archived&&!w.providerId&&w.id!=='loan-petty'&&['BOB','USDT'].includes(w.currency);
 function budgetPreview(f){

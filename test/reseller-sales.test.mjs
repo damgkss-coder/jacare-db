@@ -703,3 +703,30 @@ test('Cuentas de revendedor: renovación validada y archivo de vencidas reversib
   assert.deepEqual((await store.read()).wallets,before);
  }finally{await app.close();}
 });
+
+test('Usuarios agrega ventas manuales por revendedor en Bs, sin mezclar la ganancia de Central',async()=>{
+  const db=new PGlite();await db.waitReady;
+  const query=async(sql,args)=>!args&&sql.includes('CREATE TABLE')?{rows:await db.exec(sql)}:db.query(sql,args);
+  const store=new Store({query,connect:async()=>({query,release(){}})});await store.init();
+  const app=await boot(store);
+  try{
+    const {admin,me:seller,other,pat}=await fixture(app);
+    const first=manualSale({date:'2026-12-18',wholesaleBs:'27.00',retailBs:'40.00'});
+    assert.equal((await post(seller,path,first)).status,200);
+    assert.equal((await post(seller,path,first)).status,200); // mismo envío no duplica
+    assert.equal((await patch(admin,first.id,{supplierCostBs:'25',centralSaleBs:'29'})).status,200);
+    assert.equal((await post(other,path,manualSale({date:'2026-11-28',wholesaleBs:'12',retailBs:'10'}))).status,200);
+    const assigned={id:randomUUID(),resellerId:pat.id,resellerName:'patrick',product:'Asignada',date:'2026-12-19',
+      status:'assigned',retailCents:null,wholesaleCents:9000,createdAt:'2026-12-19T15:00:00.000Z'};
+    await query('INSERT INTO reseller_sales(id,reseller_id,created_at,data) VALUES($1,$2,$3,$4)',[assigned.id,assigned.resellerId,assigned.createdAt,assigned]);
+    const r=await admin('/api/users');
+    const grouped=Object.fromEntries(r.data.users.map(u=>[u.username,u.stats]));
+    assert.deepEqual([grouped.patrick.sales,grouped.patrick.incomeBOB,grouped.patrick.profitBOB,grouped.patrick.lastSaleAt],[1,'40.000000','13.000000','2026-12-18']);
+    assert.deepEqual([grouped.otro.sales,grouped.otro.incomeBOB,grouped.otro.profitBOB],[1,'10.000000','-2.000000']);
+    assert.equal((await admin('/api/users?month=2026-12')).data.users.find(u=>u.username==='otro').stats.sales,0);
+    assert.equal((await admin('/api/users?month=2026-11')).data.users.find(u=>u.username==='patrick').stats.sales,0);
+    assert.equal((await seller('/api/users')).status,403);
+    assert.doesNotMatch(JSON.stringify(r.data),/cuenta@example.test|Cliente de prueba|test-password/);
+    assert.equal((await store.allOperations()).length,0);
+  }finally{await app.close();await db.close();}
+});
