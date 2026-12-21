@@ -280,7 +280,8 @@ for(const storage of ['Memoria','PostgreSQL'])test(storage+': ventas de revended
   const before=(await call(path+'?history=1&resellers=1')).data, books=await store.read();
   const base={resellerId:made.data.id,resellerName:'Ejemplo',date:today(),createdAt:new Date().toISOString(),status:'reported',serviceType:'Perfil',createdBy:'admin',retailCents:4000,wholesaleCents:2800,
     clientName:'Dato privado de ejemplo',accountEmail:'cuenta-privada@example.test',sealed:'dato-privado'};
-  await store.createResellerSale({...base,id:randomUUID(),product:'Completa',centralSaleCents:3000,supplierCostCents:2500});
+  const completeId=randomUUID();
+  await store.createResellerSale({...base,id:completeId,product:'Completa',centralSaleCents:3000,supplierCostCents:2500});
   await store.createResellerSale({...base,id:randomUUID(),product:'Sin precio Central',supplierCostCents:2500,status:'confirmed'});
   await store.createResellerSale({...base,id:randomUUID(),product:'Sin costo Central',centralSaleCents:3000});
   await store.createResellerSale({...base,id:randomUUID(),product:'Solo asignada',status:'assigned',retailCents:null});
@@ -290,7 +291,7 @@ for(const storage of ['Memoria','PostgreSQL'])test(storage+': ventas de revended
   assert.equal(after.salaryCashAvailableBs,before.salaryCashAvailableBs);
   assert.deepEqual(after.history,before.history);
   assert.equal(after.resellerReferences.length,3);
-  assert.deepEqual(after.resellerReferences.find(x=>x.product==='Completa'),{date:today(),product:'Completa',variant:'Perfil',reseller:'Ejemplo',grossBs:30,costBs:25,marginBs:5});
+  assert.deepEqual(after.resellerReferences.find(x=>x.product==='Completa'),{id:completeId,date:today(),product:'Completa',variant:'Perfil',reseller:'Ejemplo',grossBs:30,costBs:25,marginBs:5});
   assert.equal(after.resellerReferences.find(x=>x.product==='Sin precio Central').marginBs,null);
   assert.equal(after.resellerReferences.find(x=>x.product==='Sin costo Central').marginBs,null);
   assert.doesNotMatch(JSON.stringify(after.resellerReferences),/privad|sealed|wholesale|retail/i);
