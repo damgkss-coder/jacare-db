@@ -1,7 +1,6 @@
 name: Stock de proveedores
 on:
-  schedule:
-    - cron: '11 * * * *'
+  # Pausado temporalmente por cuota Neon; reactivar el horario solo tras medir el consumo.
   workflow_dispatch:
 permissions: {}
 concurrency:
