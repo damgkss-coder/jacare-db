@@ -17,6 +17,13 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
     vm.runInContext(`page='${p}';render();`,context);assert.equal(document.querySelectorAll('nav button').length,10);assert.ok(document.querySelector('h1'));
     if(p==='providers')assert.equal(document.querySelectorAll('tbody tr').length,177);
   }
+  vm.runInContext(`financeBudget={budget:{salary:{availableBs:143.93}},salaryCashAvailableBs:0,withdrawals:[]};budgetForm('salary');`,context);
+  const salaryForm=document.querySelector('#finance-budget-form');
+  salaryForm.elements.budgetWallet.value='bank';salaryForm.elements.amountBs.value='14';
+  vm.runInContext("budgetPreview(document.querySelector('#finance-budget-form'));",context);
+  assert.match(salaryForm.textContent,/aunque el sueldo confirmado sea menor/);
+  assert.match(salaryForm.querySelector('[data-budget-preview]').textContent,/129[,.]93/);
+  dialog.close();
   vm.runInContext(`
     priceReview={nextReviewAt:'2026-12-14T22:11:00.000Z',latest:'2026-12-14T21:11:00.000Z',dispatchEnabled:false,providers:[
       {id:'demo',name:'Proveedor uno',status:'recent',rows:[{product:'<img src=x>',variant:'Plan',source:'API',price:'2.20',currency:'USDT',stock:0,availability:'out_of_stock',fresh:true,checkedAt:'2026-12-14T21:11:00Z',description:'<b>Condiciones</b>'}]},

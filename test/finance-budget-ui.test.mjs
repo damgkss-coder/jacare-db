@@ -38,7 +38,7 @@ test('Asesoría: solo saldo disponible por rubro e historial del rubro opcional'
   assert.equal(salary.textContent,'137,71 Bs');
   assert.doesNotMatch(salary.closest('.card').textContent,/198,71|61,00|Asignado|Gastado/);
   assert.doesNotMatch(salary.closest('.card').textContent,/92,30/);
-  assert.match(root.textContent,/Sueldo confirmado para retirar: 92,30 Bs/);
+  assert.match(root.textContent,/Referencia prudente de sueldo confirmado: 92,30 Bs/);
   assert.doesNotMatch([...document.querySelectorAll('main .value')].map(e=>e.textContent).join(' '),/198,71/);
   assert.ok(document.querySelector('#budget-history-salary').hasAttribute('hidden'));
   document.querySelector('#budget-history-button-salary').click();
@@ -60,7 +60,7 @@ test('Asesoría: solo saldo disponible por rubro e historial del rubro opcional'
   assert.equal(form.dataset.category,'salary');
   for(const name of ['date','amountBs','purpose'])assert.ok(form.querySelector('[name="'+name+'"]'));
   assert.equal(form.querySelector('[name="budgetWallet"]').value,'');
-  assert.match(form.textContent,/sueldo confirmado disponible/);
+  assert.match(form.textContent,/aunque el sueldo confirmado sea menor/);
   assert.ok(form.querySelector('[name="budgetWallet"] [value="bank"]'));
   assert.ok(form.querySelector('[name="budgetWallet"] [value="binance"]'));
 });

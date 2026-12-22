@@ -321,7 +321,9 @@ export function applyOperation(original, command, meta) {
     if(w.providerId||w.id==='loan-petty'||!['BOB','USDT'].includes(w.currency))throw Error('Selecciona una cuenta líquida del negocio, no un saldo de distribuidor ni caja chica.');
     if(w.currency!==command.walletCurrency)throw Error('La moneda de la cuenta cambió. Actualiza el formulario.');
     const budgetBOB=positive(command.budgetAmountBOB);
-    if(command.budgetCategory==='salary')checkSalaryBudget(state,budgetBOB,meta.budgetSalaryMicros);
+    // Un gasto ya realizado se registra aunque supere el sueldo confirmado.
+    // El retiro de sueldo de caja (type=salary) conserva su validación prudente.
+    // El saldo real de la billetera sigue protegido por debit().
     const basis=debit(w,amount,rate);
     entry(w,-amount,-basis);
     if(w.currency==='USDT')op.rate=decimal(divide(budgetBOB*SCALE,amount));
