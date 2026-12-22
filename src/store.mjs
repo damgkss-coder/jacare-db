@@ -18,7 +18,7 @@ const resellerAccountProjection=`SELECT a.* FROM workspace AS w CROSS JOIN LATER
   a(id text,product text,code text,"accountType" text,"ownerId" text,archived boolean,cancelled boolean,
     "expiresAt" text,"costBOB" text,cost text,currency text,rate text,"providerId" text,"providerName" text) WHERE w.id=1`;
 const budgetColumns='id,category,amount_cents::text AS "amountCents",spent_on::text AS date,purpose,created_at AS "createdAt"';
-const takesSalary=command=>command.type==='salary'||(command.type==='budget_expense'&&command.budgetCategory==='salary');
+const takesSalary=command=>command.type==='salary';
 const budgetRow=row=>({...row,amountCents:Number(row.amountCents)});
 const budgetSalaryIn=async (client,since=null)=>{
   const {rows:[r]}=await client.query(`SELECT COALESCE(sum(amount_cents),0)::text AS cents FROM finance_budget_withdrawals

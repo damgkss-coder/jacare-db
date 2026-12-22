@@ -1843,7 +1843,7 @@ function renderFinanceBudget(){
   status.textContent=financeBudgetError||(financeBudgetBusy?'Cargando los movimientos…':'');
   const records=financeBudget?.withdrawals||[];
   content.innerHTML=`${budgetHeadline()}${budgetCards({actions:true})}
-    ${financeBudget?.salaryCashAvailableBs==null?'':`<p class="help">Sueldo confirmado para retirar: ${budgetMoney(financeBudget.salaryCashAvailableBs)}. No se suma al disponible del plan.</p>`}
+    ${financeBudget?.salaryCashAvailableBs==null?'':`<p class="help">Referencia prudente de sueldo confirmado: ${budgetMoney(financeBudget.salaryCashAvailableBs)}. No impide registrar gastos ya realizados ni se suma al plan.</p>`}
     ${budgetRollover.map(b=>`<section id="budget-history-${b.id}" class="gap"${openBudgetHistory.has(b.id)?'':' hidden'}><h3>${b.title}: historial</h3>
       <p class="help">Cada fila muestra lo que sumó o restó a este rubro. Los costos estimados pueden cambiar.</p>
       ${openBudgetHistory.has(b.id)?budgetHistoryTable(b,records):''}</section>`).join('')}
@@ -1866,6 +1866,11 @@ function budgetPreview(f){
   if(isUSDT){const a=Number(amount.value),r=Number(ref.value.trim().replace(',','.'));box.textContent=a>0&&r>0?'Salida: '+String(a)+' USDT de '+w.name+' · '+money(r)+' Bs al presupuesto · '+(r/a).toLocaleString('es-BO',{maximumFractionDigits:6})+' Bs/USDT.':'Ingresa los USDT que salieron y su equivalente en bolivianos.';}
   else if(w)box.textContent='El importe en Bs se descuenta de '+w.name+' y del rubro.';
   else box.textContent='Selecciona de qué cuenta salió el dinero. No se guardará sin una cuenta de salida.';
+  const planned=budgetCents(financeBudget?.budget?.[f.dataset.category]?.availableBs),expense=budgetCents(String(ref.value??'').trim().replace(',','.'));
+  if(w&&planned!==null&&expense!==null&&expense>0n){
+    const after=planned-expense;
+    box.textContent+=' Presupuesto después del gasto: '+budgetMoney(Number(after)/100)+'.'+(after<0n?' El rubro quedaría en negativo.':'');
+  }
 }
 function budgetForm(category){
   if(isSeller())return;
@@ -1879,7 +1884,7 @@ function budgetForm(category){
     ${field('date','Fecha',today(),'date',true)}
     <label class="full">Motivo<textarea name="purpose" maxlength="200" required></textarea></label>
     <p class="help full" data-budget-preview aria-live="polite"></p>
-    <p class="help full">${b.id==='salary'?'Esta salida se descuenta de Capital. No vuelvas a registrar un retiro ya anotado ni una nota histórica. Los retiros requieren sueldo confirmado disponible.':'Usa una cuenta de salida solo si el pago todavía no está anotado en Capital. Si el dinero pasó a un saldo de distribuidor para usarlo después, registra una recarga en Capital, no un gasto.'}</p>
+    <p class="help full">${b.id==='salary'?'Registra un gasto ya realizado. Se descuenta una sola vez de Capital y del presupuesto de sueldo, aunque el sueldo confirmado sea menor. No repitas un gasto ya anotado. La billetera debe tener saldo suficiente.':'Usa una cuenta de salida solo si el pago todavía no está anotado en Capital. Si el dinero pasó a un saldo de distribuidor para usarlo después, registra una recarga en Capital, no un gasto.'}</p>
     ${submit('Guardar movimiento')}</form>`);
   budgetPreview($('#finance-budget-form'));
 }
@@ -1943,5 +1948,5 @@ function financialSummary(){
  const f=summary.finance;
  return '<section class="panel gap"><div class="panel-top"><h2>Asesoría financiera · todas tus ventas</h2>'+button('nav','Ver detalle','finance')+
   '</div><div id="overview-finance-budget">'+budgetHeadline()+budgetCards()+'</div><p class="help">'+f.totalSales+' ventas '+(f.baselineDate?'desde el inicio de asesoría':'acumuladas; incluye ventas anteriores')+
-  '. El presupuesto no cambia al seleccionar el mes en Resumen.</p><div class="row"><span>Cobros</span><b>'+money(f.incomeBOB)+' Bs</b></div><div class="row"><span>Costo de lo vendido</span><b>'+money(f.costBOB)+' Bs</b></div><div class="row"><span>Costo de perfiles aún sin vender</span><b>'+money(f.inventoryBOB)+' Bs</b></div><div class="row"><span>Sueldo confirmado disponible para retirar</span><b>'+money(f.salaryAvailableBOB)+' Bs</b></div></section>';
+  '. El presupuesto no cambia al seleccionar el mes en Resumen.</p><div class="row"><span>Cobros</span><b>'+money(f.incomeBOB)+' Bs</b></div><div class="row"><span>Costo de lo vendido</span><b>'+money(f.costBOB)+' Bs</b></div><div class="row"><span>Costo de perfiles aún sin vender</span><b>'+money(f.inventoryBOB)+' Bs</b></div><div class="row"><span>Referencia prudente de sueldo confirmado</span><b>'+money(f.salaryAvailableBOB)+' Bs</b></div></section>';
 }
