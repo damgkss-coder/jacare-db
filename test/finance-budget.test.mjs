@@ -315,13 +315,13 @@ for(const storage of ['Memoria','PostgreSQL'])test(storage+': gasto ya pagado de
   }
   const app=await boot(store);
   try{
-    await store.operation({type:'deposit',walletId:'bank',amount:'285',rate:'13',note:'Fondo ficticio'},'salary-paid-opening',actor);
+    await store.operation({type:'deposit',walletId:'bank',amount:'473',rate:'13',note:'Fondo ficticio'},'salary-paid-opening',actor);
     await store.operation({type:'finance_baseline',rate:'13'},'salary-paid-baseline',actor);
     await store.operation({type:'sale',providerId:'gudfy',destinationId:'bank',cost:'1',costCurrency:'USDT',received:'525.32',
       rate:'13',product:'Servicio ficticio',client:{name:'Cliente ficticio',phone:''},historical:true,saleDate:today()},'salary-paid-sale',actor);
     await seedLegacy(store,manual('salary','61'));
-    await seedLegacy(store,manual('expansion','188'));
     const admin=await app.login('admin',pass);
+    assert.equal((await admin(path,{...manual('expansion','188','Reinversión ficticia'),walletId:'bank',walletCurrency:'BOB',walletAmount:'188'})).status,200);
     const before=(await admin(path)).data;
     const total=budget=>Math.round(Object.values(budget).reduce((sum,row)=>sum+row.availableBs,0)*100)/100;
     assert.equal(before.budget.salary.availableBs,143.93);
