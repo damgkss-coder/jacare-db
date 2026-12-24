@@ -231,7 +231,7 @@ export class Store {
       SELECT $1,s.id,s.reseller_id,$2,$3::jsonb||jsonb_build_object('context',jsonb_build_object(
         'product',s.data->>'product','serviceType',s.data->>'serviceType','date',s.data->>'date','expiresAt',s.data->>'expiresAt',
         'clientName',s.data->>'clientName','clientPhone',s.data->>'clientPhone','accountEmail',s.data->>'accountEmail',
-        'accountId',s.data->>'accountId','accountLabel',s.data->>'accountLabel','providerName',s.data->>'providerName'))
+        'accountId',s.data->>'accountId','accountLabel',s.data->>'accountLabel','providerId',s.data->>'providerId','providerName',s.data->>'providerName'))
       FROM reseller_sales s WHERE s.id=$4 AND s.reseller_id=$5 AND s.data->>'retailCents' IS NOT NULL
       ON CONFLICT(id) DO NOTHING RETURNING data`,[input.id,input.createdAt,input,input.saleId,input.resellerId]);
     if(inserted)return {ticket:inserted.data,created:true};
