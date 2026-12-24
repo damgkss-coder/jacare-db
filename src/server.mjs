@@ -33,6 +33,7 @@ import {issueTecnoReader,revokeTecnoReader,receiveTecnoReader,tecnoReaderStatus,
 import { catalogReview,requestCatalogReview } from './catalog-review.mjs';
 import {providerChargePolicies} from './provider-charge-policy.mjs';
 import { sellerPortal } from './seller-portal.mjs';
+import {RESELLER_SUPPORT_PATH,resellerSupportApi} from './reseller-support.mjs';
 import { RESELLER_SALES_PATH,resellerSalePathId,resellerSaleSecretPathId,resellerSalesApi } from './reseller-sales.mjs';
 import { runCatalogScheduler } from './catalog-scheduler.mjs';
 import { BROWSER_COLLECTOR_AUDIENCE, validateBrowserBatch, recordBrowserBatch } from './browser-collector.mjs';
@@ -339,6 +340,10 @@ export function makeServer(store,config){
       const admin=isAdmin(me),forbid=()=>send(403,{error:'Esta acción solo la puede hacer el administrador.'});
       if(p==='/api/logout'&&mutation){res.setHeader('Set-Cookie',auth.logout(req));return send(200,{ok:true});}
       if(isResellerSales)return await resellerSalesApi({store,me,method:req.method,id:resellerSaleId,secretId,secret:config.secret,body,send});
+      if(p===RESELLER_SUPPORT_PATH)return await resellerSupportApi({store,me,method:req.method,body,send,
+        notify:config.telegramToken&&/^\d+$/.test(config.telegramOwnerId||'')?async id=>tg('sendMessage',{chat_id:config.telegramOwnerId,
+          text:'🐊 Jacaré Central · Nueva solicitud de soporte de revendedor\nReferencia: '+id+'\nAbre Central para ver el mensaje y la cuenta.',
+          reply_markup:{inline_keyboard:[[{text:'Abrir solicitudes de soporte',url:config.origin+'/?soporte=1'}]]}}):undefined});
       // Los vendedores solo pueden usar estas rutas; el resto es del usuario madre.
       if(!admin&&!['/api/state','/api/report','/api/binance','/api/operation','/api/config','/api/accounts/save','/api/accounts/secret','/api/password','/api/service-portal'].includes(p))return forbid();
       if(p===RESELLER_RECONCILE_PATH)return await resellerReconciliationApi({store,me,method:req.method,id:url.searchParams.get('id'),body,send,today});

@@ -3,11 +3,11 @@ import {comboCents,comboTotals} from './combo-plan.js';
 // JACARE CENTRAL: vistas, formularios y llamadas autenticadas al backend.
 const $=s=>document.querySelector(s),app=$('#app'),modal=$('#modal');
 let binanceQuote=null;
-let state=null,summary=null,usersData=null,page='overview',search='',providerFilter='',providerConnectionFilter='',offerAvailabilityFilter='',linkReviewOnly=false,saleSearch='',saleUser='',reportMonth='';
-const names={overview:'Resumen',sales:'Ventas',accounts:'Cuentas',capital:'Capital',comboGenerator:'Generador de combos',finance:'Asesoría financiera',providers:'Distribuidores',prices:'Catálogo de precios',users:'Usuarios',settings:'Ajustes'};
+let state=null,summary=null,usersData=null,page=/(?:^|[?&])soporte=1(?:&|$)/.test(window.location?.search||'')?'support':'overview',search='',providerFilter='',providerConnectionFilter='',offerAvailabilityFilter='',linkReviewOnly=false,saleSearch='',saleUser='',reportMonth='';
+const names={overview:'Resumen',sales:'Ventas',accounts:'Cuentas',capital:'Capital',comboGenerator:'Generador de combos',finance:'Asesoría financiera',providers:'Distribuidores',prices:'Catálogo de precios',users:'Usuarios',support:'Soporte de revendedores',settings:'Ajustes'};
 // Los vendedores solo ven sus ventas, cuentas y el catálogo; el usuario madre ve todo.
 const isSeller=()=>state?.me?.role==='seller';
-const navNames=()=>isSeller()?{overview:'Mi resumen',sales:'Mis ventas',accounts:'Mis cuentas',finance:'Asesoría financiera',portal:'Portal de servicios'}:names;
+const navNames=()=>isSeller()?{overview:'Mi resumen',sales:'Mis ventas',accounts:'Mis cuentas',finance:'Asesoría financiera',portal:'Portal de servicios',support:'Mis solicitudes de soporte'}:names;
 const userName=id=>id==='admin'||!id?'Administrador':(state.users||[]).find(u=>u.id===id)?.name||'Usuario eliminado';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=n=>new Intl.NumberFormat('es-BO',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(n||0));
@@ -69,13 +69,14 @@ async function api(path,data,method=data===undefined?'GET':'POST'){
   if(path==='login')keepAccountScope(result.user?.id);
   return result;
 }
-function login(){userSalesScope=null;resetComboPlans();resetFinanceBudget();openBudgetHistory.clear();resellerEpoch++;resellerData=null;resellerBusy=false;resellerError='';salesView='standard';resetAccountViews();sellerFinanceMonth='';clearResellerSecret();portalVisibleRows=[];portalData=null;portalEpoch++;portalBusy=false;portalError='';portalQuery='';portalType='';portalStock='';portalPage=0;priceReview=null;priceRunId=null;priceReviewEpoch++;hideAccountSecrets();if(modal.open)modal.close();app.innerHTML=`<section class="panel login">${centralMark()}<h1>Jacaré Central</h1><p class="help">Panel privado de cuentas, ventas y distribuidores.</p><form id="login-form"><label>Usuario<input name="username" autocomplete="username" required maxlength="60"></label><label>Contraseña<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label><button class="primary">Entrar al panel</button><p id="login-error" class="error login-status" role="alert"></p></form></section>`;$('#ai-toggle').hidden=true;$('#ai-panel').hidden=true;window.jacareChat?.setSession(null);}
+function login(){resetSupport();userSalesScope=null;resetComboPlans();resetFinanceBudget();openBudgetHistory.clear();resellerEpoch++;resellerData=null;resellerBusy=false;resellerError='';salesView='standard';resetAccountViews();sellerFinanceMonth='';clearResellerSecret();portalVisibleRows=[];portalData=null;portalEpoch++;portalBusy=false;portalError='';portalQuery='';portalType='';portalStock='';portalPage=0;priceReview=null;priceRunId=null;priceReviewEpoch++;hideAccountSecrets();if(modal.open)modal.close();app.innerHTML=`<section class="panel login">${centralMark()}<h1>Jacaré Central</h1><p class="help">Panel privado de cuentas, ventas y distribuidores.</p><form id="login-form"><label>Usuario<input name="username" autocomplete="username" required maxlength="60"></label><label>Contraseña<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label><button class="primary">Entrar al panel</button><p id="login-error" class="error login-status" role="alert"></p></form></section>`;$('#ai-toggle').hidden=true;$('#ai-panel').hidden=true;window.jacareChat?.setSession(null);}
 async function loadUsers(){usersData=await api('users'+(reportMonth?'?month='+reportMonth:''));}
 async function reload(){[state,summary]=await Promise.all([api('state'),api('report'+(reportMonth?'?month='+reportMonth:''))]);if(!Object.keys(navNames()).includes(page))page='overview';if(page==='users'&&!isSeller())await loadUsers();if(!isSeller())resetFinanceBudget();if(onResellerAccounts()){resellerEpoch++;resellerData=null;resellerBusy=false;resellerError='';}render();if(!binanceQuote)refreshBinance();}
 function render(){
   hideAccountSecrets();
   if(!state)return login();
-  app.innerHTML=`<header><div class="topbar"><div class="brand">${centralMark()}<div>${isSeller()?'JACARE «'+esc(state.me.name)+'»<small>PANEL DE VENTAS</small>':'JACARÉ CENTRAL<small>PANEL ADMINISTRATIVO</small>'}</div></div><div class="top-actions">${state.me?`<span class="pill">${esc(state.me.name)}${isSeller()?'':' · administrador'}</span>`:''}<span class="pill${isSeller()?'':' commercial-rate'}">Tasa comercial: 1 USDT = ${money(state.settings.rate)} Bs</span><div class="refresh-group">${isSeller()?'':`<span class="market-rate-badge" data-market-rate="compact">${esc(marketRateText(binanceQuote,true))}</span>`}${button(page==='portal'?'portal-refresh':resellerViewActive()?'reseller-refresh':'refresh','↻ Actualizar')}</div>${isSeller()?button('my-password','Mi contraseña'):''}${button('logout','Salir')}</div></div><nav aria-label="Navegación principal">${Object.entries(navNames()).map(([id,name])=>button('nav',name,id,`class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}`)).join('')}</nav></header><main>${state.demo?'<div class="notice warning">DEMO TEMPORAL · Los datos se borran al reiniciar. No registres información real. Gemini está desactivado.</div>':''}${({overview,sales,accountsView,capitalView,comboGenerator:comboGeneratorView,finance,providersView,prices:priceCatalogView,portal:sellerPortalView,usersView,settings})[({accounts:'accountsView',capital:'capitalView',providers:'providersView',users:'usersView'}[page]||page)]()}</main>`;
+  app.innerHTML=`<header><div class="topbar"><div class="brand">${centralMark()}<div>${isSeller()?'JACARE «'+esc(state.me.name)+'»<small>PANEL DE VENTAS</small>':'JACARÉ CENTRAL<small>PANEL ADMINISTRATIVO</small>'}</div></div><div class="top-actions">${state.me?`<span class="pill">${esc(state.me.name)}${isSeller()?'':' · administrador'}</span>`:''}<span class="pill${isSeller()?'':' commercial-rate'}">Tasa comercial: 1 USDT = ${money(state.settings.rate)} Bs</span><div class="refresh-group">${isSeller()?'':`<span class="market-rate-badge" data-market-rate="compact">${esc(marketRateText(binanceQuote,true))}</span>`}${button(page==='support'?'support-refresh':page==='portal'?'portal-refresh':resellerViewActive()?'reseller-refresh':'refresh','↻ Actualizar')}</div>${isSeller()?button('my-password','Mi contraseña'):''}${button('logout','Salir')}</div></div><nav aria-label="Navegación principal">${Object.entries(navNames()).map(([id,name])=>button('nav',name,id,`class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}`)).join('')}</nav></header><main>${state.demo?'<div class="notice warning">DEMO TEMPORAL · Los datos se borran al reiniciar. No registres información real. Gemini está desactivado.</div>':''}${({overview,sales,accountsView,capitalView,comboGenerator:comboGeneratorView,finance,providersView,prices:priceCatalogView,portal:sellerPortalView,usersView,support:supportView,settings})[({accounts:'accountsView',capital:'capitalView',providers:'providersView',users:'usersView'}[page]||page)]()}</main>`;
+  if(page==='support'){renderSupportRows();if(!supportData&&!supportBusy&&!supportError)loadSupport();}
   if(page==='comboGenerator'&&!isSeller()){renderComboPlanTotals();renderComboPlanList();if(!comboPlans&&!comboLoading&&!comboError)loadComboPlans();}
   if(page==='prices'&&!isSeller()){syncReviewClock();renderPriceRows();if(!priceReview&&!priceReviewBusy)refreshPriceCatalog();}
   if(page==='portal'&&isSeller()){renderPortalRows();if(!portalData&&!portalBusy)loadSellerPortal();}
@@ -244,7 +245,50 @@ function resellerSharedRows(){
     <td class="wide"><small>${esc(s.accountEmail||'Sin correo guardado')}</small>
     ${s.hasPassword?button('reseller-detail','Ver contraseña',s.id,`data-reveal="1" ${s.legacy?'data-legacy="1"':''}`):'Sin contraseña guardada'}</td>
     <td><div class="actions">${button('reseller-detail','Ver detalle',s.id,s.legacy?'data-legacy="1"':'')}
-    ${seller?'':button('reseller-cost','Origen y precios',s.id)+button('reseller-reconcile','Contabilizar en Jacaré',s.id)}</div></td></tr>`).join('')}</tbody></table></div>`;
+    ${seller&&!s.legacy?button('support-send','Enviar soporte',s.id):''}
+    ${seller?(canEditResellerSale(s)?button('seller-edit','Editar',s.id):''):button('reseller-cost','Origen y precios',s.id)+button('reseller-reconcile','Contabilizar en Jacaré',s.id)}</div>${!seller&&s.sellerReviewRequired?'<small class="warning">Corrección del revendedor · revisar precios y origen</small>':''}</td></tr>`).join('')}</tbody></table></div>`;
+}
+// Soporte: se carga únicamente al abrir la pestaña o actualizar manualmente.
+let supportData=null,supportBusy=false,supportError='',supportEpoch=0;
+function resetSupport(){supportEpoch++;supportData=null;supportBusy=false;supportError='';}
+function supportView(){
+  return head(isSeller()?'Mis solicitudes de soporte':'Soporte de revendedores',
+    isSeller()?'Consulta tus solicitudes enviadas. Para crear una nueva, usa Enviar soporte en Mis ventas.':'Solicitudes vinculadas a las ventas del revendedor. Los mensajes y cuentas permanecen en Central.')+
+    '<section class="panel"><div class="panel-top"><h2>Solicitudes de soporte</h2>'+button('support-refresh','Actualizar')+'</div><p id="support-status" class="help" role="status"></p><div id="support-rows"></div></section>';
+}
+const supportNotice=t=>({sent:'Aviso a Telegram enviado',pending:'Solicitud guardada · aviso no confirmado',unconfirmed:'Solicitud guardada · no se confirmó el aviso a Telegram',not_configured:'Solicitud guardada · Telegram no configurado'})[t.notice]||'Solicitud guardada';
+function renderSupportRows(){
+  const el=$('#support-rows'),status=$('#support-status');if(!el||!status)return;
+  status.textContent=supportError||(supportBusy?'Consultando solicitudes…':'');
+  const admin=!isSeller(),tickets=supportData?.tickets||[];
+  el.innerHTML=tickets.map(t=>{
+    const a=t.context||{};
+    return `<article class="panel gap"><div class="panel-top"><h3>${esc(a.product||'Venta')}${a.serviceType?' · '+esc(a.serviceType):''}</h3><small>${esc(date(t.createdAt))}</small></div>
+      ${admin?'<p><b>Revendedor:</b> '+esc(t.resellerName)+'</p>':''}
+      <p><b>Mensaje:</b><br>${esc(t.message).replace(/\n/g,'<br>')}</p>
+      <div class="form"><p><b>Cliente</b><br>${esc(a.clientName||'No registrado')}</p>
+      <p><b>Contacto</b><br>${esc(a.clientPhone||'No registrado')}</p>
+      <p><b>Correo del servicio</b><br>${esc(a.accountEmail||'No registrado')}</p>
+      <p><b>Vencimiento</b><br>${a.expiresAt?date(a.expiresAt):'No registrado'}</p>
+      ${admin?`<p><b>Distribuidor al solicitar</b><br>${esc(a.providerName||'No registrado')}</p><p><b>Cuenta asignada</b><br>${esc(a.accountLabel||a.accountId||'Venta manual')}</p>`:''}</div>
+      <small>Referencia: ${esc(t.id)} · Venta: ${esc(t.saleId)}</small><small>${esc(supportNotice(t))}</small>
+      ${admin?button('support-sale','Ver venta actual',t.saleId):''}</article>`;
+  }).join('')||(!supportBusy&&!supportError?empty('No hay solicitudes de soporte.'):'');
+}
+async function loadSupport(){
+  if(!state||page!=='support'||supportBusy)return;
+  const epoch=++supportEpoch;supportBusy=true;supportError='';renderSupportRows();
+  try{const data=await api('reseller-support');if(epoch===supportEpoch)supportData=data;}
+  catch(err){if(epoch===supportEpoch)supportError=err.message;}
+  finally{if(epoch===supportEpoch){supportBusy=false;renderSupportRows();}}
+}
+function supportForm(id){
+  if(!isSeller())return;
+  const sale=finishedResellerRows().find(s=>s.id===id&&s.resellerId===state.me.id);if(!sale)return;
+  openModal('Enviar soporte',`<form id="reseller-support-form" class="form" data-id="${esc(crypto.randomUUID())}" data-sale-id="${esc(id)}">
+    <p class="full"><b>${esc(sale.product)}</b><br>${esc(sale.accountEmail||sale.clientName||'Venta registrada')}</p>
+    <label class="full">Describe el problema<textarea name="message" rows="5" maxlength="2000" required placeholder="¿Qué pasó con esta cuenta?"></textarea></label>
+    <p class="help full">La solicitud llegará a Central vinculada a esta venta. No incluyas contraseñas ni códigos en el mensaje.</p>${submit('Enviar soporte')}</form>`);
 }
 let sellerFinanceMonth='',sellerFormClients=[];
 function sellerFinanceView(){
@@ -265,29 +309,36 @@ function savedSellerClients(){
     const key=(c.name||'').toLowerCase()+'|'+(c.phone||'');if(!c.name||seen.has(key))return false;seen.add(key);return true;
   });
 }
-function sellerManualForm(){
+const canEditResellerSale=s=>isSeller()&&s?.manual===true&&!s.legacy&&s.resellerId===state.me.id&&s.retailBs!=null;
+function sellerManualForm(id=''){
   if(!isSeller())return;
-  const clients=sellerFormClients=savedSellerClients();
-  openModal('Registrar venta',`<form id="seller-manual-form" class="form" data-id="${crypto.randomUUID()}">
-    ${field('date','Fecha de la venta',today(),'date',true)}
+  const sale=id?finishedResellerRows().find(s=>s.id===id):null;
+  if(id&&!canEditResellerSale(sale))return toast('Esta venta histórica requiere revisión de administración.');
+  const clients=sellerFormClients=savedSellerClients(),types=[...new Set([...resellerTypes,...(sale?.serviceType?[sale.serviceType]:[])])];
+  const phone=sale?.clientPhone||'',country=phone?'other':'591';
+  openModal(sale?'Editar venta':'Registrar venta',`<form id="seller-manual-form" class="form" data-id="${esc(sale?.id||crypto.randomUUID())}" ${sale?'data-edit="1" data-version="'+esc(sale.editVersion??0)+'"':''}>
+    ${field('date','Fecha de la venta',sale?.date||today(),'date',true)}
     ${select('savedClient','Cliente guardado',opt('','Nuevo cliente','')+clients.map((c,i)=>opt(i,c.name,'')).join(''))}
-    ${field('clientName','Nombre del cliente','','text',true)}
-    ${select('country','País',resellerPhoneCountries.map(([v,l])=>opt(v,l,'591')).join(''))}${field('phone','Número de WhatsApp','','tel')}
-    ${field('product','Producto o servicio (escribilo manualmente)','','text',true)}
-    ${select('serviceType','Tipo de servicio',resellerTypes.map(x=>opt(x,x,'Individual')).join(''))}
-    ${renewableField()}
+    ${field('clientName','Nombre del cliente',sale?.clientName||'','text',true)}
+    ${select('country','País',resellerPhoneCountries.map(([v,l])=>opt(v,l,country)).join(''))}${field('phone','Número de WhatsApp',phone,'tel')}
+    ${field('product','Producto o servicio (escribilo manualmente)',sale?.product||'','text',true)}
+    ${select('serviceType','Tipo de servicio',types.map(x=>opt(x,x,sale?.serviceType||'Individual')).join(''))}
+    ${renewableField(sale?.renewability)}
     <label>Moneda del costo<input value="Bolivianos (Bs)" readonly></label>
-    ${resellerAmount('wholesaleBs','Costo de la venta (Bs)',true,true)}
-    ${resellerAmount('retailBs','Precio cobrado (Bs)',true)}
-    <label>Duración del servicio (días)<input name="durationDays" type="number" min="1" max="3650" step="1" placeholder="Ej. 7, 15 o 30"></label>
-    ${field('expiresAt','Fecha de vencimiento (manual)','','date')}
+    ${resellerAmount('wholesaleBs','Costo de la venta (Bs)',true,true,sale?.wholesaleBs??'')}
+    ${resellerAmount('retailBs','Precio cobrado (Bs)',true,false,sale?.retailBs??'')}
+    <label>Duración del servicio (días)<input name="durationDays" type="number" min="1" max="3650" step="1" value="${esc(sale?.durationDays??'')}" placeholder="Ej. 7, 15 o 30"></label>
+    ${field('expiresAt','Fecha de vencimiento (manual)',sale?.expiresAt||'','date')}
     <div class="full actions"><p id="seller-expiry-hint" class="help" role="status">Indica la duración para ver una fecha de referencia.</p>${button('seller-expiry-use','Usar sugerencia','','hidden')}</div>
-    <details class="full"><summary>Datos de acceso del servicio (opcional)</summary><div class="form">
-      <label>Correo de la cuenta del servicio<input name="accountEmail" type="email" maxlength="254" autocomplete="off"></label>
-      <label>Contraseña de la cuenta del servicio<input name="accountPassword" type="password" maxlength="200" autocomplete="new-password"></label>
+    <details class="full" ${sale?'open':''}><summary>Datos de acceso del servicio (opcional)</summary><div class="form">
+      <label>Correo de la cuenta del servicio<input name="accountEmail" type="email" maxlength="254" autocomplete="off" value="${esc(sale?.accountEmail||'')}"></label>
+      <label>Contraseña de la cuenta del servicio ${sale?.hasPassword?'(vacío = conservar)':''}<input name="accountPassword" type="password" maxlength="500" autocomplete="new-password"></label>
+      ${sale?.hasPassword?'<label><input type="checkbox" name="clearPassword"> Eliminar contraseña guardada</label>':''}
       <p class="help full">Solo el revendedor que registra esta venta y administración pueden ver la contraseña. No ingreses la clave personal del cliente.</p></div>
     </details>
-    ${submit('Guardar venta')}</form>`);
+    ${sale?'<p class="help full">La corrección conserva el mismo registro y no vuelve a mover saldos. Administración revisará los cambios de precios si ya registró el origen de la venta.</p>':''}
+    ${submit(sale?'Guardar cambios':'Guardar venta')}</form>`);
+  if(sale)updateExpiryHint();
 }
 function expirySuggestion(day,duration){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(day||'')||!/^\d{1,4}$/.test(duration||'')||Number(duration)<1||Number(duration)>3650)return '';
@@ -310,6 +361,8 @@ function resellerDetail(id,legacy=false){
     ${isSeller()?'':`<p><b>Mi costo privado</b><br>${resellerBs(s.supplierCostBs)}</p><p><b>Lo que le cobré al revendedor</b><br>${resellerBs(s.centralSaleBs)}</p><p><b>Mi ganancia bruta</b><br>${resellerBs(s.adminMarginBs)}${s.centralSaleBs==null&&s.adminMarginBs!=null?'<small>Según el costo declarado</small>':''}</p>`}
     <p><b>Correo del servicio</b><br>${esc(s.accountEmail||'No registrado')}</p>
     ${s.hasPassword?`<label>Contraseña del servicio<input id="reseller-secret-value" type="password" value="" placeholder="Oculta" readonly autocomplete="off">${button('reseller-secret','Mostrar contraseña',s.legacy?s.legacyAccountId:s.id,s.legacy?'data-legacy="1"':'')}</label>`:''}
+    ${canEditResellerSale(s)?'<div class="full actions">'+button('seller-edit','Editar venta',s.id)+'</div>':''}
+    ${!isSeller()&&s.sellerReviewRequired?`<div class="notice warning full">El revendedor corrigió este registro. Los importes de Central y las liquidaciones existentes no se cambiaron. Revisa origen y precios antes de marcar la revisión.</div><div class="actions full">${button('reseller-cost','Revisar origen y precios',s.id)}${button('reseller-edit-reviewed','Marcar revisión realizada',s.id,'data-version="'+esc(s.editVersion??0)+'"')}</div>`:''}
   </div>`);
 }
 function clearResellerSecret(){
@@ -1011,11 +1064,24 @@ document.addEventListener('submit',async e=>{
     else if(f.id==='seller-manual-form'){
       if(!isSeller())return;
       const {date,product,clientName,serviceType,wholesaleBs,retailBs}=b;
-      const data={id:f.dataset.id,date,product,clientName,serviceType,wholesaleBs,retailBs,clientPhone:normalizePhone(f)};
-      for(const k of ['durationDays','expiresAt','accountEmail','accountPassword','renewability'])if(b[k])data[k]=k==='durationDays'?Number(b[k]):b[k];
-      await api('reseller-sales',data);
+      const data={date,product,clientName,serviceType,wholesaleBs,retailBs,clientPhone:normalizePhone(f)};
+      const editing=f.dataset.edit==='1';
+      for(const k of ['durationDays','expiresAt','accountEmail','renewability'])if(editing||b[k])data[k]=k==='durationDays'?(b[k]?Number(b[k]):null):(b[k]||'');
+      if(b.accountPassword)data.accountPassword=b.accountPassword;
+      if(b.clearPassword==='on'){
+        if(b.accountPassword)throw Error('Elige guardar la nueva contraseña o eliminar la existente, no ambas.');
+        data.clearPassword=true;
+      }
+      if(editing)await api('reseller-sales/'+encodeURIComponent(f.dataset.id),{edit:true,expectedEditVersion:Number(f.dataset.version),...data},'PATCH');
+      else await api('reseller-sales',{id:f.dataset.id,...data});
       if(!state)return;
-      modal.close();await loadResellerSales();toast('Venta guardada. No se movieron saldos.');
+      modal.close();await loadResellerSales();toast(editing?'Cambios guardados. No se volvieron a mover saldos.':'Venta guardada. No se movieron saldos.');
+    }
+    else if(f.id==='reseller-support-form'){
+      if(!isSeller())return;
+      const result=await api('reseller-support',{id:f.dataset.id,saleId:f.dataset.saleId,message:b.message});
+      if(!state)return;
+      resetSupport();modal.close();toast(result.ticket.notice==='sent'?'Solicitud enviada a Central y aviso a Telegram confirmado.':'Solicitud guardada en Central. '+supportNotice(result.ticket));
     }
     else if(f.id==='reseller-reconcile-form'){
       if(isSeller())return;
@@ -1208,7 +1274,7 @@ document.addEventListener('change',async e=>{try{
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-action]');if(!b)return;const {action,id}=b.dataset;
   try{
-    if(action==='nav'){if(!Object.hasOwn(navNames(),id))return;page=id;if(id==='users')await loadUsers();if(id==='sales'){salesView='standard';userSalesScope=null;saleUser='';}if(id==='accounts'&&!isSeller()){resellerEpoch++;resellerData=null;resellerError='';resellerBusy=false;}if(isSeller()&&(id==='sales'||id==='finance')){resellerEpoch++;resellerData=null;resellerError='';resellerBusy=false;}render();window.scrollTo(0,0);}
+    if(action==='nav'){if(!Object.hasOwn(navNames(),id))return;page=id;if(id==='support')resetSupport();if(id==='users')await loadUsers();if(id==='sales'){salesView='standard';userSalesScope=null;saleUser='';}if(id==='accounts'&&!isSeller()){resellerEpoch++;resellerData=null;resellerError='';resellerBusy=false;}if(isSeller()&&(id==='sales'||id==='finance')){resellerEpoch++;resellerData=null;resellerError='';resellerBusy=false;}render();window.scrollTo(0,0);}
     else if(action?.startsWith('combo-plan-'))await comboPlanAction(action,id);
     else if(action==='sales-view'){
       if(page!=='sales'||!['standard','assigned'].includes(id)||salesView===id)return;
@@ -1226,8 +1292,24 @@ document.addEventListener('click',async e=>{
       try{await api('reseller-sales/'+encodeURIComponent(id),{accountArchived:b.dataset.archived!=='true'},'PATCH');await loadResellerSales();}
       finally{b.disabled=false;}
     }
+    else if(action==='support-refresh')await loadSupport();
+    else if(action==='support-send')supportForm(id);
+    else if(action==='support-sale'){
+      if(isSeller())return;
+      page='sales';salesView='assigned';userSalesScope=null;resellerEpoch++;resellerData=null;resellerBusy=false;resellerError='';
+      // Set busy before render to avoid starting a second request; explicit load below is awaited.
+      resellerBusy=true;render();resellerBusy=false;await loadResellerSales();
+      resellerDetail(id);
+    }
     else if(action==='reseller-refresh')await loadResellerSales();
     else if(action==='seller-manual')saleForm();
+    else if(action==='seller-edit'&&isSeller())sellerManualForm(id);
+    else if(action==='reseller-edit-reviewed'){
+      if(isSeller())return;
+      b.disabled=true;
+      try{await api('reseller-sales/'+encodeURIComponent(id),{acknowledgeSellerEdit:Number(b.dataset.version)},'PATCH');modal.close();await loadResellerSales();toast('Revisión registrada.');}
+      finally{b.disabled=false;}
+    }
     else if(action==='seller-expiry-use'){const f=b.closest('form');if(isSeller()&&f?.id==='seller-manual-form'&&b.dataset.due)f.querySelector('[name="expiresAt"]').value=b.dataset.due;}
     else if(action==='reseller-reconcile'){await resellerReconcileForm(id);}
     else if(action==='reseller-detail'){

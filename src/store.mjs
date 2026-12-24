@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { applyOperation,completeHistoricalSalePrice } from './ledger.mjs';
 import {providerWalletPolicyAllowsDebit} from './provider-charge-policy.mjs';
+import { supportSaleContext } from './reseller-support.mjs';
 import { resendResellerSale,isAssignableAccount,assignedAccountConflict,eligibleSupplierWallet } from './reseller-sales.mjs';
 import {BUDGET_EXPENSE_KEY_PREFIX,budgetEntryInPeriod,repeatBudgetWithdrawal} from './finance-budget.mjs';
 export const seed = JSON.parse(await readFile(new URL('./seed.json',import.meta.url),'utf8'));
@@ -41,7 +42,7 @@ const reconciliationStateSql=`SELECT jsonb_build_object(
   ) AS data FROM workspace WHERE id=1`;
 const reconciliationSaleSql=`SELECT to_jsonb(o) AS data FROM reseller_sales AS t CROSS JOIN LATERAL jsonb_to_record(t.data) AS o(
   status text,product text,"serviceType" text,"resellerName" text,"accountId" text,"providerId" text,
-  "retailCents" bigint,"centralSaleCents" bigint,"supplierCostCents" bigint)
+  "retailCents" bigint,"centralSaleCents" bigint,"supplierCostCents" bigint,"sellerReviewRequired" boolean)
   WHERE t.id=$1`;
 const recognitionFieldChanges=(before,after)=>['centralSaleCents','supplierCostCents','providerId'].some(k=>(before?.[k]??null)!==(after?.[k]??null));
 async function checkReconciledEdit(c,id,before,after){
@@ -225,6 +226,25 @@ export class Store {
       return {ok:true,duplicate:result.duplicate,id};
     },actor);
   }
+  async createResellerSupport(input){
+    const {rows:[inserted]}=await this.pool.query(`INSERT INTO reseller_support(id,sale_id,reseller_id,created_at,data)
+      SELECT $1,s.id,s.reseller_id,$2,$3::jsonb||jsonb_build_object('context',jsonb_build_object(
+        'product',s.data->>'product','serviceType',s.data->>'serviceType','date',s.data->>'date','expiresAt',s.data->>'expiresAt',
+        'clientName',s.data->>'clientName','clientPhone',s.data->>'clientPhone','accountEmail',s.data->>'accountEmail',
+        'accountId',s.data->>'accountId','accountLabel',s.data->>'accountLabel','providerName',s.data->>'providerName'))
+      FROM reseller_sales s WHERE s.id=$4 AND s.reseller_id=$5 AND s.data->>'retailCents' IS NOT NULL
+      ON CONFLICT(id) DO NOTHING RETURNING data`,[input.id,input.createdAt,input,input.saleId,input.resellerId]);
+    if(inserted)return {ticket:inserted.data,created:true};
+    const {rows:[existing]}=await this.pool.query('SELECT data FROM reseller_support WHERE id=$1 AND reseller_id=$2',[input.id,input.resellerId]);
+    return {ticket:existing?.data||null,created:false};
+  }
+  async listResellerSupport(owner=null){
+    const {rows}=await this.pool.query('SELECT data FROM reseller_support'+(owner===null?'':' WHERE reseller_id=$1')+' ORDER BY created_at DESC,id DESC',owner===null?[]:[owner]);
+    return rows.map(r=>r.data);
+  }
+  async setResellerSupportNotice(id,notice){
+    await this.pool.query("UPDATE reseller_support SET data=jsonb_set(data,'{notice}',to_jsonb($2::text),false) WHERE id=$1",[id,notice]);
+  }
   async listResellerSales(owner=null){
     const sql="SELECT (data-'sealed'-'original')||jsonb_build_object('hasPassword',data ? 'sealed') AS data FROM reseller_sales"+(owner===null?'':' WHERE reseller_id=$1')+' ORDER BY created_at DESC,id DESC';
     const {rows}=await this.pool.query(sql,owner===null?[]:[owner]);
@@ -379,7 +399,9 @@ export class Store {
         await c.query('UPDATE reseller_sales SET data=$2 WHERE id=$1',[id,next]);
         const providerChanged=next.providerId!==r.data.providerId||next.providerName!==r.data.providerName;
         const centralSaleChanged=(next.centralSaleCents??null)!==(r.data.centralSaleCents??null);
-        const action=next.status!==r.data.status?'reseller-sale:'+next.status
+        const action=(next.sellerEditVersion??0)!==(r.data.sellerEditVersion??0)?'reseller-sale:edited':
+          next.sellerReviewRequired!==r.data.sellerReviewRequired?'reseller-sale:edit-reviewed':
+          next.status!==r.data.status?'reseller-sale:'+next.status
           :providerChanged?'reseller-sale:provider':centralSaleChanged?'reseller-sale:central-price':'reseller-sale:cost';
         await c.query('INSERT INTO audit(action,details) VALUES($1,$2)',[action,{id,by:actor.id}]);
       }
@@ -421,7 +443,7 @@ export class Store {
 }
 // Solo para pruebas/vista previa. Nunca se selecciona automáticamente en producción.
 export class MemoryStore {
-  constructor(){this.users=new Map();this.resellerSales=new Map();this.budgetWithdrawals=new Map();this.archive=[];this.state=structuredClone(seed);this.state.operations=[];this.state.revision=0;this.tail=Promise.resolve();this.usage=0;}
+  constructor(){this.users=new Map();this.resellerSales=new Map();this.resellerSupport=new Map();this.budgetWithdrawals=new Map();this.archive=[];this.state=structuredClone(seed);this.state.operations=[];this.state.revision=0;this.tail=Promise.resolve();this.usage=0;}
   async init(){}
   async read(userId=null){
     const s=structuredClone(this.state);
@@ -472,6 +494,21 @@ export class MemoryStore {
     const i=s.operations.findIndex(o=>o.id===id),result=completeHistoricalSalePrice(s.operations[i],price,new Date().toISOString());
     s.operations[i]=result.operation;return {ok:true,duplicate:result.duplicate,id};
   },actor);}
+  async createResellerSupport(input){
+    const existing=this.resellerSupport.get(input.id);
+    if(existing)return {ticket:existing.resellerId===input.resellerId?structuredClone(existing):null,created:false};
+    const sale=this.resellerSales.get(input.saleId);
+    if(!sale||sale.resellerId!==input.resellerId||sale.retailCents==null)return {ticket:null,created:false};
+    const ticket={...input,context:supportSaleContext(sale)};
+    this.resellerSupport.set(ticket.id,structuredClone(ticket));return {ticket,created:true};
+  }
+  async listResellerSupport(owner=null){
+    return structuredClone([...this.resellerSupport.values()].filter(t=>owner===null||t.resellerId===owner)
+      .sort((a,b)=>b.createdAt.localeCompare(a.createdAt)||b.id.localeCompare(a.id)));
+  }
+  async setResellerSupportNotice(id,notice){
+    const ticket=this.resellerSupport.get(id);if(ticket)ticket.notice=notice;
+  }
   async listResellerSales(owner=null){
     return structuredClone([...this.resellerSales.values()].filter(s=>owner===null||s.resellerId===owner)
       .map(({sealed,original,...s})=>({...s,hasPassword:!!sealed})).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)||b.id.localeCompare(a.id)));
