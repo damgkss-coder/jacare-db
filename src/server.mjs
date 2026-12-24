@@ -341,8 +341,8 @@ export function makeServer(store,config){
       if(p==='/api/logout'&&mutation){res.setHeader('Set-Cookie',auth.logout(req));return send(200,{ok:true});}
       if(isResellerSales)return await resellerSalesApi({store,me,method:req.method,id:resellerSaleId,secretId,secret:config.secret,body,send});
       if(p===RESELLER_SUPPORT_PATH)return await resellerSupportApi({store,me,method:req.method,body,send,
-        notify:config.telegramToken&&/^\d+$/.test(config.telegramOwnerId||'')?async id=>tg('sendMessage',{chat_id:config.telegramOwnerId,
-          text:'🐊 Jacaré Central · Nueva solicitud de soporte de revendedor\nReferencia: '+id+'\nAbre Central para ver el mensaje y la cuenta.',
+        notify:config.telegramToken&&/^\d+$/.test(config.telegramOwnerId||'')?async (id,text)=>tg('sendMessage',{chat_id:config.telegramOwnerId,
+          text,
           reply_markup:{inline_keyboard:[[{text:'Abrir solicitudes de soporte',url:config.origin+'/?soporte=1'}]]}}):undefined});
       // Los vendedores solo pueden usar estas rutas; el resto es del usuario madre.
       if(!admin&&!['/api/state','/api/report','/api/binance','/api/operation','/api/config','/api/accounts/save','/api/accounts/secret','/api/password','/api/service-portal'].includes(p))return forbid();

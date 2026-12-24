@@ -5,6 +5,7 @@ import test from 'node:test';
 import {PGlite} from '@electric-sql/pglite';
 import {makeServer} from '../src/server.mjs';
 import {MemoryStore,Store} from '../src/store.mjs';
+import {supportProblemSummary,supportNoticeText} from '../src/reseller-support.mjs';
 
 const path='/api/reseller-support',sales='/api/reseller-sales';
 const password='prueba-segura-no-produccion-123';
@@ -34,7 +35,7 @@ async function fixture(app){
   return {admin,seller,other,sale};
 }
 for(const kind of ['memory','postgres']){
- test(kind+': ticket vinculado, dueño único, Telegram sin datos privados, idempotencia',async()=>{
+ test(kind+': ticket vinculado, Telegram redactado para el dueño, sin contraseñas e idempotencia',async()=>{
    let db,store;const notices=[];
    if(kind==='postgres'){db=new PGlite();await db.waitReady;const query=async(sql,args)=>!args&&sql.includes('CREATE TABLE')?{rows:await db.exec(sql)}:db.query(sql,args);store=new Store({query,connect:async()=>({query,release(){}})});await store.init();}
    else store=new MemoryStore();
@@ -45,7 +46,8 @@ for(const kind of ['memory','postgres']){
    }});
    try{
      const {admin,seller,other,sale}=await fixture(app),anon=await app.session();
-     const before=await store.read(),input={id:randomUUID(),saleId:sale.id,message:'No reproduce <script> texto libre privado'};
+     assert.equal((await admin(sales+'/'+sale.id,{providerId:'tecno'},{},'PATCH')).status,200);
+     const before=await store.read(),input={id:randomUUID(),saleId:sale.id,message:'Se cerró la cuenta, necesita reactivación. Contraseña: clave-secreta-123 <script> texto libre privado'};
      assert.equal((await anon(path)).status,401);
      assert.equal((await other(path,input)).status,404);
      assert.equal((await admin(path,input)).status,403);
@@ -58,13 +60,20 @@ for(const kind of ['memory','postgres']){
      assert.equal(notices.length,1);assert.equal(savedBeforeNotification,true);
      assert.equal(notices[0].payload.chat_id,'123456');
      assert.ok(notices[0].payload.text.includes(input.id));
-     assert.ok(!JSON.stringify(notices).includes(input.message));assert.ok(!JSON.stringify(notices).includes(sale.accountEmail));
+     assert.ok(!JSON.stringify(notices).includes(input.message));
+     assert.ok(!JSON.stringify(notices).includes('clave-secreta-123'));
+     assert.match(notices[0].payload.text,/Tu revendedor patrick necesita soporte con la cuenta de Cliente demo/);
+     assert.match(notices[0].payload.text,/Servicio: Spotify <demo> · Perfil/);
+     assert.ok(notices[0].payload.text.includes(sale.accountEmail));
+     assert.match(notices[0].payload.text,/Distribuidor: TecnoStream/);
+     assert.match(notices[0].payload.text,/Problema reportado: Solicita reactivar la cuenta. Reporta cierre de cuenta o sesión./);
+     assert.ok(!JSON.stringify(notices).includes(sale.clientPhone));
      assert.ok(!JSON.stringify(notices).includes(sale.accountPassword));
      assert.equal((await seller(path,{...input,message:'cambio'})).status,409);
      assert.equal((await other(path)).data.tickets.length,0);
      const mine=(await seller(path)).data.tickets;assert.equal(mine.length,1);assert.equal(mine[0].notice,'sent');
      assert.equal(mine[0].context.product,sale.product);assert.equal(mine[0].message,input.message);
-     assert.ok(!Object.hasOwn(mine[0].context,'providerName'));assert.ok(!Object.hasOwn(mine[0].context,'accountId'));
+     assert.ok(!Object.hasOwn(mine[0].context,'providerName'));assert.ok(!Object.hasOwn(mine[0].context,'providerId'));assert.ok(!Object.hasOwn(mine[0].context,'accountId'));
      const visible=(await admin(path)).data.tickets;assert.equal(visible[0].saleId,sale.id);assert.equal(visible[0].context.accountEmail,sale.accountEmail);
      assert.ok(!JSON.stringify(visible).includes(sale.accountPassword));
      assert.equal((await seller(path,input)).data.duplicate,true);assert.equal(notices.length,1);
@@ -94,4 +103,16 @@ test('Telegram falla o no está configurado: ticket permanece, no reenvío ambig
     assert.equal((await admin(path)).data.tickets[0].message,input.message);
   }finally{await app.close();}
  }
+});
+
+test('Descripción breve de soporte reconoce motivos sin copiar texto libre ni credenciales',async()=>{
+  assert.match(supportProblemSummary('La cuenta está suspendida'),/suspendida o bloqueada/);
+  assert.match(supportProblemSummary('No reproduce películas'),/reproducción/);
+  assert.match(supportProblemSummary('no entra con mi contraseña XyZ123'),/datos de acceso/);
+  assert.match(supportProblemSummary('Necesito reembolso'),/garantía o reembolso/);
+  assert.doesNotMatch(supportProblemSummary('detalle raro XyZ123'),/XyZ123/);
+  const base={id:randomUUID(),resellerName:'Patrick',message:'La cuenta está bloqueada',context:{product:'Netflix',clientName:'Cliente',accountEmail:'cuenta@example.test',providerId:'p1'}};
+  const store={readResellerSaleSuppliers:async()=>({providers:[{id:'p1',name:'Proveedor de prueba'}],accounts:[]})};
+  assert.match(await supportNoticeText(store,base),/Distribuidor: Proveedor de prueba/);
+  assert.match(await supportNoticeText({}, {...base,context:{product:'Netflix',accountEmail:'malformado'}}),/Correo de la cuenta: No registrado/);
 });
