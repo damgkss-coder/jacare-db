@@ -29,11 +29,12 @@ export function reconciliationPreview({sale,state,operations,archived=false},id)
   const accountOp=account?.saleId??null;
   const match=o=>(accountOp?o.id===accountOp:similar(sale.product,o.product))&&sameAmount(o.incomeBOB,price);
   const relevant=operations.filter(o=>centralSale(o)&&!undone.has(o.id)&&match(o));
-  const candidates=prior||!readySale(sale)?[]:relevant.filter(o=>usable(o)&&sameAmount(o.costBOB,cost)&&!o.resellerRecognition)
+  const candidates=prior||sale.sellerReviewRequired||!readySale(sale)?[]:relevant.filter(o=>usable(o)&&sameAmount(o.costBOB,cost)&&!o.resellerRecognition)
      .slice(0,20).map(o=>({id:o.id,date:o.saleDate||String(o.date).slice(0,10),product:o.product,centralSaleCents:price,supplierCostCents:cost}));
   let blockedReason='';
   const provider=sale.providerId||account?.providerId;
   if(prior)blockedReason=status==='voided'?'El registro anterior se anuló o archivó. No se contabiliza otra vez.':'Esta venta ya está contabilizada.';
+  else if(sale.sellerReviewRequired)blockedReason='El revendedor corrigió esta venta. Revisa origen y precios y confirma la revisión antes de contabilizar.';
   else if(!readySale(sale))blockedReason='Todavía no hay una venta al cliente registrada.';
   else if(!(price>0)||cost===null)blockedReason='Completa el precio cobrado por Central y el costo privado de la cuenta.';
   else if(accountOp||relevant.length)blockedReason=candidates.length?'Vincula la venta ya registrada; no vuelvas a sumar su ganancia.':

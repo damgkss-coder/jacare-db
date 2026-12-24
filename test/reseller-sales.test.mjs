@@ -730,3 +730,92 @@ test('Usuarios agrega ventas manuales por revendedor en Bs, sin mezclar la ganan
     assert.equal((await store.allOperations()).length,0);
   }finally{await app.close();await db.close();}
 });
+
+test('Revendedor corrige sus datos manuales, conserva identidad y huella, y nunca modifica Capital',async()=>{
+  const store=new MemoryStore(),app=await boot(store);
+  try{
+    const {admin,me,other}=await fixture(app);
+    await settlementWalletFixture(store);
+    const input=manualSale(),id=input.id;
+    assert.equal((await post(me,path,input)).status,200);
+    const payment={providerId:'debit-usdt',supplierAmount:'2.20',supplierCurrency:'USD',supplierRate:13,centralSaleBs:30,settlementAction:'debit',walletAmount:'2.17'};
+    assert.equal((await patch(admin,id,payment)).status,200);
+    const capital=await store.read(),original=await store.getResellerSale(id);
+    const edit={edit:true,expectedEditVersion:0,product:'Netflix de prueba',date:'2026-12-17',serviceType:'Otro',
+      clientName:'Cliente corregido',clientPhone:'+59170000002',wholesaleBs:'27.50',retailBs:'45.00',durationDays:7,expiresAt:'2026-12-24',
+      accountEmail:'corregido@example.test',renewability:'yes',accountPassword:''};
+    assert.equal((await patch(other,id,edit)).status,404);
+    assert.equal((await patch(admin,id,edit)).status,403);
+    assert.equal((await patch(me,id,{...edit,providerId:'debit-bob'})).status,400);
+    assert.equal((await patch(me,id,{...edit,expiresAt:'2026-12-16'})).status,400);
+    const changed=await patch(me,id,edit);
+    assert.equal(changed.status,200,JSON.stringify(changed.data));
+    const sale=changed.data.sale;
+    assert.equal(sale.id,id);assert.equal(sale.editVersion,1);assert.equal(sale.product,edit.product);
+    assert.equal(sale.clientName,edit.clientName);assert.equal(sale.clientPhone,edit.clientPhone);
+    assert.equal(sale.serviceType,edit.serviceType);assert.equal(sale.date,edit.date);assert.equal(sale.durationDays,7);
+    assert.equal(sale.expiresAt,edit.expiresAt);assert.equal(sale.accountEmail,edit.accountEmail);assert.equal(sale.renewability,'yes');
+    assert.equal(sale.retailBs,45);assert.equal(sale.wholesaleBs,27.50);assert.equal(sale.resellerMarginBs,17.50);
+    clean(sale);assert.equal(Object.hasOwn(sale,'sellerReviewRequired'),false);assert.equal(sale.hasPassword,true);
+    assert.deepEqual((await reveal(me,id)).data,{password:input.accountPassword});
+    assert.deepEqual((await patch(me,id,edit)).data,changed.data,'reintento no vuelve a registrar');
+    assert.equal((await patch(me,id,{...edit,retailBs:46})).status,409,'otra edición requiere nueva versión');
+    const internal=(await admin(path)).data.sales[0];
+    assert.equal(internal.providerId,'debit-usdt');assert.equal(internal.centralSaleBs,30);assert.equal(internal.supplierCostBs,28.60);
+    assert.equal(internal.sellerReviewRequired,true);assert.equal(internal.adminMarginBs,1.40);
+    assert.equal((await admin('/api/resellers/reconcile?id='+id)).data.canRecognize,false);
+    assert.match((await admin('/api/resellers/reconcile?id='+id)).data.blockedReason,/corrigió/);
+    assert.equal((await patch(me,id,{acknowledgeSellerEdit:1})).status,403);
+    assert.equal((await patch(admin,id,{acknowledgeSellerEdit:0})).status,409);
+    assert.equal((await patch(admin,id,{acknowledgeSellerEdit:1})).data.sale.sellerReviewRequired,false);
+    const stored=await store.getResellerSale(id);
+    assert.deepEqual(stored.original,original.original);assert.deepEqual(stored.sealed,original.sealed);
+    assert.deepEqual(stored.supplierSettlement,original.supplierSettlement);
+    assert.deepEqual((await post(me,path,input)).data.sale,sale,'reintento del alta no deshace la edición');
+    const replacement={edit:true,expectedEditVersion:1,accountPassword:'fake-new-password-only'};
+    assert.equal((await patch(me,id,replacement)).status,200);
+    assert.equal((await patch(me,id,replacement)).data.sale.editVersion,2);
+    assert.deepEqual((await reveal(admin,id)).data,{password:'fake-new-password-only'});
+    assert.doesNotMatch(JSON.stringify(await store.getResellerSale(id)),/fake-new-password-only/);
+    const cleared=await patch(me,id,{edit:true,expectedEditVersion:2,clearPassword:true,accountEmail:'',durationDays:null,expiresAt:'',clientPhone:''});
+    assert.equal(cleared.status,200,JSON.stringify(cleared.data));assert.equal(cleared.data.sale.hasPassword,false);
+    assert.equal(cleared.data.sale.accountEmail,'');assert.equal(cleared.data.sale.durationDays,null);assert.equal(cleared.data.sale.expiresAt,'');
+    assert.equal((await reveal(me,id)).status,404);
+    assert.equal((await patch(me,id,{edit:true,expectedEditVersion:3,clearPassword:true,accountPassword:'x'})).status,400);
+    assert.equal((await patch(admin,id,payment)).status,200,'el reintento de liquidación no vuelve a debitar');
+    assert.deepEqual(await store.read(),capital);
+    assert.equal((await me(path)).data.sales.length,1);
+    const stats=(await admin('/api/users')).data.users.find(u=>u.username==='patrick').stats;
+    assert.equal(stats.sales,1);assert.equal(stats.incomeBOB,'45.000000');assert.equal(stats.profitBOB,'17.500000');
+  }finally{await app.close();}
+});
+
+test('PostgreSQL: la edición auditada conserva cuenta contabilizada y se persiste al reinicio',async()=>{
+ const db=new PGlite();await db.waitReady;
+ const query=async(sql,args)=>!args&&sql.includes('CREATE TABLE')?{rows:await db.exec(sql)}:db.query(sql,args);
+ const pool={query,connect:async()=>({query,release(){}})},store=new Store(pool);await store.init();
+ let app=await boot(store);
+ try{
+   const {admin,me}=await fixture(app),input=manualSale({product:'Netflix prueba contable'});
+   assert.equal((await post(me,path,input)).status,200);
+   assert.equal((await patch(admin,input.id,{providerId:'gudfy',supplierCostBs:25,centralSaleBs:29})).status,200);
+   const recognition=await post(admin,'/api/resellers/reconcile',{id:input.id,mode:'recognize',expectedCentralSaleCents:2900,expectedSupplierCostCents:2500,confirmReceived:true,confirmNotPreviouslyRecorded:true});
+   assert.equal(recognition.status,200,JSON.stringify(recognition.data));
+   const capital=await store.read(),before=await admin('/api/finance-budget');
+   const edit={edit:true,expectedEditVersion:0,wholesaleBs:22,retailBs:41,accountPassword:'paso-ficticio'};
+   assert.equal((await patch(me,input.id,edit)).status,200);
+   assert.equal((await patch(me,input.id,edit)).status,200);
+   assert.equal((await query("SELECT count(*)::int n FROM audit WHERE action='reseller-sale:edited'")).rows[0].n,1);
+   assert.doesNotMatch(JSON.stringify((await query("SELECT details FROM audit WHERE action='reseller-sale:edited'")).rows),/paso-ficticio/);
+   await app.close();app=await boot(new Store(pool));
+   const a=await app.session('admin',adminPassword),s=await app.session('patrick',password);
+   const sale=(await a(path)).data.sales[0];
+   assert.equal(sale.sellerReviewRequired,true);assert.equal(sale.adminMarginBs,4);assert.equal(sale.resellerMarginBs,19);
+   assert.equal(sale.id,input.id);assert.equal(sale.editVersion,1);
+   assert.deepEqual((await reveal(s,input.id)).data,{password:'paso-ficticio'});
+   assert.deepEqual(await store.read(),capital);assert.deepEqual((await a('/api/finance-budget')).data.budget,before.data.budget);
+   assert.equal((await a('/api/resellers/reconcile?id='+input.id)).data.status,'recognized');
+   assert.equal((await patch(a,input.id,{acknowledgeSellerEdit:1})).status,200);
+   assert.equal((await query("SELECT count(*)::int n FROM audit WHERE action='reseller-sale:edit-reviewed'")).rows[0].n,1);
+ }finally{await app.close();await db.close();}
+});

@@ -123,6 +123,7 @@ export function resellerSaleView(s,admin,context){
     ...(s.manual?{
       clientName:s.clientName,clientPhone:s.clientPhone,serviceType:s.serviceType,
       durationDays:s.durationDays,expiresAt:s.expiresAt,renewability:s.renewability??'unknown',accountEmail:s.accountEmail,hasPassword:s.hasPassword===true||!!s.sealed,
+      editVersion:s.sellerEditVersion??0,editedAt:s.sellerEditedAt??null,
       ...(s.clientId?{clientId:s.clientId}:{}),
     }:{}),
     ...(admin?{
@@ -132,6 +133,7 @@ export function resellerSaleView(s,admin,context){
       supplierCostBs:toBs(s.supplierCostCents),
       supplierSettlement:supplierSettlementView(s.supplierSettlement),
       supplierSettlementSuggested:s.supplierSettlementSuggested===true,
+      sellerReviewRequired:s.sellerReviewRequired===true,
       supplierAmount:toDecimal(s.supplierQuote?.amountMicros),
       supplierCurrency:s.supplierQuote?.currency??null,
       supplierRate:toDecimal(s.supplierQuote?.rateMicros),
@@ -204,6 +206,50 @@ function manualSaleInput(body,actor,secret){
   const fingerprint=createHmac('sha256',secret).update('jacare-reseller-manual-v1\0'+JSON.stringify([record,password])).digest('hex');
   const credentialId='reseller-sale:'+id;
   return {record,original:{fingerprint},sealed:password?seal({password},secret,credentialId):null};
+}
+// La corrección de una venta manual nunca modifica el vínculo, su huella de creación,
+ // la liquidación del distribuidor ni el libro de Capital. Solo corrige lo declarado por el vendedor.
+const sellerEditableFields=manualFields.filter(k=>!['id','clientId','accountPassword'].includes(k));
+export function editManualResellerSale(s,actor,body,now,secret){
+  if(!isActiveReseller(actor))forbidden();
+  if(!s||s.resellerId!==actor.id)missing();
+  if(!s.manual||s.accountId||s.retailCents==null)conflict('Esta venta histórica requiere una revisión de administración.');
+  fields(body,['edit','expectedEditVersion','accountPassword','clearPassword',...sellerEditableFields]);
+  if(body.edit!==true||!Number.isSafeInteger(body.expectedEditVersion)||body.expectedEditVersion<0)invalid('Abre nuevamente el formulario de edición.');
+  if(own(body,'clearPassword')&&typeof body.clearPassword!=='boolean')invalid('La opción de contraseña no es válida.');
+  if(body.clearPassword&&body.accountPassword)invalid('Elige conservar, reemplazar o eliminar la contraseña.');
+  const current={
+    product:s.product,clientName:s.clientName,clientPhone:s.clientPhone||'',serviceType:s.serviceType,date:s.date,
+    wholesaleBs:toBs(s.wholesaleCents),retailBs:toBs(s.retailCents),durationDays:s.durationDays??null,
+    expiresAt:s.expiresAt||'',accountEmail:s.accountEmail||'',renewability:s.renewability??'unknown',
+  };
+  const input={...current,...Object.fromEntries(sellerEditableFields.filter(k=>own(body,k)).map(k=>[k,body[k]]))};
+  // Se reutiliza exactamente la validación de una venta nueva, pero no su huella ni su costo administrativo.
+  const {record}=manualSaleInput({id:s.id,...input,accountPassword:own(body,'accountPassword')?body.accountPassword: ''},actor,secret);
+  const {product,clientName,clientPhone,serviceType,date,wholesaleCents,retailCents,durationDays,expiresAt,accountEmail}=record;
+  const changes={product,clientName,clientPhone,serviceType,date,wholesaleCents,retailCents,durationDays,expiresAt,accountEmail,renewability:record.renewability??'unknown'};
+  const keys=Object.keys(changes).filter(k=>(s[k]??(k==='renewability'?'unknown':k==='durationDays'?null:''))!==changes[k]);
+  const password=body.accountPassword;
+  let passwordChanged=body.clearPassword===true&&!!s.sealed;
+  if(typeof password==='string'&&password){
+    // Un reintento del mismo reemplazo es idempotente. La clave anterior jamás sale a la vista de edición.
+    try{passwordChanged=!s.sealed||unseal({id:'reseller-sale:'+s.id,sealed:s.sealed},secret).password!==password;}catch{passwordChanged=true;}
+  }
+  if(!keys.length&&!passwordChanged)return s;
+  const version=s.sellerEditVersion??0;
+  if(body.expectedEditVersion!==version)conflict('Otra edición cambió esta venta. Actualiza la lista antes de volver a editar.');
+  const updated={...s,...changes,sellerEditVersion:version+1,sellerEditedAt:now};
+  if(keys.includes('clientName')||keys.includes('clientPhone'))updated.clientId='';
+  if(passwordChanged){
+    if(body.clearPassword){delete updated.sealed;delete updated.hasPassword;}
+    else updated.sealed=seal({password},secret,'reseller-sale:'+s.id);
+  }
+  // Central mantiene sus importes reales y el marcador de liquidación. Un cambio económico,
+  // de producto o fecha que afecta una revisión anterior requiere una nueva revisión de Central.
+  if(keys.some(k=>['wholesaleCents','retailCents','product','date','serviceType'].includes(k))&&
+    (s.supplierSettlement||s.supplierCostCents!=null||s.centralSaleCents!=null||s.status==='confirmed'||s.providerId))
+    updated.sellerReviewRequired=true;
+  return updated;
 }
 async function createManualResellerSale(store,body,actor,secret){
   const {record,original,sealed}=manualSaleInput(body,actor,secret);
@@ -280,6 +326,13 @@ export function resendResellerSale(old,next){
 export function amendResellerSale(s,actor,body,now,providersById){
   const admin=isAdmin(actor);
   if(!s||(!admin&&s.resellerId!==actor.id))missing();
+  if(body&&own(body,'acknowledgeSellerEdit')){
+    if(!admin)forbidden();
+    fields(body,['acknowledgeSellerEdit']);
+    if(!Number.isSafeInteger(body.acknowledgeSellerEdit)||body.acknowledgeSellerEdit!==(s.sellerEditVersion??0))
+      conflict('El revendedor hizo otra corrección. Actualiza la lista antes de revisar.');
+    return s.sellerReviewRequired?{...s,sellerReviewRequired:false}:s;
+  }
   if(body&&own(body,'accountArchived')){
     if(!admin)forbidden();
     fields(body,['accountArchived']);
@@ -428,6 +481,10 @@ export async function resellerSalesApi({store,me,method,id,secretId,secret,body,
     }
     if(method==='PATCH'&&id){
       const input=await body();
+      if(input&&own(input,'edit')){
+        const sale=await store.changeResellerSale(id,me,s=>editManualResellerSale(s,me,input,new Date().toISOString(),secret));
+        return send(200,{sale:await viewOneSale(store,sale,admin)});
+      }
       if(input&&own(input,'settlementAction')){
         if(!admin)forbidden();
         const sale=await store.settleResellerSale(id,me,(s,state)=>settleResellerSupplier(s,state,me,input,new Date().toISOString()));

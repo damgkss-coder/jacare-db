@@ -205,3 +205,32 @@ test('Contabilizar muestra margen de Jacaré y exige confirmar el cobro, sin con
   assert.equal(form().querySelector('[name="confirmNotPreviouslyRecorded"]'),null);
   assert.deepEqual(reads.map(x=>x.method),['GET','GET']);
 });
+
+test('Editar venta precarga todos los datos visibles, protege secretos y distingue registros históricos',async()=>{
+  const {document,context}=await adminUi();
+  vm.runInContext(`state.me={id:'s1',role:'seller',name:'Patrick'};Object.assign(record,{manual:true,clientName:'Cliente de prueba',clientPhone:'+59170000000',accountEmail:'correo@example.test',hasPassword:true,expiresAt:'2027-01-15',durationDays:30,serviceType:'Perfil individual antiguo',renewability:'yes',editVersion:4});render()`,context);
+  const editButton=document.querySelector('#reseller-rows [data-action="seller-edit"]');
+  assert.ok(editButton);editButton.dispatchEvent(new document.defaultView.Event('click',{bubbles:true}));
+  const form=document.querySelector('#seller-manual-form');
+  assert.equal(form.dataset.edit,'1');assert.equal(form.dataset.version,'4');assert.equal(form.dataset.id,record.id);
+  assert.equal(form.querySelector('[name="clientName"]').value,'Cliente de prueba');
+  assert.equal(form.querySelector('[name="phone"]').value,'+59170000000');
+  assert.equal(form.querySelector('[name="product"]').value,record.product);
+  assert.equal(form.querySelector('[name="serviceType"] option[selected]').value,'Perfil individual antiguo');
+  assert.equal(form.querySelector('[name="renewability"] option[selected]').value,'yes');
+  assert.equal(form.querySelector('[name="wholesaleBs"]').value,'27');
+  assert.equal(form.querySelector('[name="retailBs"]').value,'40');
+  assert.equal(form.querySelector('[name="date"]').value,'2026-12-16');
+  assert.equal(form.querySelector('[name="expiresAt"]').value,'2027-01-15');
+  assert.equal(form.querySelector('[name="durationDays"]').value,'30');
+  assert.equal(form.querySelector('[name="accountEmail"]').value,'correo@example.test');
+  assert.equal(form.querySelector('[name="accountPassword"]').value,'');
+  assert.ok(form.querySelector('[name="clearPassword"]'));assert.equal(form.querySelector('[name="providerId"]'),null);
+  vm.runInContext("modal.close();resellerDetail(record.id)",context);
+  assert.ok(document.querySelector('#modal [data-action="seller-edit"]'));
+  vm.runInContext("modal.close();record.manual=false;render()",context);
+  assert.equal(document.querySelector('#reseller-rows [data-action="seller-edit"]'),null);
+  vm.runInContext("record.manual=true;record.sellerReviewRequired=true;state.me={id:'admin',role:'admin',name:'Piero'};render();resellerDetail(record.id)",context);
+  assert.match(document.querySelector('#reseller-rows').textContent,/Corrección del revendedor/);
+  assert.ok(document.querySelector('#modal [data-action="reseller-edit-reviewed"]'));
+});

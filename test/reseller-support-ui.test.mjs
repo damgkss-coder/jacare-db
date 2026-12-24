@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+import {parseHTML} from 'linkedom';
+import {MemoryStore} from '../src/store.mjs';
+const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
+const source=readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/gm,'').replace("Promise.resolve().then(()=>otherAccountPage()?login():reload()).catch(err=>{login();if(!err.message.includes('Inicia sesión'))$('#login-error').textContent=err.message;});",'');
+test('Soporte desde Mis ventas y bandeja Central: mensaje escapado, venta vinculada, sin distribuidor para vendedor',async()=>{
+  const {document,window}=parseHTML(html),store=new MemoryStore();
+  const sale={id:crypto.randomUUID(),resellerId:'s1',resellerName:'Patrick',manual:true,product:'Netflix <script>',clientName:'Cliente',clientPhone:'+59170000000',accountEmail:'servicio@example.test',date:'2026-12-16',expiresAt:'2027-01-15',retailBs:40,wholesaleBs:27};
+  const ticket={id:crypto.randomUUID(),saleId:sale.id,resellerName:'Patrick',createdAt:'2026-12-23T00:00:00Z',message:'No abre <img src=x>',notice:'sent',context:{...sale,providerName:'Solo Central'}};
+  const state={...await store.read(),me:{id:'s1',role:'seller',name:'Patrick'}};
+  const dialog=document.querySelector('#modal');dialog.showModal=()=>dialog.open=true;dialog.close=()=>dialog.open=false;
+  const calls=[];
+  const ctx=vm.createContext({document,window,console,Intl,Date,URL,AbortSignal,crypto,setTimeout:()=>0,clearTimeout(){},setInterval:()=>0,
+    sessionStorage:{getItem:()=>null},fetch:async(url,options)=>{calls.push({url,options});return {ok:true,json:async()=>({tickets:[ticket]})};},
+    stateFixture:state,sale,ticket});
+  vm.runInContext(source,ctx);
+  vm.runInContext("state=stateFixture;page='sales';resellerData={sales:[sale]};render()",ctx);
+  const sendButton=document.querySelector('[data-action="support-send"]');
+  assert.ok(sendButton);assert.equal(sendButton.dataset.id,sale.id);
+  assert.equal(document.querySelector('[data-action="seller-edit"]').dataset.id,sale.id,'ambas acciones visibles en la misma venta');
+  assert.equal(document.querySelector('main script'),null);
+  assert.equal(calls.length,0,'no consulta automática fuera de soporte');
+  sendButton.click();
+  const form=document.querySelector('#reseller-support-form');
+  assert.ok(form);assert.equal(form.dataset.saleId,sale.id);assert.ok(form.dataset.id);
+  assert.ok(form.querySelector('textarea[required]'));assert.match(form.textContent,/No incluyas contraseñas/);
+  assert.doesNotMatch(form.textContent,/Solo Central/);
+  vm.runInContext("modal.close();page='support';supportData={tickets:[ticket]};render()",ctx);
+  assert.match(document.querySelector('#support-rows').textContent,/No abre <img src=x>/);
+  assert.equal(document.querySelector('#support-rows img'),null);
+  assert.doesNotMatch(document.querySelector('#support-rows').textContent,/Solo Central/);
+  assert.equal(document.querySelector('[data-action="support-sale"]'),null);
+  vm.runInContext("state.me={id:'admin',role:'admin',name:'Piero'};render()",ctx);
+  assert.match(document.querySelector('#support-rows').textContent,/Patrick.*No abre.*servicio@example.test.*Solo Central/s);
+  assert.equal(document.querySelector('[data-action="support-sale"]').dataset.id,sale.id);
+  assert.equal(document.querySelector('#support-rows img'),null);
+});

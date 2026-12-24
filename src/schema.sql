@@ -60,3 +60,14 @@ CREATE TABLE IF NOT EXISTS finance_budget_withdrawals (
   purpose TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Soporte de ventas de revendedores. No participa en caja ni en HQ.
+CREATE TABLE IF NOT EXISTS reseller_support (
+  id TEXT PRIMARY KEY,
+  sale_id TEXT NOT NULL REFERENCES reseller_sales(id),
+  reseller_id TEXT NOT NULL REFERENCES users(id),
+  created_at TIMESTAMPTZ NOT NULL,
+  data JSONB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS reseller_support_owner_idx ON reseller_support (reseller_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS reseller_support_created_idx ON reseller_support (created_at DESC,id DESC);
