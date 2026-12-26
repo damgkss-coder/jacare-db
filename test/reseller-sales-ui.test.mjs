@@ -234,3 +234,35 @@ test('Editar venta precarga todos los datos visibles, protege secretos y disting
   assert.match(document.querySelector('#reseller-rows').textContent,/Corrección del revendedor/);
   assert.ok(document.querySelector('#modal [data-action="reseller-edit-reviewed"]'));
 });
+
+test('Guardar los precios permite contabilizar automáticamente tras confirmar cobro, sin duplicar',async()=>{
+  const calls=[];
+  let preview={status:'unreconciled',canRecognize:true,expectedCentralSaleCents:2900,expectedSupplierCostCents:2500,candidates:[]};
+  const {document,context}=await adminUi(async(url,options={})=>{
+    if(String(url).includes('/resellers/reconcile')){
+      calls.push({method:options.method||'GET',body:options.body?JSON.parse(options.body):null});
+      return {ok:true,json:async()=>options.method==='POST'?{status:'recognized'}:preview};
+    }
+    return {ok:true,json:async()=>({})};
+  });
+  vm.runInContext('resellerCostForm(record.id)',context);
+  const field=document.querySelector('[name="recognizeReceived"]');
+  assert.ok(field);
+  assert.equal(field.hasAttribute('checked'),false);
+  assert.equal(calls.length,0);
+  const result=await vm.runInContext('recognizeResellerAfterReceipt(record.id)',context);
+  assert.equal(result.status,'recognized');
+  assert.deepEqual(calls.map(x=>x.method),['GET','POST']);
+  assert.equal(calls[1].body.confirmReceived,true);
+  assert.equal(calls[1].body.confirmNotPreviouslyRecorded,true);
+  assert.equal(calls[1].body.expectedCentralSaleCents,2900);
+  assert.equal(calls[1].body.expectedSupplierCostCents,2500);
+  preview={...preview,status:'recognized'};
+  const again=await vm.runInContext('recognizeResellerAfterReceipt(record.id)',context);
+  assert.equal(again.status,'already');
+  assert.equal(calls.filter(x=>x.method==='POST').length,1);
+  preview={...preview,status:'unreconciled',canRecognize:false,candidates:[{id:'posible-duplicado'}],blockedReason:'Vincula la venta existente.'};
+  const blocked=await vm.runInContext('recognizeResellerAfterReceipt(record.id)',context);
+  assert.equal(blocked.status,'review');
+  assert.equal(calls.filter(x=>x.method==='POST').length,1);
+});

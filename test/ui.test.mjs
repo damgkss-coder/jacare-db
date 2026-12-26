@@ -169,6 +169,40 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   vm.runInContext("document.querySelector('#sale-form').elements.historyMode.value='new';salePreview()",context);
   assert.equal(document.querySelector('#sale-form [name="received"]').required,true);
   vm.runInContext('saleForm()',context);assert.equal(document.querySelector('#sale-form [name="fee"]'),null);assert.ok(document.querySelector('#sale-form [name="historyMode"]'));
+  // Reproducción del caso de móvil: costo 35 Bs, cobro 45 Bs, tasa 13.
+  vm.runInContext(`
+    state.providers.push({id:'currency-test-unconfigured',name:'Sin configurar',paymentMode:'sin_configurar',walletId:''},
+      {id:'currency-test-bob',name:'Prepago Bs',paymentMode:'prepago',walletId:'currency-test-bob-wallet'},
+      {id:'currency-test-usdt',name:'Prepago USDT',paymentMode:'prepago',walletId:'currency-test-usdt-wallet'});
+    state.wallets.push({id:'currency-test-bob-wallet',name:'Prepago Bs',currency:'BOB',balance:'100',providerId:'currency-test-bob'},
+      {id:'currency-test-usdt-wallet',name:'Prepago USDT',currency:'USDT',balance:'100',providerId:'currency-test-usdt'});
+    saleForm()
+  `,context);
+  const currencyForm=document.querySelector('#sale-form');
+  const preview=()=>document.querySelector('#sale-preview').textContent;
+  const setSaleProvider=(id)=>{currencyForm.elements.providerId.value=id;vm.runInContext('saleProviderChanged()',context);
+    currencyForm.elements.cost.value='35';currencyForm.elements.received.value='45';currencyForm.elements.rate.value='13';
+    currencyForm.elements.destinationId.value='bank';vm.runInContext('salePreview()',context);};
+  setSaleProvider('currency-test-unconfigured');
+  assert.match(preview(),/Configura la regla de pago/);
+  assert.doesNotMatch(preview(),/455|410|ganancia/);
+  assert.equal(currencyForm.querySelector('button.primary').disabled,true);
+  assert.equal(currencyForm.elements.costCurrency.value,'');
+  setSaleProvider('currency-test-bob');
+  assert.equal(currencyForm.elements.costCurrency.value,'BOB');
+  assert.equal(currencyForm.querySelector('button.primary').disabled,false);
+  assert.match(preview(),/45,00 Bs − 35,00 Bs = 10,00 Bs de ganancia/);
+  setSaleProvider('currency-test-usdt');
+  assert.equal(currencyForm.elements.costCurrency.value,'USDT');
+  assert.match(preview(),/455,00 Bs = -410,00 Bs/);
+  setSaleProvider('currency-test-unconfigured');
+  currencyForm.elements.historyMode.value='history';vm.runInContext('salePreview()',context);
+  currencyForm.elements.costCurrency.value='BOB';vm.runInContext('salePreview()',context);
+  assert.equal(currencyForm.elements.costCurrency.disabled,false);
+  assert.equal(currencyForm.querySelector('button.primary').disabled,false);
+  assert.match(preview(),/45,00 Bs − 35,00 Bs = 10,00 Bs de ganancia/);
+  assert.match(preview(),/Saldos actuales intactos/);
+  vm.runInContext(`state.providers=state.providers.filter(p=>!p.id.startsWith('currency-test-'));state.wallets=state.wallets.filter(w=>!w.id.startsWith('currency-test-'));modal.close();`,context);
   // Un único punto de registro; cambiar modalidad conserva cliente, cobro y fecha.
   vm.runInContext("page='sales';render();saleForm()",context);
   assert.equal(document.querySelector('main [data-action="restore-providers"]'),null);

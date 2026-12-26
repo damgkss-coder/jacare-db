@@ -207,3 +207,40 @@ test('1Bolivias directo: ventas, compras de inventario y combos nuevos pasan por
     assert.equal(await balance(store,'legacy-one'),'20.000000');
   }finally{await app.close();}
 });
+
+test('Streaming Club y un proveedor directo configurado cobran en Bs sin saldo prepago ni Binance',async()=>{
+  const store=new MemoryStore(),app=await boot(store);
+  try{
+    const admin=await app.login('admin',adminPassword);
+    await store.change('club-simulado',null,s=>{
+      s.providers.push({id:'club',name:'Streaming Club',paymentMode:'sin_configurar',walletId:'',commissionPct:'0'});
+    });
+    const before=await store.read();
+    const club=(await get(admin,'state')).data.providers.find(p=>p.id==='club');
+    assert.deepEqual(club.chargePolicy,{key:'streaming-club',mode:'direct',currency:'BOB'});
+    assert.equal(before.wallets.some(w=>w.providerId==='club'),false);
+    const config=await post(admin,'config',{type:'provider',revision:before.revision,data:{name:'Proveedor amigo ficticio',paymentMode:'directo_bob',commissionPct:'0',loginRequired:false}});
+    assert.equal(config.status,200);
+    const current=(await get(admin,'state')).data;
+    const custom=current.providers.find(p=>p.name==='Proveedor amigo ficticio');
+    assert.equal(custom.chargePolicy.currency,'BOB');
+    assert.equal(custom.chargePolicy.mode,'direct');
+    assert.equal(custom.walletId,'');
+    assert.equal(current.wallets.some(w=>w.providerId===custom.id),false);
+    await store.operation({type:'deposit',walletId:'bank',amount:'100',rate:'13',note:'Fondo ficticio'},'club-bank-seed',adminActor);
+    const binance=await balance(store,'binance');
+    const sale={type:'sale',providerId:'club',destinationId:'bank',product:'Netflix ficticio',client:{name:'Prueba Club',phone:''},cost:'35',costCurrency:'BOB',received:'45',rate:'13',directProviderPayment:true};
+    const saved=await post(admin,'operation',{key:'club-sale',command:sale});
+    assert.equal(saved.status,200);
+    const op=(await store.allOperations()).find(o=>o.id===saved.data.id);
+    assert.equal(op.profitBOB,'10.000000');
+    assert.deepEqual(op.entries.map(({walletId,delta})=>[walletId,delta]),[['bank','-35.000000'],['bank','45.000000']]);
+    assert.equal(await balance(store,'bank'),'110.000000');
+    assert.equal(await balance(store,'binance'),binance);
+    assert.equal((await post(admin,'operation',{key:'club-wrong-currency',command:{...sale,costCurrency:'USDT'}})).status,400);
+    const manual=await post(admin,'operation',{key:'friend-sale',command:{...sale,providerId:custom.id}});
+    assert.equal(manual.status,200);
+    assert.equal(await balance(store,'bank'),'120.000000');
+    assert.equal(await balance(store,'binance'),binance);
+  }finally{await app.close();}
+});

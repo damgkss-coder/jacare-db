@@ -11,6 +11,7 @@ const policies=[
   prepaid('sonicapp',['SonicApp']),
   prepaid('sky-streaming',['Sky Streaming','SkyStream']),
   {key:'1bolivias',mode:'direct',currency:'BOB',aliases:['1Bolivias'],stableIds:['1bolivias','bolivias1']},
+  {key:'streaming-club',mode:'direct',currency:'BOB',aliases:['Streaming Club','The Streaming Club'],stableIds:[]},
 ];
 const normalize=value=>String(value??'').normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g,'');
 const indexed=policies.map(p=>({...p,names:new Set(p.aliases.map(normalize)),ids:new Set(p.stableIds.map(normalize))}));
@@ -34,13 +35,19 @@ export function providerChargePolicies(providers=[]){
   for(const {key,mode,currency} of indexed){
     if(matches.has(key)&&!ambiguous.has(key))ready.set(matches.get(key),{key,mode,currency});
   }
+  // Un proveedor nuevo puede configurarse explícitamente como pago por compra
+  // en moneda local. No sustituye las políticas conocidas ni sana alias ambiguos.
+  for(const p of providers){
+    if(p&&!p.archived&&p.id&&p.paymentMode==='directo_bob'&&!candidates(p).length&&!ready.has(p.id))
+      ready.set(p.id,{key:'direct-bob:'+p.id,mode:'direct',currency:'BOB'});
+  }
   return ready;
 }
 
 // Aunque haya fichas directas duplicadas, no se autoriza recargar una de ellas por error.
 export function isDirectPurchaseProvider(provider){
   const name=normalize(provider?.name),id=normalize(provider?.id);
-  return indexed.some(p=>p.mode==='direct'&&(p.names.has(name)||p.names.has(id)||p.ids.has(id)));
+  return provider?.paymentMode==='directo_bob'||indexed.some(p=>p.mode==='direct'&&(p.names.has(name)||p.names.has(id)||p.ids.has(id)));
 }
 
 export function providerWalletPolicyAllowsDebit(providers,provider,walletCurrency){
