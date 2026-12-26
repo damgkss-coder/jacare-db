@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { applyOperation,completeHistoricalSalePrice } from './ledger.mjs';
+import { applyOperation,completeHistoricalSalePrice,units } from './ledger.mjs';
 import {providerWalletPolicyAllowsDebit} from './provider-charge-policy.mjs';
 import { supportSaleContext } from './reseller-support.mjs';
 import { resendResellerSale,isAssignableAccount,assignedAccountConflict,eligibleSupplierWallet } from './reseller-sales.mjs';
@@ -91,7 +91,7 @@ export class Store {
         id text,type text,reverses text,"originalType" text,date text,"recordedAt" text,
         "pricePending" boolean,"costBOB" text,"costUSDT" text,rate text,"profitBOB" text,"profitUSDT" text,
         "incomeBOB" text,"loanId" text,"costEvidence" text,historical boolean,"loanSettlementBOB" text,"salaryBOB" text,note text,
-        "budgetCategory" text,"budgetDate" text,"budgetAmountBOB" text,"budgetWalletName" text,"budgetWalletCurrency" text,"budgetWalletAmount" text
+        "budgetCategory" text,"budgetDate" text,"budgetAmountBOB" text,"budgetWalletName" text,"budgetWalletCurrency" text,"budgetWalletAmount" text,"budgetAlreadyIncluded" boolean,"budgetPaymentSource" text
         ${history?', "saleDate" text,product text,"serviceType" text,"inventoryId" text,"resellerRecognition" jsonb':''})
         WHERE o.type IN ('sale','reversal','salary','transfer','loan_repay','budget_expense') ORDER BY t.created_at,t.id`);
       const {rows}=await c.query('SELECT '+budgetColumns+' FROM finance_budget_withdrawals ORDER BY spent_on DESC,created_at DESC,id DESC');
@@ -199,6 +199,18 @@ export class Store {
       if(command.type==='budget_expense'){
         const {rows:prior}=await c.query('SELECT id FROM finance_budget_withdrawals WHERE id=$1',[key.slice(BUDGET_EXPENSE_KEY_PREFIX.length)]);
         if(prior.length)throw Error('El formulario ya está registrado en otro modo.');
+        // Read only exact active budget matches while holding the workspace
+        // lock, so duplicate forms cannot re-register the same included cost.
+        const {rows:matches}=await c.query(`SELECT o.data FROM operations o WHERE o.data->>'type'='budget_expense'
+          AND o.data->>'budgetCategory'=$1 AND o.data->>'budgetDate'=$2 AND o.data->>'budgetAmountBOB'=$3 AND o.data->>'note'=$4
+          AND NOT EXISTS(SELECT 1 FROM operations r WHERE r.data->>'reverses'=o.id)`,
+          [command.budgetCategory,command.budgetDate,command.budgetAmountBOB,command.note]);
+        for(const r of matches)if(!rows.some(x=>x.data.id===r.data.id))rows.push(r);
+        if(command.budgetAlreadyIncluded===true&&!rows.some(x=>x.data.idempotencyKey===key)){
+          const {rows:legacy}=await c.query('SELECT id FROM finance_budget_withdrawals WHERE category=$1 AND spent_on=$2 AND amount_cents=$3 AND purpose=$4 LIMIT 1',
+            [command.budgetCategory,command.budgetDate,String(units(command.budgetAmountBOB)/10_000n),command.note]);
+          if(legacy.length)throw Error('Ya existe un gasto de presupuesto con la misma fecha, rubro, importe y motivo.');
+        }
       }
       if(takesSalary(command)||command.type==='loan_repay'){
         const all=await c.query('SELECT data FROM operations ORDER BY created_at,id');
@@ -488,7 +500,7 @@ export class MemoryStore {
   async readShopShowcase(){return structuredClone({listings:this.state.shop?.listings,offers:this.state.offers,providers:this.state.providers});}
   async readTecnoLocalReader(source='tecno'){return structuredClone(this.state[source==='tiendastream'?'tiendaLocalReader':'tecnoLocalReader']||null);}
   async change(action,revision,fn,actor=null){const run=this.tail.then(async()=>{const next=structuredClone(this.state);if(revision!=null&&revision!==next.revision)throw Error('Los datos cambiaron.');const result=await fn(next);if(result?.duplicate)return result;next.revision++;this.state=next;return result||{ok:true};});this.tail=run.catch(()=>{});return run;}
-  async operation(command,key,actor=null){return this.change('operation',null,s=>{if(command.type==='budget_expense'&&this.budgetWithdrawals.has(key.slice(BUDGET_EXPENSE_KEY_PREFIX.length)))throw Error('El formulario ya está registrado en otro modo.');const r=applyOperation(s,command,{id:randomUUID(),idempotencyKey:key,date:new Date().toISOString(),businessDate:today(),userId:actor?.id,userName:actor?.name,budgetSalaryMicros:takesSalary(command)?this.budgetSalaryMicros(s.financeBaseline?.date):0n});s.inventory=r.state.inventory||s.inventory||[];s.loans=r.state.loans||s.loans||[];s.financeBaseline=r.state.financeBaseline||s.financeBaseline||null;s.accounts=r.state.accounts||s.accounts||[];s.wallets=r.state.wallets;s.providers=r.state.providers;s.clients=r.state.clients||s.clients||[];s.operations=r.state.operations;return {ok:true,duplicate:r.duplicate,id:r.operation.id};},actor);}
+  async operation(command,key,actor=null){return this.change('operation',null,s=>{if(command.type==='budget_expense'&&this.budgetWithdrawals.has(key.slice(BUDGET_EXPENSE_KEY_PREFIX.length)))throw Error('El formulario ya está registrado en otro modo.');if(command.type==='budget_expense'&&command.budgetAlreadyIncluded===true&&!s.operations.some(o=>o.idempotencyKey===key)&&[...this.budgetWithdrawals.values()].some(o=>o.category===command.budgetCategory&&o.date===command.budgetDate&&BigInt(o.amountCents)*10_000n===units(command.budgetAmountBOB)&&o.purpose===command.note))throw Error('Ya existe un gasto de presupuesto con la misma fecha, rubro, importe y motivo.');const r=applyOperation(s,command,{id:randomUUID(),idempotencyKey:key,date:new Date().toISOString(),businessDate:today(),userId:actor?.id,userName:actor?.name,budgetSalaryMicros:takesSalary(command)?this.budgetSalaryMicros(s.financeBaseline?.date):0n});s.inventory=r.state.inventory||s.inventory||[];s.loans=r.state.loans||s.loans||[];s.financeBaseline=r.state.financeBaseline||s.financeBaseline||null;s.accounts=r.state.accounts||s.accounts||[];s.wallets=r.state.wallets;s.providers=r.state.providers;s.clients=r.state.clients||s.clients||[];s.operations=r.state.operations;return {ok:true,duplicate:r.duplicate,id:r.operation.id};},actor);}
   async completeSalePrice(id,price,actor){return this.change('sale:complete-price',null,s=>{
     if(s.operations.some(o=>o.reverses===id))throw Error('Esta venta está anulada.');
     const i=s.operations.findIndex(o=>o.id===id),result=completeHistoricalSalePrice(s.operations[i],price,new Date().toISOString());

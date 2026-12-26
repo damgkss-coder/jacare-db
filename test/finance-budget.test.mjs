@@ -6,6 +6,7 @@ import {PGlite} from '@electric-sql/pglite';
 import {makeServer} from '../src/server.mjs';
 import {MemoryStore,Store,today} from '../src/store.mjs';
 import {financeBudgetView} from '../src/finance-budget.mjs';
+import {validateBackup} from '../src/validation.mjs';
 
 const pass='administrador-ficticio-para-presupuesto',sellerPass='vendedor-ficticio-para-presupuesto';
 const path='/api/finance-budget',op='/api/operation';
@@ -350,4 +351,60 @@ for(const storage of ['Memoria','PostgreSQL'])test(storage+': gasto ya pagado de
     assert.equal(reversed.budget.salary.availableBs,143.93);
     assert.equal((await store.read()).wallets.find(w=>w.id==='bank').balance,'285.000000');
   }finally{await app.close();await db?.close();}
+});
+
+
+for(const storage of ['Memoria','PostgreSQL'])test(storage+': gastos ya pagados restan 114 Bs del sueldo sin tocar caja y conservan origen, idempotencia y anulación',async()=>{
+ const db=storage==='PostgreSQL'?new PGlite():null;let store=new MemoryStore();
+ if(db){
+   await db.waitReady;
+   const query=async(sql,args)=>!args&&sql.includes('CREATE TABLE')?{rows:await db.exec(sql)}:db.query(sql,args);
+   store=new Store({query,connect:async()=>({query,release(){}})});await store.init();
+ }
+ const app=await boot(store);
+ try{
+   await seedBusiness(store);
+   const admin=await app.login('admin',pass);
+   const before=await store.read(),initial=(await admin(path)).data,initialReport=(await admin('/api/report')).data;
+   const included=(amount,purpose,source)=>({...manual('salary',amount,purpose),mode:'already_paid',includedConfirmed:true,paymentSource:source});
+   const gifts=included('85.40','Regalos personales de prueba','Distribuidor A');
+   const spotify=included('28.60','Suscripción personal de prueba','Distribuidor B · 2.20 USDT');
+   assert.equal((await admin(path,{...gifts,includedConfirmed:false})).status,400);
+   assert.equal((await admin(path,{...gifts,walletId:'bank',walletAmount:'85.40',walletCurrency:'BOB'})).status,400);
+   assert.equal((await admin(path,{...gifts,mode:'inventado'})).status,400);
+   assert.equal((await admin(path,{...gifts,paymentSource:'x'.repeat(151)})).status,400);
+   assert.equal((await admin('/api/users/save',{name:'Otro',username:'otro',password:sellerPass})).status,200);
+   const seller=await app.login('otro',sellerPass);
+   assert.equal((await seller(path,gifts)).status,403);
+   const first=await admin(path,gifts);assert.equal(first.status,200,JSON.stringify(first.data));assert.equal(first.data.source,'included');
+   const retry=await admin(path,{...gifts,amountBs:'85,40'});
+   assert.deepEqual(retry.data,first.data);
+   assert.equal((await admin(path,{...gifts,id:randomUUID()})).status,409);
+   assert.equal((await admin(path,{...gifts,id:randomUUID(),paymentSource:'Otro distribuidor'})).status,409);
+   const walletVersion={...manual('salary','85.40',gifts.purpose),walletId:'bank',walletAmount:'85.40',walletCurrency:'BOB'};
+   assert.equal((await admin(path,walletVersion)).status,409);
+   const second=await admin(path,spotify);assert.equal(second.status,200,JSON.stringify(second.data));
+   const after=await store.read(),view=(await admin(path+'?history=1')).data,afterReport=(await admin('/api/report')).data;
+   assert.deepEqual(after.wallets,before.wallets);assert.deepEqual(after.accounts,before.accounts);
+   assert.equal(after.operations.length,before.operations.length+2);
+   assert.equal(view.budget.salary.availableBs,Number((initial.budget.salary.availableBs-114).toFixed(2)));
+   assert.equal(view.budget.salary.manualWithdrawnBs,114);assert.equal(view.budget.salary.cashWithdrawnBs,0);
+   for(const k of ['expansion','guarantees','marketing'])assert.deepEqual(view.budget[k],initial.budget[k]);
+   assert.equal(afterReport.finance.profitBOB,initialReport.finance.profitBOB);
+   assert.equal(afterReport.finance.salaryWithdrawnBOB,'0.000000');
+   assert.equal(afterReport.finance.manualSalaryWithdrawnBOB,'114.000000');
+   assert.equal(view.withdrawals.find(r=>r.id===second.data.operationId).paymentSource,spotify.paymentSource);
+   assert.equal(view.withdrawals.find(r=>r.id===second.data.operationId).source,'included');
+   assert.deepEqual(after.operations.find(o=>o.id===second.data.operationId).entries,[]);
+   const backup=await store.backup();assert.doesNotThrow(()=>validateBackup(backup));
+   const dirty=structuredClone(backup);dirty.operations.find(o=>o.id===second.data.operationId).budgetWalletAmount='28.600000';
+   assert.throws(()=>validateBackup(dirty),/Gasto ya pagado/);
+   const restore=await admin(op,{key:'undo-included-sample',command:{type:'reversal',targetId:first.data.operationId,rate:'13',note:'Corregir prueba'}});
+   assert.equal(restore.status,200);
+   assert.deepEqual((await store.read()).wallets,before.wallets);
+   assert.equal((await admin(path)).data.budget.salary.manualWithdrawnBs,28.6);
+   assert.equal((await admin(path)).data.withdrawals.find(o=>o.id===first.data.operationId).reversed,true);
+   assert.equal((await admin(path,{...gifts,id:randomUUID()})).status,200,'Se puede registrar una corrección después de anular el asiento anterior');
+   assert.equal((await admin(path)).data.budget.salary.manualWithdrawnBs,114);
+ }finally{await app.close();await db?.close();}
 });
