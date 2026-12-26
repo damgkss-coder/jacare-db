@@ -352,11 +352,12 @@ function updateExpiryHint(){
 }
 function resellerDetail(id,legacy=false){
   const s=legacy?(isSeller()?resellerLegacyRows().find(x=>x.id===id):null):finishedResellerRows().find(x=>x.id===id);if(!s)return;
+  const linked=account(s.accountId||s.legacyAccountId),expiry=s.expiresAt||linked?.expiresAt||'';
   openModal('Detalle de la venta',`<div class="form"><p><b>Producto</b><br>${esc(s.product)}${s.serviceType?' · '+esc(s.serviceType):''}</p>
     ${isSeller()?'':`<p><b>Revendedor</b><br>${esc(s.resellerName)}</p><p><b>Distribuidor</b><br>${esc(s.providerName||'Sin registrar')}</p>`}
     <p><b>Cliente</b><br>${esc(s.clientName||'No registrado')}</p>
     <p><b>WhatsApp</b><br>${esc(s.clientPhone||'No registrado')}${s.clientPhone?' · '+sellLink(s.clientPhone):''}</p>
-    <p><b>Fecha de venta</b><br>${date(s.date)}</p><p><b>Vencimiento</b><br>${s.expiresAt?date(s.expiresAt):'No registrado'}${s.durationDays?' · '+esc(s.durationDays)+' días':''}</p>
+    <p><b>Fecha de venta</b><br>${date(s.date)}</p><div><b>Vencimiento</b><div class="expiry-date-badge">${dayBadge({expiresAt:expiry,cancelled:!!linked?.cancelled})}<span>${expiry?date(expiry):'No registrado'}${s.durationDays?' · '+esc(s.durationDays)+' días':''}</span></div></div>
     <p><b>Costo para el revendedor</b><br>${resellerBs(s.wholesaleBs)}</p><p><b>Precio cobrado</b><br>${resellerBs(s.retailBs)}</p>
     ${isSeller()?'':`<p><b>Mi costo privado</b><br>${resellerBs(s.supplierCostBs)}</p><p><b>Lo que le cobré al revendedor</b><br>${resellerBs(s.centralSaleBs)}</p><p><b>Mi ganancia bruta</b><br>${resellerBs(s.adminMarginBs)}${s.centralSaleBs==null&&s.adminMarginBs!=null?'<small>Según el costo declarado</small>':''}</p>`}
     <p><b>Correo del servicio</b><br>${esc(s.accountEmail||'No registrado')}</p>
@@ -841,7 +842,7 @@ function inventoryPreview(){const f=$('#inventory-form');if(!f)return;const old=
 }
 function inventoryPanel(){const batches=(state.inventory||[]).filter(b=>!b.cancelled);return '<section class="panel gap inventory-panel"><div class="panel-top"><h2>Cuentas completas para redistribuir</h2>'+button('inventory-new','＋ Registrar compra completa')+'</div><p class="help">El costo total se divide entre los espacios vendibles. Los espacios personales se excluyen del divisor. Cada perfil tiene su cliente y vencimiento.</p>'+batches.map(b=>{
  const free=b.slots.filter(s=>!s.saleId),sold=b.slots.length-free.length;
- return '<details><summary>'+esc(b.product)+' · '+sold+' vendidos / '+b.slots.length+' vendibles · '+free.length+' libres</summary><p>Compra: <b>'+money(b.cost)+' '+currency(b.currency)+'</b> ('+money(b.costBOB)+' Bs) · Proveedor: '+esc(accountProviderName(b)||'Sin registrar')+' · Uso personal: '+b.reservedSlots+' · Vence '+date(b.expiresAt)+'</p><div class="table-wrap"><table><thead><tr><th>Espacio</th><th>Cliente</th><th>Costo</th><th>Vencimiento</th><th></th></tr></thead><tbody>'+b.slots.map(s=>'<tr><td>Perfil '+s.number+'</td><td>'+esc(s.clientName||'Disponible')+'</td><td>'+money(s.costBOB)+' Bs</td><td>'+date(s.expiresAt||b.expiresAt)+'</td><td>'+(s.saleId?'<span class="pill">Vendido</span>':button('inventory-sell',days(b.expiresAt)<0?'Anotar venta anterior':'Vender perfil',b.id,'data-slot="'+s.number+'"'))+'</td></tr>').join('')+'</tbody></table></div>'+(!sold?button('reverse','Anular compra',b.id):'')+'</details>';
+ return '<details><summary>'+esc(b.product)+' · '+sold+' vendidos / '+b.slots.length+' vendibles · '+free.length+' libres '+groupExpiryBadge([{expiresAt:b.expiresAt}])+'</summary><p>Compra: <b>'+money(b.cost)+' '+currency(b.currency)+'</b> ('+money(b.costBOB)+' Bs) · Proveedor: '+esc(accountProviderName(b)||'Sin registrar')+' · Uso personal: '+b.reservedSlots+' · Vence '+date(b.expiresAt)+'</p><div class="table-wrap"><table><thead><tr><th>Espacio</th><th>Cliente</th><th>Costo</th><th>Vencimiento</th><th></th></tr></thead><tbody>'+b.slots.map(s=>'<tr><td>Perfil '+s.number+'</td><td>'+esc(s.clientName||'Disponible')+'</td><td>'+money(s.costBOB)+' Bs</td><td><div class="expiry-date-badge">'+dayBadge({expiresAt:s.expiresAt||b.expiresAt})+'<span>'+date(s.expiresAt||b.expiresAt)+'</span></div></td><td>'+(s.saleId?'<span class="pill">Vendido</span>':button('inventory-sell',days(b.expiresAt)<0?'Anotar venta anterior':'Vender perfil',b.id,'data-slot="'+s.number+'"'))+'</td></tr>').join('')+'</tbody></table></div>'+(!sold?button('reverse','Anular compra',b.id):'')+'</details>';
  }).join('')+(batches.length?'':empty('Registra primero la cuenta completa; después podrás asignar sus perfiles a los clientes.'))+'</section>';}
 
 function offerSelected(){const f=$('#sale-form'),o=state.offers.find(o=>o.id===f.elements.offerId.value);if(!o)return;f.elements.product.value=`${o.product} · ${o.variant} · ${o.duration??''} ${o.unit}`.slice(0,150);const w=providerCostWallet(provider(o.providerId));f.elements.cost.value=o.price!=null&&o.currency===w?.currency?o.price:'';f.elements.expiresAt.value='';if(o.duration&&['meses','dias'].includes(o.unit)){const d=new Date((f.elements.historyMode.value==='history'?f.elements.saleDate.value:today())+'T12:00:00Z');if(o.unit==='dias')d.setUTCDate(d.getUTCDate()+o.duration);else{const day=d.getUTCDate();d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()+o.duration);const end=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate();d.setUTCDate(Math.min(day,end));}f.elements.expiresAt.value=d.toISOString().slice(0,10);}salePreview();}
@@ -1637,7 +1638,7 @@ function renderResellerAccounts(){
  element.innerHTML=[...groups].map(([key,g])=>{
   const token='resellers:'+key;
   return `<details class="account-group" data-account-group="${esc(token)}"${openAccountGroups.has(token)||Object.values(f).some(Boolean)?' open':''}>
-   <summary><span>${esc(g.name)}</span><small>${g.rows.length} ${g.rows.length===1?'cuenta':'cuentas'} · ${esc(accountExpirySummary(g.rows))}</small></summary>
+   <summary><span>${esc(g.name)}</span>${groupExpiryBadge(g.rows)}<small>${g.rows.length} ${g.rows.length===1?'cuenta':'cuentas'} · ${esc(accountExpirySummary(g.rows))}</small></summary>
    <div class="table-wrap"><table><thead><tr><th>Días</th><th>Servicio / cliente</th><th>Usuario / correo</th><th>Distribuidor</th><th>Vencimiento</th><th>Acciones</th></tr></thead><tbody>
    ${g.rows.map(a=>`<tr><td>${dayBadge(a)}</td><td><b>${esc(a.product)}</b><small>${esc(a.client||'Sin cliente')} · ${esc(a.accountType||'Tipo sin registrar')}</small><small>${esc(renewableLabel(a.renewability))}</small></td><td>${esc(a.email||'Sin correo')}</td><td>${esc(a.supplier||'Sin registrar')}</td><td>${a.expiresAt?date(a.expiresAt):'Sin vencimiento'}</td><td><div class="actions">
     ${a.record?button('reseller-detail','Ver detalle',a.record.id):(!a.archived&&!a.cancelled?button('account-edit','Ver ficha',a.id):'')}
@@ -1660,11 +1661,22 @@ document.addEventListener('toggle',e=>{
 const account=id=>(state.accounts||[]).find(a=>a.id===id);
 const eyes=new Map();
 function hideAccountSecrets(){for(const [id,timer] of eyes){clearTimeout(timer);const el=document.getElementById('secret-'+id);if(el){el.value='';el.type='password';}const b=document.querySelector('[data-action="account-eye"][data-id="'+id+'"]');if(b){b.textContent='👁';b.setAttribute('aria-label','Mostrar contraseña');b.setAttribute('aria-pressed','false');}}eyes.clear();}
+function groupExpiryBadge(rows){
+ // A group may contain several different dates. Show its most urgent known
+ // non-cancelled expiration, while retaining the textual breakdown and the
+ // individual account badges so this is never mistaken for every profile.
+ const valid=rows.filter(a=>!a.cancelled);
+ const dated=valid.filter(a=>Number.isFinite(days(a.expiresAt||'')))
+   .sort((a,b)=>days(a.expiresAt)-days(b.expiresAt));
+ const representative=dated[0]||valid[0]||{cancelled:true};
+ return `<span class="group-expiry-badge" title="${rows.length>1?'Vencimiento más urgente del grupo':'Vencimiento de la cuenta'}">${dayBadge(representative)}</span>`;
+}
 function dayBadge(a){
  if(a.cancelled)return '<span class="days-square expired"><b>—</b><small>Anulada</small></span>';
- if(!a.expiresAt)return '<span class="days-square neutral"><b>∞</b><small>Sin fecha</small></span>';
- const d=days(a.expiresAt),label=d<0?'Venció':d===0?'Vence hoy':'días';
- return `<span class="days-square ${d<0?'expired':d<5?'soon':''}" aria-label="${d<0?'Venció hace '+Math.abs(d)+' días':d===0?'Vence hoy':'Faltan '+d+' días'}"><b>${Math.abs(d)}</b><small>${label}</small></span>`;
+ const d=days(a.expiresAt||'');
+ if(!Number.isFinite(d))return '<span class="days-square neutral" aria-label="Sin vencimiento registrado"><b>∞</b><small>Sin fecha</small></span>';
+ const label=d<0?'Vencida':d===0?'Vence hoy':d===1?'día':'días';
+ return `<span class="days-square ${d<0?'expired':d<5?'soon':''}" aria-label="${d<0?'Venció hace '+Math.abs(d)+(d===-1?' día':' días'):d===0?'Vence hoy':d===1?'Falta 1 día':'Faltan '+d+' días'}"><b>${Math.abs(d)}</b><small>${label}</small></span>`;
 }
 const accountProviderName=a=>provider(a.providerId)?.name||a.providerName||'';
 function accountProviderFields(a){
@@ -1848,7 +1860,7 @@ function accountsByClient(rows){
   const token=accountSection+':'+key;
   const n=g.rows.length,expiry=accountExpirySummary(g.rows),combos=new Set(g.rows.filter(a=>a.comboItem&&a.saleId).map(a=>a.saleId)).size;
   return `<details class="account-group" data-account-group="${esc(token)}"${openAccountGroups.has(token)||accountSearch.trim()?' open':''}>
-   <summary><span>${esc(g.name)}</span><small>${n} ${n===1?'cuenta':'cuentas'}${combos?' · '+combos+' '+(combos===1?'combo':'combos'):''} · ${esc(expiry)}</small></summary>
+   <summary><span>${esc(g.name)}</span>${groupExpiryBadge(g.rows)}<small>${n} ${n===1?'cuenta':'cuentas'}${combos?' · '+combos+' '+(combos===1?'combo':'combos'):''} · ${esc(expiry)}</small></summary>
    ${accountTable(g.rows)}
   </details>`;
  }).join('');
