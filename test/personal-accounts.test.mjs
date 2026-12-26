@@ -137,3 +137,62 @@ test('PostgreSQL: personal fichas persist encrypted and never enter assignment s
   assert.equal((await reopened.listAssignableResellerAccounts()).some(a=>a.id===result.ids[0]),false);
  }finally{await db.close();}
 });
+
+test('Expiry days are visible on closed client groups, individual combo profiles and complete accounts',async()=>{
+ const {window,document}=parseHTML(fs.readFileSync(new URL('../public/index.html',import.meta.url),'utf8'));
+ const store=new MemoryStore(),state=await store.read(),summary=report(state,[]);
+ const dialog=document.querySelector('#modal');dialog.showModal=()=>dialog.open=true;dialog.close=()=>dialog.open=false;
+ const context=vm.createContext({document,window,console,Intl,Date,URL,AbortSignal,crypto:globalThis.crypto,FormData:globalThis.FormData,setTimeout,clearTimeout,setInterval:()=>0,sessionStorage:{getItem:()=>null},fetch:async url=>({ok:true,json:async()=>url.includes('/report')?summary:state})});
+ vm.runInContext(fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/gm,'')+';globalThis.ready=reload();',context);await context.ready;
+ vm.runInContext(`
+  state.me={id:"admin",role:"admin",name:"Admin"};
+  const offsetDay=n=>new Date(Date.parse(today()+'T12:00:00Z')+n*86400000).toISOString().slice(0,10);
+  const sample=(id,person,expiry,extra={})=>({id,product:'Ejemplo '+id,client:{name:person,phone:''},accountType:'Perfil',purchasedAt:offsetDay(-20),expiresAt:expiry,cost:'3',currency:'BOB',...extra});
+  state.accounts=[
+    sample('valid','Vigente',offsetDay(20)),
+    sample('soon','Por vencer',offsetDay(2)),
+    sample('expired','Vencida',offsetDay(-1)),
+    sample('today','Hoy',offsetDay(0)),
+    sample('unknown','Sin fecha',''),
+    sample('combo1','Combo prueba',offsetDay(12),{comboItem:1,comboName:'Combo',saleId:'combo-sale'}),
+    sample('combo2','Combo prueba',offsetDay(-5),{comboItem:2,comboName:'Combo',saleId:'combo-sale'}),
+    sample('personal','Personal',offsetDay(30),{personal:true}),
+    sample('archived','Archivada',offsetDay(-2),{archived:true}),
+    sample('cancelled','Cancelada',offsetDay(-2),{cancelled:true})
+  ];
+  state.inventory=[{id:'complete',product:'Cuenta completa prueba',expiresAt:offsetDay(30),slots:[
+    {number:1,expiresAt:offsetDay(2),costBOB:'3'},{number:2,expiresAt:offsetDay(-3),costBOB:'3',saleId:'old'}
+  ],reservedSlots:0,cost:'6',costBOB:'6',currency:'BOB'}];
+  page='accounts';render();
+ `,context);
+ const groups=[...document.querySelectorAll('.account-group')];
+ const group=name=>groups.find(g=>g.querySelector('summary>span').textContent===name);
+ assert.equal(group('Vigente').hasAttribute('open'),false);
+ assert.equal(group('Vigente').querySelector('summary .days-square b').textContent,'20');
+ assert.equal(group('Vigente').querySelector('summary .days-square').classList.contains('soon'),false);
+ assert.ok(group('Por vencer').querySelector('summary .days-square.soon'));
+ assert.ok(group('Hoy').querySelector('summary .days-square.soon'));
+ assert.equal(group('Hoy').querySelector('summary .days-square small').textContent,'Vence hoy');
+ assert.ok(group('Vencida').querySelector('summary .days-square.expired'));
+ assert.equal(group('Vencida').querySelector('summary .days-square small').textContent,'Vencida');
+ assert.ok(group('Vencida').querySelector('[data-action="account-archive"]'));
+ assert.ok(group('Sin fecha').querySelector('summary .days-square.neutral'));
+ assert.ok(group('Cancelada').querySelector('summary .days-square.expired'));
+ assert.equal(group('Cancelada').querySelector('summary .days-square small').textContent,'Anulada');
+ const combo=group('Combo prueba');
+ assert.ok(combo.querySelector('summary .days-square.expired'));
+ assert.equal(combo.querySelector('summary .days-square b').textContent,'5');
+ assert.equal(combo.querySelectorAll('tbody .days-square').length,2);
+ assert.equal(group('Archivada'),undefined);
+ assert.equal(group('Personal'),undefined);
+ vm.runInContext('accountViewScope="personal";render()',context);
+ assert.equal(document.querySelector('.accounts-table .days-square b').textContent,'30');
+ vm.runInContext('accountViewScope="own";accountSection="inventory";render()',context);
+ assert.equal(document.querySelector('.inventory-panel summary .days-square b').textContent,'30');
+ assert.equal(document.querySelector('.inventory-panel tbody .days-square.soon b').textContent,'2');
+ assert.equal(document.querySelector('.inventory-panel tbody .days-square.expired b').textContent,'3');
+ vm.runInContext('accountSection="clients";accountFilter="archived";render()',context);
+ assert.match(document.querySelector('.account-group summary').textContent,/Archivada/);
+ assert.ok(document.querySelector('[data-action="account-archive"]'));
+ assert.match(document.querySelector('[data-action="account-archive"]').textContent,/Restaurar/);
+});

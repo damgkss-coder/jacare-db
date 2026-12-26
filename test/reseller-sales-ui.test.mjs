@@ -149,11 +149,18 @@ test('Cuentas separa las fichas propias y los revendedores, con vencimiento visi
  const own=document.querySelector('.account-group');
  assert.equal(own.hasAttribute('open'),false);
  assert.match(own.querySelector('summary').textContent,/Cliente propio.*Vencida/s);
+ assert.ok(own.querySelector('summary .days-square.expired'));
+ assert.match(own.querySelector('summary .days-square small').textContent,/Vencida/);
  assert.doesNotMatch(document.querySelector('main').textContent,/servicio@example.test/);
  document.querySelector('#account-scope-resellers').click();
  const reseller=document.querySelector('#reseller-accounts-rows details');
  assert.equal(reseller.hasAttribute('open'),false);
  assert.match(reseller.querySelector('summary').textContent,/Hámet.*Vencida/s);
+ assert.ok(reseller.querySelector('summary .days-square.expired'));
+ assert.ok(reseller.querySelector('tbody .days-square.expired'));
+ vm.runInContext('resellerDetail(record.id)',context);
+ assert.ok(document.querySelector('#modal .expiry-date-badge .days-square.expired'));
+ vm.runInContext('modal.close()',context);
  assert.match(reseller.textContent,/No renovable/);
  assert.ok(reseller.querySelector('[data-action="reseller-account-archive"]'));
  for(const [id,value] of Object.entries({seller:'hamet',query:'servicio@example.test',provider:'solo central',type:'perfil'})){
