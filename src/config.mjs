@@ -3,6 +3,7 @@ import { CHANNEL } from './importer.mjs';
 import {readFileSync} from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { units,decimal } from './ledger.mjs';
+import { providerChargePolicies } from './provider-charge-policy.mjs';
 export const label=(v,max=150)=>{if(typeof v!=='string'||!v.trim()||v.length>max)throw Error('Texto requerido o demasiado largo.');return v.trim();};
 export function safeURL(value){if(!value)return '';const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password)throw Error('Usa una dirección HTTPS sin credenciales.');return u.href;}
 const amount=v=>decimal(units(v));
@@ -46,7 +47,7 @@ export function configure(s,type,b,actor=null,options={}){
   if(type==='provider'){
     let p=s.providers.find(p=>p.id===b.id);
     if(!p){if(s.providers.length>=100)throw Error('Límite de 100 proveedores.');p={id:randomUUID(),archived:false};s.providers.push(p);}
-    const mode=b.paymentMode;if(!['prepago','directo_binance','sin_configurar'].includes(mode))throw Error('Regla de pago inválida.');
+    const mode=b.paymentMode;if(!['prepago','directo_binance','directo_bob','sin_configurar'].includes(mode))throw Error('Regla de pago inválida.');
     const oldUrl=p.url,oldLoginRequired=p.loginRequired;
     p.name=label(b.name);p.url=safeURL(b.url);p.loginRequired=Boolean(b.loginRequired);
     const channel=String(b.telegramChannel||'').trim().replace(/^https?:\/\/t\.me\/(s\/)?/i,'').replace(/^@/,'').replace(/\/.*$/,'');
@@ -55,6 +56,9 @@ export function configure(s,type,b,actor=null,options={}){
     const pct=amount(b.commissionPct||'0');if(units(pct)>=units('100'))throw Error('Comisión fuera de rango.');
     p.commissionPct=pct;p.commissionKnown=Boolean(b.commissionKnown);
     p.paymentMode=mode;
+    const verified=providerChargePolicies(s.providers).get(p.id);
+    if(mode==='directo_bob'&&verified?.mode!=='direct')throw Error('Revisa la regla confirmada o la identidad duplicada del distribuidor antes de cambiar el pago a Bs.');
+    if(mode!=='directo_bob'&&verified?.mode==='direct')throw Error('Este distribuidor está confirmado como pago directo en Bs por compra.');
     if(mode==='prepago'){
       let w=s.wallets.find(w=>w.providerId===p.id&&!w.archived);
       if(!w){w={id:randomUUID(),name:p.name,currency:['BOB','USDT'].includes(b.currency)?b.currency:'USDT',providerId:p.id,balance:'0',archived:false};s.wallets.push(w);}

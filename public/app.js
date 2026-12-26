@@ -450,11 +450,24 @@ function resellerCostForm(id){
     <p class="full">${esc(s.product)}. Estos datos son solo de administración.</p>
     ${posted?`<p><b>Distribuidor:</b> ${esc(s.providerName||'Sin registrar')}</p>`:select('providerId','Distribuidor',options)}
     ${cost}${resellerAmount('centralSaleBs','Lo que le cobré al revendedor (Bs)',false,true,s.centralSaleBs??'')}${settlement}
+    <label class="full"><input type="checkbox" name="recognizeReceived"> Ya recibí el cobro de Jacaré y no está registrado en otra venta de Central. Contabilizar automáticamente mi ganancia al guardar.</label>
+    <p class="help full">Solo se añade tu margen al reparto, sin mover de nuevo la Banca Móvil ni descontar otra vez al distribuidor. Si existe una posible venta duplicada, Central pedirá revisar el vínculo.</p>
     <p class="help full">${providers.length?'':'No hay distribuidores activos en Central. Podés guardar los precios por separado. '}El vendedor reportó un costo de ${resellerBs(s.wholesaleBs)} y cobró al cliente ${resellerBs(s.retailBs)}. El descuento se registra en Capital; no hace un pago externo al distribuidor.</p>
     ${submit('Guardar origen y precios')}</form>`);
   updateSupplierCostPreview();updateSupplierSettlement();
 }
 
+// Called after the administrator confirms actual payment while saving the costs.
+async function recognizeResellerAfterReceipt(id){
+  const r=await api('resellers/reconcile?id='+encodeURIComponent(id));
+  if(r.status==='recognized'||r.status==='linked')return {status:'already'};
+  if(r.status!=='unreconciled'||r.canRecognize!==true||(r.candidates||[]).length||
+     !Number.isSafeInteger(r.expectedCentralSaleCents)||!Number.isSafeInteger(r.expectedSupplierCostCents))
+    return {status:'review',reason:r.blockedReason||'Revisa la venta relacionada antes de contabilizar.'};
+  const saved=await api('resellers/reconcile',{id,mode:'recognize',expectedCentralSaleCents:r.expectedCentralSaleCents,
+    expectedSupplierCostCents:r.expectedSupplierCostCents,confirmReceived:true,confirmNotPreviouslyRecorded:true});
+  return saved.status==='recognized'?{status:'recognized'}:{status:'review',reason:'No se confirmó la contabilización. Revisa la venta.'};
+}
 async function resellerReconcileForm(id){
   if(isSeller())return;
   const sale=page==='finance'?financeBudget?.resellerReferences?.find(row=>row.id===id):
@@ -754,7 +767,7 @@ function saleForm(inventoryId='',slotNumber='',registrationKind='product',draft=
  <div class="full form" id="sale-inventory" hidden>${select('inventoryId','Cuenta completa','')}${select('slotNumber','Espacio que vas a asignar','')}</div>
  <div class="full form" id="sale-direct"><div class="full"><details><summary>Elegir del catálogo (opcional)</summary>${select('offerId','Opción del catálogo','')}</details></div>
  ${field('product',complete?'Cuenta completa que vendiste':'Producto (puedes escribirlo directamente)','','text',true)}${complete?'<input type="hidden" name="serviceType" value="Cuenta completa"><p class="help full">Venta de la cuenta completa a un cliente. Si compras una cuenta para vender sus perfiles después, regístrala en Cuentas → Cuentas completas.</p>':select('serviceType','Tipo',opt('Individual','Individual','Individual')+opt('Perfil','Perfil','Individual'))}
- ${select('costCurrency','Moneda del costo (venta anterior)',opt('BOB','Bolivianos','BOB')+opt('USDT','USDT','BOB'))}${amount('cost','Costo de esta venta')}
+ ${select('costCurrency','Moneda del costo',opt('','Sin configurar','BOB')+opt('BOB','Bolivianos','BOB')+opt('USDT','USDT','BOB'))}${amount('cost','Costo de esta venta')}
  <label class="full">Cuenta de salida<input id="sale-source" readonly></label>
  <details class="full"><summary>Conversión y comprobante del costo</summary><div class="form">${amount('rate','Tasa comercial / cobros USDT',state.settings.rate)}${select('costEvidence','Origen del costo en Bs',opt('commercial','Convertir con la tasa comercial','commercial')+opt('confirmed','Costo confirmado','commercial')+opt('approximate','Equivalente aproximado','commercial'))}${amount('costBOB','Costo total en Bs','',false)}${field('paymentAt','Hora del comprobante (Bolivia)','','datetime-local')}</div></details></div>
  ${select('destinationId','Dónde recibiste el pago',walletOptions('bank',w=>!w.providerId&&w.id!=='loan-petty'&&w.currency!=='CREDIT'))}${amount('received','Precio cobrado al cliente')}
@@ -789,13 +802,25 @@ function salePreview(){
  for(const key of ['offerId','product','serviceType','cost','paymentAt'])f.elements[key].disabled=profile;
  f.elements.costCurrency.disabled=profile||!old;f.elements.inventoryId.disabled=!profile;f.elements.slotNumber.disabled=!profile;
  f.elements.product.required=!profile;f.elements.cost.required=!profile;f.elements.inventoryId.required=profile;
- const cc=profile?batch?.currency:old?f.elements.costCurrency.value:w?.currency;
- f.elements.costBOB.disabled=profile||cc==='BOB'||f.elements.costEvidence.value==='commercial';f.elements.costBOB.required=!f.elements.costBOB.disabled;f.elements.costEvidence.disabled=profile||cc==='BOB';
- $('#sale-source').value=old?'Venta anterior: no se consulta ni se descuenta el saldo':w?`${isDirectPayment(p)?'Pago por compra · ':''}${w.name} · ${currency(w.currency)} · ${money(w.balance)}`:'Configura la salida del distribuidor';
+ const paymentBlock=!old&&!profile?salePaymentBlock(p,w):'';
+ // The displayed currency must match the actual debit wallet. Never guess USDT
+ // when a provider has no configured payment source.
+ if(!old&&!profile){
+   if(!f.dataset.liveCostCurrency)f.dataset.historyCostCurrency=f.elements.costCurrency.value||'BOB';
+   f.dataset.liveCostCurrency='1';
+   f.elements.costCurrency.value=!paymentBlock?w.currency:'';
+ }else if(old&&!profile){
+   if(f.dataset.liveCostCurrency){f.elements.costCurrency.value=f.dataset.historyCostCurrency||'BOB';delete f.dataset.liveCostCurrency;}
+   if(!['BOB','USDT'].includes(f.elements.costCurrency.value))f.elements.costCurrency.value='BOB';
+ }
+ const cc=profile?batch?.currency:old?f.elements.costCurrency.value:paymentBlock?null:w.currency;
+ f.elements.costBOB.disabled=profile||!cc||cc==='BOB'||f.elements.costEvidence.value==='commercial';f.elements.costBOB.required=!f.elements.costBOB.disabled;f.elements.costEvidence.disabled=profile||!cc||cc==='BOB';
+ $('#sale-source').value=old?'Venta anterior: no se consulta ni se descuenta el saldo':paymentBlock?'Configura la salida del distribuidor':w?`${isDirectPayment(p)?'Pago por compra · ':''}${w.name} · ${currency(w.currency)} · ${money(w.balance)}`:'Configura la salida del distribuidor';
  const cost=profile?Number(slot?.cost):Number(f.elements.cost.value),rate=Number(f.elements.rate.value||state.settings.rate),received=Number(f.elements.received.value);
- const costBOB=profile?Number(slot?.costBOB):cc==='BOB'?cost:f.elements.costEvidence.value==='commercial'?cost*rate:Number(f.elements.costBOB.value),income=dest?.currency==='BOB'?received:received*rate;
- const valid=cost>0&&received>0&&rate>0&&costBOB>0;
- $('#sale-preview').innerHTML='<b>'+(profile?(batch?esc(batch.product)+' · Perfil '+esc(f.elements.slotNumber.value):'Selecciona una cuenta completa'):'Venta de servicio')+'</b><p>'+(valid?money(income)+' Bs − '+money(costBOB)+' Bs = <strong>'+money(income-costBOB)+' Bs de ganancia</strong>':pending?'Podés guardar el costo y completar el precio después.':'Completa los datos para calcular la ganancia.')+'</p><small>'+(pending?'Sin movimiento de saldo. No entra en los resultados hasta que completes el precio.':old?'Saldos actuales intactos. Esta venta sí contará en resultados y vencimientos.':profile?'La cuenta ya está comprada. Solo se suma el cobro; el costo del perfil se reconoce en la ganancia.':'Se descuenta el costo y se suma el cobro.')+'</small>';
+ const costBOB=profile?Number(slot?.costBOB):cc==='BOB'?cost:cc==='USDT'?(f.elements.costEvidence.value==='commercial'?cost*rate:Number(f.elements.costBOB.value)):NaN,income=dest?.currency==='BOB'?received:received*rate;
+ const valid=!paymentBlock&&cost>0&&received>0&&rate>0&&costBOB>0;
+ f.querySelector('button.primary').disabled=!!paymentBlock;
+ $('#sale-preview').innerHTML='<b>'+(profile?(batch?esc(batch.product)+' · Perfil '+esc(f.elements.slotNumber.value):'Selecciona una cuenta completa'):'Venta de servicio')+'</b><p>'+(paymentBlock?esc(paymentBlock):valid?money(income)+' Bs − '+money(costBOB)+' Bs = <strong>'+money(income-costBOB)+' Bs de ganancia</strong>':pending?'Podés guardar el costo y completar el precio después.':'Completa los datos para calcular la ganancia.')+'</p><small>'+(paymentBlock?'No se moverán saldos hasta que configures la moneda y la cuenta de salida.':pending?'Sin movimiento de saldo. No entra en los resultados hasta que completes el precio.':old?'Saldos actuales intactos. Esta venta sí contará en resultados y vencimientos.':profile?'La cuenta ya está comprada. Solo se suma el cobro; el costo del perfil se reconoce en la ganancia.':'Se descuenta el costo y se suma el cobro.')+'</small>';
 }
 function inventoryForm(){
  openModal('Registrar compra de cuenta completa',`<form id="inventory-form" class="form">
@@ -824,6 +849,14 @@ const binanceWallet=()=>activeWallets().find(w=>w.id==='binance'&&w.currency==='
 const providerPolicy=p=>p?.chargePolicy||null;
 const isDirectPayment=p=>providerPolicy(p)?.mode==='direct'&&providerPolicy(p)?.currency==='BOB';
 const providerCostWallet=p=>isDirectPayment(p)?activeWallets().find(w=>w.id==='bank'&&!w.providerId&&w.currency==='BOB'):wallet(p?.walletId);
+function salePaymentBlock(p,w){
+ if(w?.currency==='CREDIT')return 'Actualiza primero el saldo de este distribuidor en Capital → Establecer saldo.';
+ if(!p||!w||w.archived||w.migratedTo||!['BOB','USDT'].includes(w.currency)||
+    (!isDirectPayment(p)&&(!['prepago','directo_binance'].includes(p.paymentMode)||
+    (p.paymentMode==='prepago'&&w.providerId!==p.id)||(p.paymentMode==='directo_binance'&&w.currency!=='USDT'))))
+  return 'Configura la regla de pago del distribuidor en Distribuidores → Configurar antes de registrar esta venta.';
+ return '';
+}
 const isDirectProviderWallet=w=>providerPolicy(provider(w.providerId))?.mode==='direct';
 function canRechargeWallet(w){
   if(!w?.providerId||!['BOB','USDT'].includes(w.currency)||isDirectProviderWallet(w))return false;
@@ -834,7 +867,9 @@ function providerPaymentText(p){
   const policy=providerPolicy(p);
   if(policy?.mode==='direct')return 'Pago directo en Bs · sin saldo prepago';
   if(policy?.mode==='prepaid')return 'Saldo prepago en '+currency(policy.currency);
-  return p.paymentMode==='prepago'?'Costo desde su saldo':p.paymentMode==='directo_binance'?'Costo desde '+(wallet(p.walletId)?.name||'Binance'):'Moneda o regla de pago sin confirmar';
+  const w=wallet(p.walletId);
+  return p.paymentMode==='prepago'&&w&&!w.archived&&['BOB','USDT'].includes(w.currency)?'Saldo prepago en '+currency(w.currency):
+    p.paymentMode==='directo_binance'&&w&&!w.archived?'Pago directo en USDT · '+w.name:'Moneda o regla de pago sin confirmar';
 }
 function rateReferenceMarkup(){
   return `<section class="notice full"><p id="money-quote" class="help" role="status">Consultando referencia de Binance P2P…</p><div class="actions">${button('money-quote-use','Usar referencia','','disabled')}${button('binance-refresh','Consultar ahora')} <a href="https://p2p.binance.com/en/trade/all-payments/USDT?fiat=BOB" target="_blank" rel="noopener noreferrer">Ver Binance P2P</a></div></section>`;
@@ -913,7 +948,7 @@ function moneyHelp(){
   $('#money-help').textContent=message;
 }
 
-function providerForm(id){const p=provider(id)||{};openModal(p.id?'Configurar distribuidor':'Añadir distribuidor',`<form id="provider-form" data-id="${esc(p.id||'')}" class="form">${field('name','Nombre',p.name||'','text',true)}${field('url','Página oficial HTTPS',p.url||'','url')}${field('telegramChannel','Canal público de Telegram (solo el nombre, opcional)',p.telegramChannel||'')}${select('paymentMode','Regla de pago',[['prepago','Saldo en el distribuidor'],['directo_binance','Pago directo desde USDT'],['sin_configurar','Por configurar']].map(([v,l])=>opt(v,l,p.paymentMode||'prepago')).join(''))}${select('walletId','Billetera para pago directo',walletOptions(p.walletId||'binance',w=>w.currency==='USDT'&&w.id!=='loan-petty'))}${select('currency','Moneda de un saldo de proveedor nuevo',opt('USDT','USDT',wallet(p.walletId)?.currency||'USDT')+opt('BOB','Bolivianos',wallet(p.walletId)?.currency||'USDT'))}${amount('commissionPct','Comisión orientativa % (no descuenta automáticamente)',p.commissionPct||'0',false)}${select('commissionKnown','¿Comisión confirmada?',opt('false','No, por confirmar',String(!!p.commissionKnown))+opt('true','Sí, editable por recarga',String(!!p.commissionKnown)))}${select('loginRequired','¿Requiere iniciar sesión?',opt('true','Sí',String(p.loginRequired??true))+opt('false','Catálogo público',String(p.loginRequired??true)))}<p class="help full">Cada recarga guarda los importes reales. Este porcentaje es orientativo y puedes cambiarlo cuando el proveedor cambie sus condiciones. Un proveedor nuevo comienza sin conector validado.</p>${submit('Guardar distribuidor')}</form>`);}
+function providerForm(id){const p=provider(id)||{};openModal(p.id?'Configurar distribuidor':'Añadir distribuidor',`<form id="provider-form" data-id="${esc(p.id||'')}" class="form">${field('name','Nombre',p.name||'','text',true)}${field('url','Página oficial HTTPS',p.url||'','url')}${field('telegramChannel','Canal público de Telegram (solo el nombre, opcional)',p.telegramChannel||'')}${select('paymentMode','Regla de pago',[['prepago','Saldo en el distribuidor'],['directo_bob','Pago directo en Bs desde Banca Móvil'],['directo_binance','Pago directo desde USDT'],['sin_configurar','Por configurar']].map(([v,l])=>opt(v,l,isDirectPayment(p)?'directo_bob':p.paymentMode||'prepago')).join(''))}${select('walletId','Billetera para pago directo',walletOptions(p.walletId||'binance',w=>w.currency==='USDT'&&w.id!=='loan-petty'))}${select('currency','Moneda de un saldo de proveedor nuevo',opt('USDT','USDT',wallet(p.walletId)?.currency||'USDT')+opt('BOB','Bolivianos',wallet(p.walletId)?.currency||'USDT'))}${amount('commissionPct','Comisión orientativa % (no descuenta automáticamente)',p.commissionPct||'0',false)}${select('commissionKnown','¿Comisión confirmada?',opt('false','No, por confirmar',String(!!p.commissionKnown))+opt('true','Sí, editable por recarga',String(!!p.commissionKnown)))}${select('loginRequired','¿Requiere iniciar sesión?',opt('true','Sí',String(p.loginRequired??true))+opt('false','Catálogo público',String(p.loginRequired??true)))}<p class="help full">Cada recarga guarda los importes reales. Este porcentaje es orientativo y puedes cambiarlo cuando el proveedor cambie sus condiciones. Un proveedor nuevo comienza sin conector validado.</p>${submit('Guardar distribuidor')}</form>`);}
 function offerForm(id,candidate,pid){const o=state.offers.find(o=>o.id===id)||candidate||{};openModal(o.id?'Editar opción':'Añadir opción',`<form id="offer-form" data-id="${esc(o.id||'')}" data-source-provider="${esc(pid||o.providerId||'')}" data-source-id="${esc(o.sourceId||'')}" data-description="${esc(o.description||'')}" class="form">${select('providerId','Distribuidor',providerOptions(o.providerId||pid||activeProviders()[0]?.id))}${field('product','Servicio / producto',o.product||'','text',true)}${field('variant','Tipo de cuenta / plan (Perfil, Cuenta completa…)',o.variant||'','text',true)}${field('category','Categoría',o.category||'Otros')}${field('guarantee','Garantía',o.guarantee||'Por confirmar')}${amount('duration','Duración',o.duration??'',false)}${select('unit','Unidad del plazo',['meses','dias','unico','pendiente'].map(v=>opt(v,({meses:'Meses',dias:'Días',unico:'Pago único',pendiente:'Por confirmar'})[v],o.unit||'pendiente')).join(''))}${select('currency','Moneda del precio',['USDT','BOB','USD',...(o.currency==='CREDIT'?['CREDIT']:[])].map(v=>opt(v,currency(v),o.currency||'USDT')).join(''))}${amount('price','Precio (vacío si no se conoce)',o.price??'',false)}${amount('stock','Stock (vacío si no se conoce)',o.stock??'',false)}${amount('profiles','Perfiles incluidos',o.profiles??'',false)}${amount('devices','Dispositivos incluidos',o.devices??'',false)}${field('seller','Vendedor dentro del marketplace',o.seller||'')}${field('url','Enlace de origen HTTPS',o.url||'','url')}${field('purchaseUrl','Enlace directo de compra HTTPS',o.purchaseUrl||'','url')}<p class="help full">Usa una ficha específica del producto. Si el proveedor te da un enlace directo de Telegram, puedes pegarlo aquí. Si solo tienes el perfil o una publicación, guárdalo como origen. No inventes parámetros ni uses enlaces de pago.</p>${textfield('notes','Notas',o.notes||'')}${o.history?.length?`<details class="full"><summary>Histórico de precio y stock</summary>${o.history.slice(-10).reverse().map(h=>`<div class="row"><span>${date(h.date)}</span><span>${h.price==null?'Sin precio':money(h.price)+' '+currency(h.currency)} · stock ${h.stock??'?'}</span></div>`).join('')}</details>`:''}${submit('Guardar opción')}</form>`);}
 function dedicatedBotCatalog(p){
   const scan=p.browserCatalog;if(!scan)return '';
@@ -1124,13 +1159,25 @@ document.addEventListener('submit',async e=>{
           data.settlementAction=parts.settle;
         }else if(parts.settle==='already_reflected')throw Error('Indica el distribuidor y el costo de la compra.');
       }
-      if(!Object.keys(data).length){modal.close();return;}
-      const result=await api('reseller-sales/'+encodeURIComponent(f.dataset.id),data,'PATCH');
+      const recognize=b.recognizeReceived==='on';
+      if(!Object.keys(data).length&&!recognize){modal.close();return;}
+      const id=f.dataset.id;
+      const result=Object.keys(data).length?await api('reseller-sales/'+encodeURIComponent(id),data,'PATCH'):{};
+      if(!state)return;
+      let recognition=null;
+      if(recognize){
+        try{recognition=await recognizeResellerAfterReceipt(id);}
+        catch(err){recognition={status:'review',reason:err.message||'No se pudo confirmar el registro de la ganancia.'};}
+      }
       if(!state)return;
       modal.close();
-      if(data.settlementAction==='debit')await reload();
+      if(data.settlementAction==='debit'||recognize)await reload();
       await loadResellerSales();
-      toast(data.settlementAction==='debit'&&result.sale?.supplierSettlement?.mode==='debit'?'Guardado. Descuento registrado en Capital.':'Origen y precios guardados.');
+      const base=data.settlementAction==='debit'&&result.sale?.supplierSettlement?.mode==='debit'?'Guardado. Descuento registrado en Capital.':'Origen y precios guardados.';
+      if(recognition?.status==='recognized')toast(base+' Margen contabilizado automáticamente.');
+      else if(recognition?.status==='already')toast(base+' El margen ya estaba contabilizado; no se duplicó.');
+      else if(recognition?.status==='review')openModal('Revisar contabilización',`<p>${esc(base)} ${esc(recognition.reason)}</p><p class="help">Verifica el registro antes de repetir la operación.</p>${button('reseller-reconcile','Revisar venta',id)}`);
+      else toast(base);
     }
     else if(f.id==='streamzone-integration-form'){const r=await api('integrations/streamzone/setup',b);f.reset();await reload();toast('StreamZone conectado: '+r.count+' productos en observaciones.');}
     else if(f.id==='generic-integration-form'){const r=await api('integrations/generic/save',b);f.reset();await reload();toast('Conexión de '+r.name+' guardada cifrada. Ya puedes probarla o sincronizar.');}
@@ -1194,7 +1241,7 @@ document.addEventListener('submit',async e=>{
       const alreadyIncluded=b.alreadyIncluded==='true',direct=!alreadyIncluded&&isDirectPayment(provider(b.providerId));
       await saveOperation({...b,type:'inventory_purchase',alreadyIncluded,...(direct?{directProviderPayment:true,walletId:'bank',currency:'BOB'}:{})});
     }
-    else if(f.id==='sale-form'){const direct=b.saleKind!=='profile'&&b.historyMode!=='history'&&isDirectPayment(provider(b.providerId));if(b.saleKind!=='profile'&&b.historyMode!=='history'&&!direct&&providerCostWallet(provider(b.providerId))?.currency==='CREDIT')throw Error('Actualiza primero el dinero de este distribuidor en Capital → Establecer saldo. El cliente puede guardarse por separado.');await saveOperation({type:'sale',providerId:b.providerId,destinationId:b.destinationId,cost:b.cost,received:b.received,quantity:b.quantity,costEvidence:b.costEvidence,costBOB:b.costBOB,paymentAt:b.paymentAt?b.paymentAt+'-04:00':'',fee:'0',historical:b.historyMode==='history',saleDate:b.saleDate,costCurrency:direct?'BOB':b.costCurrency,...(direct?{directProviderPayment:true}:{}),rate:b.rate||state.settings.rate,inventoryId:b.saleKind==='profile'?b.inventoryId:undefined,slotNumber:b.slotNumber,serviceType:b.serviceType,product:b.product,expiresAt:b.expiresAt,renewability:b.renewability,client:{name:b.clientName,phone:normalizePhone(f)}});}
+    else if(f.id==='sale-form'){const p=provider(b.providerId),direct=b.saleKind!=='profile'&&b.historyMode!=='history'&&isDirectPayment(p);if(b.saleKind!=='profile'&&b.historyMode!=='history'){const block=salePaymentBlock(p,providerCostWallet(p));if(block)throw Error(block);}await saveOperation({type:'sale',providerId:b.providerId,destinationId:b.destinationId,cost:b.cost,received:b.received,quantity:b.quantity,costEvidence:b.costEvidence,costBOB:b.costBOB,paymentAt:b.paymentAt?b.paymentAt+'-04:00':'',fee:'0',historical:b.historyMode==='history',saleDate:b.saleDate,costCurrency:direct?'BOB':b.costCurrency,...(direct?{directProviderPayment:true}:{}),rate:b.rate||state.settings.rate,inventoryId:b.saleKind==='profile'?b.inventoryId:undefined,slotNumber:b.slotNumber,serviceType:b.serviceType,product:b.product,expiresAt:b.expiresAt,renewability:b.renewability,client:{name:b.clientName,phone:normalizePhone(f)}});}
     else if(f.id==='reverse-form')await saveOperation({type:'reversal',targetId:f.dataset.id,note:b.note,rate:state.settings.rate});
     else if(f.id==='finance-form')await saveOperation({...b,type:f.dataset.type==='loan_repay'&&b.returnTo==='pool'?'loan_refill':f.dataset.type,loanId:b.loanId,alreadyIncluded:f.dataset.type==='loan_receive'?b.receiptMode==='existing':b.alreadyIncluded==='on',toPetty:f.dataset.type==='loan_receive'&&b.receiptMode==='pool',rate:state.settings.rate});
     else if(f.id==='finance-budget-form'){

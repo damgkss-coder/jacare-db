@@ -85,7 +85,7 @@ export function validateBackup(b){
   if(baselines.length>1||Boolean(s.financeBaseline)!==(baselines.length===1)||(s.financeBaseline&&s.financeBaseline.date!==baselines[0]?.date))throw Error('El punto de inicio de la asesoría no coincide con su registro.');
   for(const w of s.wallets)if(balances.get(w.id)!==units(w.balance)||(w.currency==='CREDIT'&&bases.get(w.id)!==units(w.basisUSDT)))throw Error('Los saldos no coinciden con los movimientos del backup.');
   const providerIds=new Set();for(const p of s.providers){
-    if(typeof p.id!=='string'||providerIds.has(p.id)||typeof p.name!=='string'||!['prepago','directo_binance','sin_configurar'].includes(p.paymentMode))throw Error('Proveedor inválido.');
+    if(typeof p.id!=='string'||providerIds.has(p.id)||typeof p.name!=='string'||!['prepago','directo_binance','directo_bob','sin_configurar'].includes(p.paymentMode))throw Error('Proveedor inválido.');
     if(units(p.commissionPct)>=units('100'))throw Error('Comisión inválida.');
     const w=s.wallets.find(w=>w.id===p.walletId);
     if(p.paymentMode==='prepago'&&(!w||!['CREDIT','BOB','USDT'].includes(w.currency)||w.providerId!==p.id))throw Error('Saldo de proveedor inválido.');
