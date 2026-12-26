@@ -276,7 +276,7 @@ export function resellerAssignmentInput(body,actor){
     wholesaleCents:cents(body.wholesaleBs,'Monto para Central')};
 }
 export function isAssignableAccount(a,day){
-  return !!a&&(a.ownerId==null||a.ownerId===''||a.ownerId===ADMIN_ID)&&
+  return !!a&&a.personal!==true&&(a.ownerId==null||a.ownerId===''||a.ownerId===ADMIN_ID)&&
     a.archived!==true&&a.cancelled!==true&&(!a.expiresAt||a.expiresAt>=day)&&
     typeof a.id==='string'&&/^[a-zA-Z0-9_-]{1,200}$/.test(a.id)&&
     typeof a.product==='string'&&!!a.product.trim();

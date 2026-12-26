@@ -1218,10 +1218,24 @@ document.addEventListener('submit',async e=>{
       modal.close();await reload();toast('Precio actualizado. No se movió dinero.');
     }
     else if(f.id==='combo-form')await saveOperation(comboCommand(f,b));
+    else if(f.id==='personal-bulk-form'){
+      if(isSeller())throw Error('Solo administración.');
+      const {accountProvider,accountProviderName,lines,...defaults}=b,manual=accountProvider===':manual:';
+      if(manual&&!accountProviderName?.trim())throw Error('Escribe el nombre del proveedor.');
+      const rows=lines.split(/\r?\n/).filter(line=>line.trim()).map((line,i)=>{
+        const values=line.split('\t');
+        if(values.length!==4||values.some(v=>!v.trim()))throw Error('Fila '+(i+1)+': deben ser nombre, correo, contraseña y perfil separados por tabulaciones.');
+        const [clientName,username,password,accountType]=values;
+        return {...defaults,clientName:clientName.trim(),username:username.trim(),password,accountType:accountType.trim(),phone:'',
+          providerId:manual?'':accountProvider||'',providerName:manual?(accountProviderName||'').trim():''};
+      });
+      const result=await api('accounts/personal/bulk',{revision:state.revision,rows});
+      modal.close();await reload();toast(result.count+' fichas personales guardadas. Los saldos no cambiaron.');
+    }
     else if(f.id==='account-form'){
       const {accountProvider,accountProviderName,...data}=b,manual=accountProvider===':manual:';
       if(manual&&!accountProviderName?.trim())throw Error('Escribe el nombre del proveedor.');
-      await api('accounts/save',{revision:state.revision,data:{...data,id:f.dataset.id,...(isSeller()?{}:{providerId:manual?'':accountProvider||'',providerName:manual?(accountProviderName||'').trim():''}),phone:normalizePhone(f),clearPassword:b.clearPassword==='on',clearPin:b.clearPin==='on'}});
+      await api('accounts/save',{revision:state.revision,data:{...data,id:f.dataset.id,...(f.dataset.personal==='true'?{personal:true}:{}),...(isSeller()?{}:{providerId:manual?'':accountProvider||'',providerName:manual?(accountProviderName||'').trim():''}),phone:normalizePhone(f),clearPassword:b.clearPassword==='on',clearPin:b.clearPin==='on'}});
       modal.close();await reload();toast('Datos de cuenta guardados. Los saldos no cambiaron.');
     }
     else if(f.id==='delivery-pin-form'){
@@ -1291,7 +1305,7 @@ document.addEventListener('change',async e=>{try{
   if(t.id==='offer-search'){search=t.value;render();}if(t.id==='provider-filter'){providerFilter=t.value;render();}if(t.id==='provider-connection-filter'){providerConnectionFilter=t.value;render();$('#provider-connection-filter')?.focus();}if(t.id==='offer-availability-filter'){offerAvailabilityFilter=t.value;render();}if(t.id==='link-review-filter'){linkReviewOnly=t.checked;render();}if(t.id==='sale-search'){saleSearch=t.value;render();}
   if(t.id==='account-section'){accountSection=t.value;render();$('#account-section')?.focus();}
   if(t.id==='account-filter'){accountFilter=t.value;render();}
-  if(t.name==='accountProvider'&&t.closest('#account-form')){const custom=t.value===':manual:',field=t.form.elements.accountProviderName;field.parentElement.hidden=!custom;field.required=custom;field.disabled=!custom;if(custom)field.focus();}
+  if(t.name==='accountProvider'&&t.closest('#account-form,#personal-bulk-form')){const custom=t.value===':manual:',field=t.form.elements.accountProviderName;field.parentElement.hidden=!custom;field.required=custom;field.disabled=!custom;if(custom)field.focus();}
   if(t.closest('#combo-form')){
     const form=$('#combo-form');updateComboItems();
     if(t.name==='saleTemplate'&&t.value)applyComboSaleTemplate();
@@ -1330,8 +1344,8 @@ document.addEventListener('click',async e=>{
       render();window.scrollTo(0,0);
     }
     else if(action==='account-scope'){
-      if(isSeller()||page!=='accounts'||!['own','resellers'].includes(id))return;
-      accountViewScope=id;accountFilter='active';render();$('#account-scope-'+id)?.focus();
+      if(isSeller()||page!=='accounts'||!['own','resellers','personal'].includes(id))return;
+      accountViewScope=id;accountFilter='active';accountSearch='';render();$('#account-scope-'+id)?.focus();
     }
     else if(action==='reseller-account-archive'){
       if(!onResellerAccounts())return;
@@ -1436,6 +1450,7 @@ document.addEventListener('click',async e=>{
     else if(action==='combo-add-item')addComboRow();
     else if(action==='combo-remove-item'){b.closest('[data-combo-line]')?.remove();updateComboItems();}
     else if(action==='account-new'||action==='account-edit')accountForm(id);
+    else if(action==='personal-bulk')personalBulkForm();
     else if(action==='account-eye')await revealAccount(id);
     else if(action==='account-import'){b.disabled=true;const result=await api('accounts/import-sales',{});await reload();toast(result.count+' cuentas incorporadas. No se movió dinero.');}
     else if(action==='account-archive'){await api('accounts/archive',{id,revision:state.revision});await reload();}
@@ -1565,10 +1580,11 @@ let accountSearch='',accountFilter='active',accountSection='clients',accountView
 const emptyResellerAccountFilters=()=>({seller:'',query:'',provider:'',type:''});
 let resellerAccountFilters=emptyResellerAccountFilters();
 const onResellerAccounts=()=>page==='accounts'&&!isSeller()&&accountViewScope==='resellers';
+const onPersonalAccounts=()=>page==='accounts'&&!isSeller()&&accountViewScope==='personal';
 const renewabilityLabels={yes:'Renovable',no:'No renovable',unknown:'Por confirmar'};
 const renewableLabel=value=>Object.hasOwn(renewabilityLabels,value)?renewabilityLabels[value]:renewabilityLabels.unknown;
 const renewableField=(value='unknown')=>select('renewability','Renovación del servicio',Object.entries(renewabilityLabels).map(([v,l])=>opt(v,l,Object.hasOwn(renewabilityLabels,value)?value:'unknown')).join(''));
-const accountViewScopes=()=>isSeller()?'':`<div class="actions gap" aria-label="Vistas de cuentas">${[['own','Jacaré Store'],['resellers','Revendedores']].map(([id,label])=>button('account-scope',label,id,`id="account-scope-${id}" aria-pressed="${accountViewScope===id}" class="${accountViewScope===id?'primary':''}"`)).join('')}</div>`;
+const accountViewScopes=()=>isSeller()?'':`<div class="actions gap" aria-label="Vistas de cuentas">${[['own','Jacaré Store'],['resellers','Revendedores'],['personal','Mis cuentas']].map(([id,label])=>button('account-scope',label,id,`id="account-scope-${id}" aria-pressed="${accountViewScope===id}" class="${accountViewScope===id?'primary':''}"`)).join('')}</div>`;
 const normalizeAccountSearch=value=>String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase();
 function resetAccountViews(){
  accountSearch='';accountFilter='active';accountSection='clients';accountViewScope='own';resellerAccountFilters=emptyResellerAccountFilters();
@@ -1596,7 +1612,7 @@ function resellerAccountsData(){
     archived:a?!!a.archived:!!s.accountArchived,cancelled:!!a?.cancelled,renewability:s.renewability??a?.renewability};
  });
  const linked=new Set(rows.map(r=>r.accountRow?.id).filter(Boolean));
- for(const a of state.accounts||[])if(a.ownerId&&a.ownerId!=='admin'&&!linked.has(a.id)){
+ for(const a of state.accounts||[])if(!a.personal&&a.ownerId&&a.ownerId!=='admin'&&!linked.has(a.id)){
   rows.push({...a,accountRow:a,owner:a.ownerId,seller:sellers.get(a.ownerId)||'Revendedor anterior',
    client:a.client?.name||'',email:a.username||'',supplier:accountProviderName(a)});
  }
@@ -1816,7 +1832,7 @@ function comboCommand(f,b){
   ...(shared?{sharedPurchase:{providerId:b.sharedProvider,totalBOB:b.sharedTotal}}:{})};
 }
 function accountTable(rows){
- return `<div class="table-wrap"><table class="accounts-table"><thead><tr><th>Días</th><th>Producto / cliente</th><th>Usuario</th><th>Contraseña</th><th>Compra / vencimiento</th><th>Costo de compra</th><th>Acciones</th></tr></thead><tbody>${comboAccountRows(rows).map(({a,group})=>`${group?`<tr class="combo-group"><td colspan="7"><b>Combo: ${esc(a.comboName)}</b><small>${esc(a.client?.name||'Sin cliente')} · ${date(a.purchasedAt)}</small></td></tr>`:''}<tr><td>${dayBadge(a)}</td><td class="wide"><b>${esc(a.product)}</b><small>${esc(a.client?.name||'Sin cliente')} · ${esc(a.code)}</small><small>${esc(a.accountType)}${a.historical?' · Histórica':''}${a.cancelled?' · Venta anulada':''} · ${esc(renewableLabel(a.renewability))}</small>${isSeller()?'':`<small>Proveedor: ${esc(accountProviderName(a)||'Sin registrar')}</small>`}</td><td class="wide">${esc(a.username||'Pendiente')}</td><td><div class="password-cell"><input id="secret-${esc(a.id)}" type="password" readonly autocomplete="off" aria-label="Contraseña de ${esc(a.product)}" placeholder="${a.hasPassword?'••••••••':'Sin guardar'}">${button('account-eye','👁',a.id,`aria-label="Mostrar contraseña" aria-pressed="false" ${!a.hasPassword||a.cancelled||a.archived?'disabled':''}`)}</div></td><td>${date(a.purchasedAt)}<small>${a.expiresAt?date(a.expiresAt):'Sin vencimiento'}</small></td><td>${a.comboCostBasis==='total_bob'?'<small>Incluido en el costo total del combo</small>':`${money(a.cost)} ${currency(a.currency)}${a.currency!=='BOB'?`<small>(${money(a.costBOB)} Bs)</small>`:''}`}</td><td><div class="actions">${!a.archived&&!a.cancelled?button('account-edit','Editar',a.id)+button('account-whatsapp','WhatsApp ▾',a.id,'class="whatsapp-button"'):''}${isSeller()?'':button('account-archive',a.archived?'Restaurar':a.expiresAt&&days(a.expiresAt)<0?'Archivar vencida':'Archivar',a.id)}</div></td></tr>`).join('')}</tbody></table></div>`;
+ return `<div class="table-wrap"><table class="accounts-table"><thead><tr><th>Días</th><th>Producto / ${onPersonalAccounts()?'beneficiario':'cliente'}</th><th>Usuario</th><th>Contraseña</th><th>Compra / vencimiento</th><th>Costo de compra</th><th>Acciones</th></tr></thead><tbody>${comboAccountRows(rows).map(({a,group})=>`${group?`<tr class="combo-group"><td colspan="7"><b>Combo: ${esc(a.comboName)}</b><small>${esc(a.client?.name||'Sin cliente')} · ${date(a.purchasedAt)}</small></td></tr>`:''}<tr><td>${dayBadge(a)}</td><td class="wide"><b>${esc(a.product)}</b><small>${esc(a.client?.name||'Sin cliente')} · ${esc(a.code)}</small><small>${esc(a.accountType)}${a.historical?' · Histórica':''}${a.cancelled?' · Venta anulada':''} · ${esc(renewableLabel(a.renewability))}</small>${a.personal&&a.notes?'<small>'+esc(a.notes)+'</small>':''}${isSeller()?'':`<small>Proveedor: ${esc(accountProviderName(a)||'Sin registrar')}</small>`}</td><td class="wide">${esc(a.username||'Pendiente')}</td><td><div class="password-cell"><input id="secret-${esc(a.id)}" type="password" readonly autocomplete="off" aria-label="Contraseña de ${esc(a.product)}" placeholder="${a.hasPassword?'••••••••':'Sin guardar'}">${button('account-eye','👁',a.id,`aria-label="Mostrar contraseña" aria-pressed="false" ${!a.hasPassword||a.cancelled||a.archived?'disabled':''}`)}</div></td><td>${date(a.purchasedAt)}<small>${a.expiresAt?date(a.expiresAt):'Sin vencimiento'}</small></td><td>${a.comboCostBasis==='total_bob'?'<small>Incluido en el costo total del combo</small>':`${money(a.cost)} ${currency(a.currency)}${a.currency!=='BOB'?`<small>(${money(a.costBOB)} Bs)</small>`:''}`}</td><td><div class="actions">${!a.archived&&!a.cancelled?button('account-edit','Editar',a.id)+button('account-whatsapp','WhatsApp ▾',a.id,'class="whatsapp-button"'):''}${isSeller()?'':button('account-archive',a.archived?'Restaurar':a.expiresAt&&days(a.expiresAt)<0?'Archivar vencida':'Archivar',a.id)}</div></td></tr>`).join('')}</tbody></table></div>`;
 }
 function accountsByClient(rows){
  const groups=new Map();
@@ -1837,14 +1853,41 @@ function accountsByClient(rows){
   </details>`;
  }).join('');
 }
+function personalAccountsView(){
+ const query=normalizeAccountSearch(accountSearch);
+ const rows=(state.accounts||[]).filter(a=>a.personal===true&&visibleAccountByStatus(a)&&
+   normalizeAccountSearch([a.product,a.username,a.client?.name,a.code,a.accountType,a.notes,accountProviderName(a)].join(' ')).includes(query))
+   .sort((a,b)=>(a.expiresAt||'9999').localeCompare(b.expiresAt||'9999')||String(a.client?.name).localeCompare(String(b.client?.name)));
+ return head('Mis cuentas','Servicios de uso personal y regalos. No son ventas ni inventario de Jacaré Store.',
+   '<div class="actions">'+button('wa-connect','Vincular mi WhatsApp')+button('personal-bulk','＋ Varias cuentas')+button('account-new','＋ Cuenta personal','','class="primary"')+'</div>')+
+   accountViewScopes()+`<section class="panel account-groups"><h2>Uso personal · ${rows.length} ${rows.length===1?'cuenta':'cuentas'}</h2>
+   <div class="filters"><label>Buscar cuenta o beneficiario<input id="account-search" value="${esc(accountSearch)}" placeholder="Producto, correo, perfil o persona"></label>
+   <label>Mostrar<select id="account-filter">${accountFilterOptions()}</select></label></div>
+   <p class="help">Costos informativos; guardar, editar o archivar no descuenta dinero ni registra ganancias. Solo administración.</p>
+   ${rows.length?accountTable(rows):empty('No hay cuentas personales en esta vista.')}</section>`;
+}
+function personalBulkForm(){
+ if(!onPersonalAccounts())return;
+ openModal('Registrar varias cuentas personales',`<form id="personal-bulk-form" class="form">
+  <p class="help full">Todas las fichas tendrán estos datos de compra. Pega de 1 a 50 filas sin encabezado, cada una con nombre, correo, contraseña y perfil separados por tabulaciones. No se guardará una fila si el lote contiene un duplicado activo.</p>
+  ${field('product','Nombre del producto','','text',true)}${accountProviderFields({})}
+  ${field('purchasedAt','Fecha de compra',today(),'date',true)}${field('expiresAt','Fecha de vencimiento','','date')}
+  ${renewableField('yes')}${amount('cost','Costo de compra por cuenta','0',false)}
+  ${select('currency','Moneda del costo',['BOB','USDT'].map(c=>opt(c,currency(c),'BOB')).join(''))}${amount('rate','Tasa de compra: Bs por USDT',state.settings.rate)}
+  <label class="full">Nota común (opcional)<textarea name="notes" maxlength="1000"></textarea></label>
+  <label class="full">Fichas (nombre, correo, contraseña, perfil)<textarea name="lines" required rows="8" autocomplete="off" spellcheck="false" placeholder="Nombre&#9;correo@example.test&#9;contraseña&#9;Perfil 1"></textarea></label>
+  <p class="help full">WhatsApp y PIN podrán añadirse al editar cada ficha. Las claves se cifran al guardar; no se registrarán ventas ni movimientos de saldo.</p>
+  ${submit('Guardar fichas personales')}</form>`);
+}
 function accountsView(){
+ if(onPersonalAccounts())return personalAccountsView();
  if(onResellerAccounts())return resellerAccountsView();
  const sections=[['clients','Por cliente'],['offers','Ofertas y combos'],...(!isSeller()?[['inventory','Cuentas completas']]:[])];
  const showInventory=accountSection==='inventory'&&!isSeller();
  const showOffers=accountSection==='offers';
  const query=accountSearch.trim().toLowerCase();
  const rows=(state.accounts||[]).filter(a=>
-   (isSeller()||!a.ownerId||a.ownerId==='admin')&&
+   !a.personal&&(isSeller()||!a.ownerId||a.ownerId==='admin')&&
    (accountFilter==='archived'?a.archived:!a.archived)&&
    (!showOffers||(a.comboItem&&a.saleId))&&
    (`${a.product} ${a.username} ${a.client?.name} ${a.code} ${a.comboName||''} ${accountProviderName(a)}`).toLowerCase().includes(query)
@@ -1857,8 +1900,9 @@ function accountsView(){
   ${rows.length?accountsByClient(rows):empty(showOffers?'No hay combos en esta vista.':'No hay cuentas en esta vista.')}</section>`);
 }
 function accountForm(id){
- const a=account(id)||{},client=a.client||{};
- openModal(a.id?'Editar datos de cuenta':'Añadir cuenta',`<form id="account-form" data-id="${esc(a.id||'')}" class="form">${field('product','Nombre del producto',a.product||'','text',true)}${accountProviderFields(a)}${select('accountClient','Cliente guardado',opt('','Escribir cliente','')+(state.clients||[]).map(c=>opt(c.id,c.name,'')).join(''))}${field('clientName','Nombre del cliente',client.name||'')}${select('country','Código de país',[['591','Bolivia +591'],['51','Perú +51'],['54','Argentina +54'],['55','Brasil +55'],['56','Chile +56'],['57','Colombia +57'],['52','México +52'],['34','España +34'],['1','EE. UU. / Canadá +1'],['other','Otro (número con +)']].map(([v,l])=>opt(v,l,'591')).join(''))}${field('phone','WhatsApp del cliente',client.phone||'','tel')}${field('username','Usuario / correo',a.username||'')}<label>Contraseña ${a.hasPassword?'(deja vacío para conservarla)':''}<input name="password" type="password" maxlength="500" autocomplete="new-password">${button('form-eye','👁 Mostrar','','data-field="password" aria-label="Mostrar contraseña escrita"')}</label>${field('accountType','Tipo / perfil asignado',a.accountType==='Por completar'?'':a.accountType||'','text',true)}<label>PIN ${a.hasPin?'(deja vacío para conservarlo)':'(si corresponde)'}<input name="pin" type="password" maxlength="40" autocomplete="new-password">${button('form-eye','👁 Mostrar','','data-field="pin" aria-label="Mostrar PIN escrito"')}</label>${a.hasPassword?'<label><input type="checkbox" name="clearPassword"> Eliminar contraseña guardada</label>':''}${a.hasPin?'<label><input type="checkbox" name="clearPin"> Eliminar PIN guardado</label>':''}${field('purchasedAt','Fecha de compra',a.purchasedAt||today(),'date',true)}${field('expiresAt','Fecha de vencimiento',a.expiresAt||'','date')}${renewableField(a.renewability)}${a.comboCostBasis==='total_bob'?'<p class="help full">Costo incluido en el total del combo; no hay importe asignado a esta cuenta.</p>':amount('cost','Costo de compra',a.cost||'0',false)+select('currency','Moneda del costo',['USDT','BOB',...(a.currency==='CREDIT'?['CREDIT']:[])].map(c=>opt(c,currency(c),a.currency||'USDT')).join(''))+amount('rate','Tasa de compra: Bs por USDT',a.rate||state.settings.rate)}<p class="help full">${a.saleId?'Vinculada a la venta '+esc(a.code)+'. Cambiar esta ficha no modifica los importes de la venta.':'Esta ficha es un registro operativo. Para cobrar y descontar saldos usa Registrar venta.'} Las credenciales se guardan cifradas y no se incluyen en consultas a Gemini.</p>${submit('Guardar cuenta')}</form>`);
+ const a=account(id)||{},client=a.client||{},personal=a.personal===true||(!a.id&&onPersonalAccounts());
+ if(personal&&isSeller())return;
+ openModal(a.id?(personal?'Editar cuenta personal':'Editar datos de cuenta'):(personal?'Añadir cuenta personal':'Añadir cuenta'),`<form id="account-form" data-id="${esc(a.id||'')}" data-personal="${personal}" class="form">${field('product','Nombre del producto',a.product||'','text',true)}${accountProviderFields(a)}${personal?'':select('accountClient','Cliente guardado',opt('','Escribir cliente','')+(state.clients||[]).map(c=>opt(c.id,c.name,'')).join(''))}${field('clientName',personal?'Nombre del beneficiario':'Nombre del cliente',client.name||'','text',personal)}${select('country','Código de país',[['591','Bolivia +591'],['51','Perú +51'],['54','Argentina +54'],['55','Brasil +55'],['56','Chile +56'],['57','Colombia +57'],['52','México +52'],['34','España +34'],['1','EE. UU. / Canadá +1'],['other','Otro (número con +)']].map(([v,l])=>opt(v,l,'591')).join(''))}${field('phone',personal?'WhatsApp del beneficiario (opcional)':'WhatsApp del cliente',client.phone||'','tel')}${field('username','Usuario / correo',a.username||'')}<label>Contraseña ${a.hasPassword?'(deja vacío para conservarla)':''}<input name="password" type="password" maxlength="500" autocomplete="new-password">${button('form-eye','👁 Mostrar','','data-field="password" aria-label="Mostrar contraseña escrita"')}</label>${field('accountType','Tipo / perfil asignado',a.accountType==='Por completar'?'':a.accountType||'','text',true)}<label>PIN ${a.hasPin?'(deja vacío para conservarlo)':'(si corresponde)'}<input name="pin" type="password" maxlength="40" autocomplete="new-password">${button('form-eye','👁 Mostrar','','data-field="pin" aria-label="Mostrar PIN escrito"')}</label>${a.hasPassword?'<label><input type="checkbox" name="clearPassword"> Eliminar contraseña guardada</label>':''}${a.hasPin?'<label><input type="checkbox" name="clearPin"> Eliminar PIN guardado</label>':''}${field('purchasedAt','Fecha de compra',a.purchasedAt||today(),'date',true)}${field('expiresAt','Fecha de vencimiento',a.expiresAt||'','date')}${renewableField(a.renewability)}${a.comboCostBasis==='total_bob'?'<p class="help full">Costo incluido en el total del combo; no hay importe asignado a esta cuenta.</p>':amount('cost','Costo de compra',a.cost||'0',false)+select('currency','Moneda del costo',['USDT','BOB',...(a.currency==='CREDIT'?['CREDIT']:[])].map(c=>opt(c,currency(c),a.currency||(personal?'BOB':'USDT'))).join(''))+amount('rate','Tasa de compra: Bs por USDT',a.rate||state.settings.rate)}${personal?`<label class="full">Nota (uso personal, regalo…)<textarea name="notes" maxlength="1000">${esc(a.notes||'')}</textarea></label>`:''}<p class="help full">${personal?'Cuenta personal: el costo es informativo y esta ficha no registra ventas ni descuenta saldo.':a.saleId?'Vinculada a la venta '+esc(a.code)+'. Cambiar esta ficha no modifica los importes de la venta.':'Esta ficha es un registro operativo. Para cobrar y descontar saldos usa Registrar venta.'} Las credenciales se guardan cifradas y no se incluyen en consultas a Gemini.</p>${submit('Guardar cuenta')}</form>`);
 }
 async function revealAccount(id){
  const el=document.getElementById('secret-'+id),b=document.querySelector('[data-action="account-eye"][data-id="'+id+'"]');if(!el)return;

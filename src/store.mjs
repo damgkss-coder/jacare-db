@@ -16,7 +16,7 @@ export function resetCapitalState(s){
 // Proyección explícita: el selector no lee secretos, usuario de acceso ni información de clientes.
 const resellerAccountProjection=`SELECT a.* FROM workspace AS w CROSS JOIN LATERAL jsonb_to_recordset(
   CASE jsonb_typeof(w.data->'accounts') WHEN 'array' THEN w.data->'accounts' ELSE '[]'::jsonb END) AS
-  a(id text,product text,code text,"accountType" text,"ownerId" text,archived boolean,cancelled boolean,
+  a(id text,product text,code text,"accountType" text,"ownerId" text,personal boolean,archived boolean,cancelled boolean,
     "expiresAt" text,"costBOB" text,cost text,currency text,rate text,"providerId" text,"providerName" text) WHERE w.id=1`;
 const budgetColumns='id,category,amount_cents::text AS "amountCents",spent_on::text AS date,purpose,created_at AS "createdAt"';
 const takesSalary=command=>command.type==='salary';
