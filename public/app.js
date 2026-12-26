@@ -604,7 +604,7 @@ function supplierRechargeHistory(){
     <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Distribuidor</th><th>Recibido neto</th><th>Pagado con comisión</th><th>Costo por USDT</th></tr></thead>
     <tbody>${rows.map(({o,w,dest,src,rate})=>`<tr><td>${date(o.date)}</td><td>${esc(w.name)}</td><td>${money(dest.delta)} ${currency(dest.currency)}</td><td>${money(-Number(src.delta))} ${currency(src.currency)}</td><td>${rate==null?'—':money(rate)+' Bs/USDT'}</td></tr>`).join('')}</tbody></table></div></details>`;
 }
-function capitalView(){return head('Tu dinero, en un solo lugar.','Escribe el saldo actual de cada cuenta. Los cambios no cuentan como ganancias.',button('loan_receive','＋ Registrar préstamo')+button('new-wallet','＋ Añadir método'))+`<div class="actions gap">${button('buy-usdt','Comprar USDT')}${button('transfer','Transferir entre cuentas')}${button('deposit','Añadir capital')}${button('withdrawal','Retirar capital')}${button('loan_draw','Prestar capital')}${button('loan_repay','Devolver capital')}</div><div class="three gap">${activeWallets().filter(w=>!isDirectProviderWallet(w)||Number(w.balance)>0).map(w=>`<section class="card"><div class="card-label">${esc(w.name)}</div><div class="value">${money(w.balance)}</div><small>${w.currency==='CREDIT'?'Saldo antiguo · pendiente de actualizar':currency(w.currency)}</small><p class="help">${w.currency==='CREDIT'?'Introduce el dinero que tienes ahora para actualizar esta cuenta.':(w.providerId?(isDirectProviderWallet(w)?'Saldo anterior · pago directo, sin nuevas recargas':'Dinero en distribuidor'):'Banco / billetera')}</p><div class="actions">${w.id==='loan-petty'?button('loan_receive','Cargar préstamo')+button('loan_draw','Prestar capital'):(canRechargeWallet(w)?button('recharge-provider','Recargar',w.id,'class="primary"'):'')+button('set-balance','Establecer saldo',w.id)+button('archive-wallet','Archivar',w.id)}</div></section>`).join('')}</div> ${supplierRechargeHistory()}${capitalLoans()}<section class="panel gap"><h2>Historial de capital</h2><p class="help">Establecer saldo reemplaza el importe actual. Para mover dinero entre tus cuentas usa Transferir: así no lo cuentas dos veces.</p><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Movimiento</th><th>Detalle</th><th></th></tr></thead><tbody>${state.operations.filter(o=>o.type!=='sale').slice(0,150).map(o=>`<tr><td>${date(o.date)}</td><td>${esc({set_balance:'Saldo establecido',deposit:'Aporte',withdrawal:'Retiro',transfer:'Transferencia',reversal:'Anulación',loan_receive:'Préstamo recibido',loan_repay:'Devolución de préstamo',loan_draw:'Préstamo al negocio',loan_refill:'Reposición a caja chica',inventory_purchase:'Compra de cuenta completa',supplier_payment:'Pago a distribuidor · venta de revendedor',salary:'Retiro personal',budget_expense:'Gasto de presupuesto'}[o.type])}</td><td>${o.entries.map(e=>esc(wallet(e.walletId)?.name)+': '+esc(e.delta)+' '+currency(e.currency)).join('<br>')}<small>${esc(o.note||o.commissionNote||'')}</small></td><td>${!['reversal','set_balance','loan_receive','loan_repay','loan_draw','loan_refill','salary','supplier_payment'].includes(o.type)&&!isReversed(o.id)?button('reverse','Anular',o.id):''}</td></tr>`).join('')}</tbody></table></div></section>`;}
+function capitalView(){return head('Tu dinero, en un solo lugar.','Escribe el saldo actual de cada cuenta. Los cambios no cuentan como ganancias.',button('loan_receive','＋ Registrar préstamo')+button('new-wallet','＋ Añadir método'))+`<div class="actions gap">${button('buy-usdt','Comprar USDT')}${button('transfer','Transferir entre cuentas')}${button('deposit','Añadir capital')}${button('withdrawal','Retirar capital')}${button('loan_draw','Prestar capital')}${button('loan_repay','Devolver capital')}</div><div class="three gap">${activeWallets().filter(w=>!isDirectProviderWallet(w)||Number(w.balance)>0).map(w=>`<section class="card"><div class="card-label">${esc(w.name)}</div><div class="value">${money(w.balance)}</div><small>${w.currency==='CREDIT'?'Saldo antiguo · pendiente de actualizar':currency(w.currency)}</small><p class="help">${w.currency==='CREDIT'?'Introduce el dinero que tienes ahora para actualizar esta cuenta.':(w.providerId?(isDirectProviderWallet(w)?'Saldo anterior · pago directo, sin nuevas recargas':'Dinero en distribuidor'):'Banco / billetera')}</p><div class="actions">${w.id==='loan-petty'?button('loan_receive','Cargar préstamo')+button('loan_draw','Prestar capital'):(canRechargeWallet(w)?button('recharge-provider','Recargar',w.id,'class="primary"'):'')+button('set-balance','Establecer saldo',w.id)+button('archive-wallet','Archivar',w.id)}</div></section>`).join('')}</div> ${supplierRechargeHistory()}${capitalLoans()}<section class="panel gap"><h2>Historial de capital</h2><p class="help">Establecer saldo reemplaza el importe actual. Para mover dinero entre tus cuentas usa Transferir: así no lo cuentas dos veces.</p><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Movimiento</th><th>Detalle</th><th></th></tr></thead><tbody>${state.operations.filter(o=>o.type!=='sale').slice(0,150).map(o=>`<tr><td>${date(o.date)}</td><td>${esc({set_balance:'Saldo establecido',deposit:'Aporte',withdrawal:'Retiro',transfer:'Transferencia',reversal:'Anulación',loan_receive:'Préstamo recibido',loan_repay:'Devolución de préstamo',loan_draw:'Préstamo al negocio',loan_refill:'Reposición a caja chica',inventory_purchase:'Compra de cuenta completa',supplier_payment:'Pago a distribuidor · venta de revendedor',salary:'Retiro personal',budget_expense:o.budgetAlreadyIncluded===true?'Gasto de presupuesto · sin mover Capital':'Gasto de presupuesto'}[o.type])}</td><td>${o.budgetAlreadyIncluded===true?'Solo presupuesto: '+money(o.budgetAmountBOB)+' Bs'+(o.budgetPaymentSource?' · '+esc(o.budgetPaymentSource):''):o.entries.map(e=>esc(wallet(e.walletId)?.name)+': '+esc(e.delta)+' '+currency(e.currency)).join('<br>')}<small>${esc(o.note||o.commissionNote||'')}</small></td><td>${!['reversal','set_balance','loan_receive','loan_repay','loan_draw','loan_refill','salary','supplier_payment'].includes(o.type)&&!isReversed(o.id)?button('reverse','Anular',o.id):''}</td></tr>`).join('')}</tbody></table></div></section>`;}
 function observationsHTML(){
  const rows=activeProviders().filter(p=>!providerFilter||p.id===providerFilter).flatMap(p=>(p.scan?.candidates||[]).map((c,index)=>({...c,provider:p,index}))).filter(c=>(c.product+' '+c.variant+' '+c.provider.name).toLowerCase().includes(search.toLowerCase()));
  if(!rows.length)return '';
@@ -1261,11 +1261,13 @@ document.addEventListener('submit',async e=>{
     else if(f.id==='finance-form')await saveOperation({...b,type:f.dataset.type==='loan_repay'&&b.returnTo==='pool'?'loan_refill':f.dataset.type,loanId:b.loanId,alreadyIncluded:f.dataset.type==='loan_receive'?b.receiptMode==='existing':b.alreadyIncluded==='on',toPetty:f.dataset.type==='loan_receive'&&b.receiptMode==='pool',rate:state.settings.rate});
     else if(f.id==='finance-budget-form'){
       if(isSeller())return;
-      const payWallet=b.budgetWallet?wallet(b.budgetWallet):null;
-      if(!eligibleBudgetWallet(payWallet))throw Error('Selecciona de qué cuenta salió el dinero.');
+      const included=b.budgetMode==='already_paid',payWallet=b.budgetWallet?wallet(b.budgetWallet):null;
+      if(included&&b.includedConfirmed!=='on')throw Error('Confirma que el pago ya está reflejado en Capital.');
+      if(!included&&!eligibleBudgetWallet(payWallet))throw Error('Selecciona de qué cuenta salió el dinero.');
       const amountBs=b.amountBs.trim().replace(',','.');
       const payload={category:f.dataset.category,amountBs,date:b.date,purpose:b.purpose.trim(),
-        walletId:payWallet.id,walletCurrency:payWallet.currency,walletAmount:payWallet.currency==='BOB'?amountBs:b.walletAmount,
+        ...(included?{mode:'already_paid',includedConfirmed:true,paymentSource:(b.paymentSource||'').trim()}:
+          {walletId:payWallet.id,walletCurrency:payWallet.currency,walletAmount:payWallet.currency==='BOB'?amountBs:b.walletAmount}),
       };
       const storageKey='jacare.pending-finance-budget.'+state.me.id;
       const pending=JSON.stringify(payload);let id=f.dataset.id;
@@ -1279,7 +1281,7 @@ document.addEventListener('submit',async e=>{
       await api('finance-budget',{id,...payload});
       try{const current=JSON.parse(sessionStorage.getItem(storageKey)||'null');if(current?.id===id)sessionStorage.removeItem(storageKey);}catch{}
       if(!state)return;
-      modal.close();await reload();toast('Movimiento guardado y descontado de '+payWallet.name+'.');
+      modal.close();await reload();toast(included?'Gasto guardado solo en el presupuesto. Los saldos no cambiaron.':'Movimiento guardado y descontado de '+payWallet.name+'.');
     }
     else if(f.id==='money-form')await saveOperation({type:f.dataset.type,...(f.dataset.intent?{intent:f.dataset.intent}:{}),...b});
     else if(f.id==='provider-form')await saveConfig('provider',{...b,id:f.dataset.id,loginRequired:b.loginRequired==='true',commissionKnown:b.commissionKnown==='true'});
@@ -1960,7 +1962,7 @@ let financeBudget=null,financeBudgetBusy=false,financeBudgetError='',financeBudg
 const openBudgetHistory=new Set();
 const resetFinanceBudget=()=>{financeBudget=null;financeBudgetBusy=false;financeBudgetError='';financeBudgetEpoch++;};
 function financeBudgetPanel(){
-  return '<section class="panel"><h2>Presupuesto disponible por rubro</h2><p class="help">Cada rubro muestra lo asignado menos lo gastado. El plan es acumulado y no es dinero en Capital. Las notas antiguas reducen el plan, pero no descuentan una cuenta. Registrar gastos no cambia los cobros de las ventas.</p><p id="finance-budget-status" class="help" role="status"></p><div id="finance-budget-content"></div></section>';
+  return '<section class="panel"><h2>Presupuesto disponible por rubro</h2><p class="help">Cada rubro muestra lo asignado menos lo gastado. El plan es acumulado y no es dinero en Capital. Los gastos ya incluidos en Capital y las notas antiguas reducen el plan sin descontar otra cuenta. Registrar gastos no cambia los cobros de las ventas.</p><p id="finance-budget-status" class="help" role="status"></p><div id="finance-budget-content"></div></section>';
 }
 function budgetCents(value){
  const m=/^(-?)(\d+)(?:\.(\d+))?$/.exec(String(value??''));
@@ -1993,7 +1995,7 @@ function budgetHistoryTable(b,records){
    <thead><tr><th>Fecha</th><th>Venta o gasto</th><th>Movimiento del rubro</th></tr></thead><tbody>${entries.map(row=>{
     const name=row.kind==='expense'?esc(row.purpose):esc(row.product)+(row.variant?' · '+esc(row.variant):'');
     const extras=row.kind==='sale'?`<small>${row.source==='reseller'?'Venta de revendedor · ':''}Venta ${money(row.grossBs)} Bs · Costo ${money(row.costBs)} Bs${row.estimated?' (estimado)':''} · Ganancia ${budgetSigned(row.profitBs)}</small>`:
-      row.kind==='expense'?`<small>${row.source==='linked'?esc(row.walletName)+' · '+esc(String(Number(row.walletAmount)))+' '+currency(row.walletCurrency):row.source==='cash'?'Retiro desde billetera':'Nota histórica · no descontó saldo'}${row.reversed?' · Anulado':row.countsTowardBudget===false?' · Período anterior':''}</small>`:'';
+      row.kind==='expense'?`<small>${row.source==='linked'?esc(row.walletName)+' · '+esc(String(Number(row.walletAmount)))+' '+currency(row.walletCurrency):row.source==='cash'?'Retiro desde billetera':row.source==='included'?'Gasto ya pagado · no descontó saldo'+(row.paymentSource?' · '+esc(row.paymentSource):''):'Nota histórica · no descontó saldo'}${row.reversed?' · Anulado':row.countsTowardBudget===false?' · Período anterior':''}</small>`:'';
     return `<tr><td>${row.date?date(row.date):'—'}</td><td>${name}${extras}</td><td class="${row.change<0?'negative':''}">${row.kind==='expense'&&row.countsTowardBudget===false?`— <small>${money(row.amountBs)} Bs registrados</small>`:budgetSigned(row.change)}</td></tr>`;
    }).join('')}</tbody></table></div>`:financeBudget?.history?empty('Todavía no hay movimientos en este rubro.'):'');
 }
@@ -2045,14 +2047,21 @@ async function loadFinanceBudget(){
 }
 const eligibleBudgetWallet=w=>!!w&&!w.archived&&!w.providerId&&w.id!=='loan-petty'&&['BOB','USDT'].includes(w.currency);
 function budgetPreview(f){
-  const w=wallet(f.querySelector('[name=budgetWallet]')?.value),isUSDT=w?.currency==='USDT',ref=f.querySelector('[name=amountBs]');
+  const included=f.querySelector('[name=budgetMode]')?.value==='already_paid',walletSelect=f.querySelector('[name=budgetWallet]');
+  const w=included?null:wallet(walletSelect?.value),isUSDT=w?.currency==='USDT',ref=f.querySelector('[name=amountBs]');
   const amount=f.querySelector('[name=walletAmount]'),box=f.querySelector('[data-budget-preview]');
+  if(walletSelect){walletSelect.disabled=included;walletSelect.required=!included;walletSelect.parentElement.hidden=included;}
+  for(const k of ['paymentSource','includedConfirmed']){
+    const control=f.querySelector('[name='+k+']');
+    if(control){control.disabled=!included;control.required=included&&k==='includedConfirmed';control.parentElement.hidden=!included;}
+  }
   if(amount){amount.disabled=!isUSDT;amount.required=isUSDT;amount.parentElement.hidden=!isUSDT;}
-  if(isUSDT){const a=Number(amount.value),r=Number(ref.value.trim().replace(',','.'));box.textContent=a>0&&r>0?'Salida: '+String(a)+' USDT de '+w.name+' · '+money(r)+' Bs al presupuesto · '+(r/a).toLocaleString('es-BO',{maximumFractionDigits:6})+' Bs/USDT.':'Ingresa los USDT que salieron y su equivalente en bolivianos.';}
+  if(included)box.textContent='Solo se resta del presupuesto del rubro. No se descuenta Banca Móvil, Binance ni el distribuidor.';
+  else if(isUSDT){const a=Number(amount.value),r=Number(ref.value.trim().replace(',','.'));box.textContent=a>0&&r>0?'Salida: '+String(a)+' USDT de '+w.name+' · '+money(r)+' Bs al presupuesto · '+(r/a).toLocaleString('es-BO',{maximumFractionDigits:6})+' Bs/USDT.':'Ingresa los USDT que salieron y su equivalente en bolivianos.';}
   else if(w)box.textContent='El importe en Bs se descuenta de '+w.name+' y del rubro.';
   else box.textContent='Selecciona de qué cuenta salió el dinero. No se guardará sin una cuenta de salida.';
   const planned=budgetCents(financeBudget?.budget?.[f.dataset.category]?.availableBs),expense=budgetCents(String(ref.value??'').trim().replace(',','.'));
-  if(w&&planned!==null&&expense!==null&&expense>0n){
+  if((included||w)&&planned!==null&&expense!==null&&expense>0n){
     const after=planned-expense;
     box.textContent+=' Presupuesto después del gasto: '+budgetMoney(Number(after)/100)+'.'+(after<0n?' El rubro quedaría en negativo.':'');
   }
@@ -2064,12 +2073,15 @@ function budgetForm(category){
     <option value="" selected disabled>Selecciona la cuenta</option>${walletOptions('',eligibleBudgetWallet)}
     </select></label>`+amount('walletAmount','USDT que salieron','',false);
   openModal(b.action+' · '+b.title,`<form id="finance-budget-form" class="form" data-id="${crypto.randomUUID()}" data-category="${esc(b.id)}">
+    ${select('budgetMode','Cómo registrar el gasto',opt('wallet','Descontar también de una billetera','wallet')+opt('already_paid','Gasto ya pagado / incluido en saldo','wallet'))}
     ${walletSelector}
+    ${field('paymentSource','Origen del pago (informativo, opcional)')}
+    <label class="full" hidden><input type="checkbox" name="includedConfirmed"> Confirmo que el pago ya salió del saldo actual y aún no está registrado en este rubro. No descontar otra vez de Capital.</label>
     ${resellerAmount('amountBs','Importe / equivalente en bolivianos',true)}
     ${field('date','Fecha',today(),'date',true)}
     <label class="full">Motivo<textarea name="purpose" maxlength="200" required></textarea></label>
     <p class="help full" data-budget-preview aria-live="polite"></p>
-    <p class="help full">${b.id==='salary'?'Registra un gasto ya realizado. Se descuenta una sola vez de Capital y del presupuesto de sueldo, aunque el sueldo confirmado sea menor. No repitas un gasto ya anotado. La billetera debe tener saldo suficiente.':'Usa una cuenta de salida solo si el pago todavía no está anotado en Capital. Si el dinero pasó a un saldo de distribuidor para usarlo después, registra una recarga en Capital, no un gasto.'}</p>
+    <p class="help full">${b.id==='salary'?'Si el pago aún no figura en Capital, descuenta una sola vez de la billetera y del presupuesto de sueldo, aunque el sueldo confirmado sea menor. Si ya conciliaste el saldo, elige Gasto ya pagado. No repitas un gasto ya anotado.':'Usa una cuenta de salida solo si el pago todavía no está anotado en Capital; si ya conciliaste el saldo elige Gasto ya pagado. Si el dinero pasó a un saldo de distribuidor para usarlo después, registra una recarga en Capital, no un gasto.'}</p>
     ${submit('Guardar movimiento')}</form>`);
   budgetPreview($('#finance-budget-form'));
 }

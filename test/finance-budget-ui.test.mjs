@@ -144,7 +144,7 @@ test('Reinversión muestra salida de Binance y referencia en Bs sin escoger una 
     assert.equal(selector.value,'');
     assert.ok(selector.hasAttribute('required'));
     assert.ok(selector.querySelector('[value=""]').hasAttribute('disabled'));
-    assert.equal(selector.querySelectorAll('option').length,3,'No queda el modo de solo presupuesto');
+    assert.equal(selector.querySelectorAll('option').length,3,'La lista de billeteras no incluye proveedores');
     for(const id of ['bank','binance'])assert.ok(selector.querySelector('[value='+id+']'));
   }
 });
@@ -190,4 +190,25 @@ test('En Asesoría Binance queda inmediatamente junto a Actualizar y no sustituy
   const commercial=document.querySelector('.top-actions .commercial-rate');
   assert.match(commercial.textContent,/13,00 Bs/);
   assert.equal(commercial.querySelector('[data-market-rate]'),null);
+});
+
+
+test('Gasto ya pagado: confirmación explícita, origen informativo y vista previa sin billetera',async()=>{
+ const {document,context}=await financeUi();
+ vm.runInContext("budgetForm('salary')",context);
+ const form=document.querySelector('#finance-budget-form');
+ const mode=form.querySelector('[name=budgetMode]'),wallet=form.querySelector('[name=budgetWallet]'),source=form.querySelector('[name=paymentSource]'),confirm=form.querySelector('[name=includedConfirmed]'),amount=form.querySelector('[name=walletAmount]'),ref=form.querySelector('[name=amountBs]');
+ assert.equal(mode.value,'wallet');
+ assert.equal(wallet.required,true);assert.equal(source.disabled,true);assert.equal(confirm.disabled,true);
+ mode.value='already_paid';ref.value='114';vm.runInContext('budgetPreview($("#finance-budget-form"))',context);
+ assert.equal(wallet.disabled,true);assert.equal(wallet.required,false);assert.equal(wallet.parentElement.hidden,true);
+ assert.equal(amount.disabled,true);assert.equal(source.disabled,false);
+ assert.equal(confirm.required,true);assert.equal(confirm.disabled,false);assert.match(confirm.parentElement.textContent,/No descontar otra vez/);
+ assert.match(form.querySelector('[data-budget-preview]').textContent,/No se descuenta Banca Móvil, Binance ni el distribuidor.*23,71 Bs/s);
+ mode.value='wallet';vm.runInContext('budgetPreview($("#finance-budget-form"))',context);
+ assert.equal(wallet.disabled,false);assert.equal(wallet.required,true);assert.equal(confirm.disabled,true);
+ vm.runInContext('modal.close();financeBudget.withdrawals.push({id:"included",category:"salary",amountBs:28.6,date:"2026-12-25",purpose:"Gasto personal de prueba",source:"included",paymentSource:"Proveedor <ficticio>"});render();',context);
+ document.querySelector('#budget-history-button-salary').click();
+ assert.match(document.querySelector('#budget-history-salary').textContent,/Gasto personal de prueba.*Gasto ya pagado · no descontó saldo · Proveedor <ficticio>.*−28,60 Bs/s);
+ assert.equal(document.querySelector('#budget-history-salary ficticio'),null);
 });

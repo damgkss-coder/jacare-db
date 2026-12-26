@@ -51,7 +51,10 @@ export function financialReport(state,operations,manualSalary=0n,{budgetHistory=
   if(o.loanSettlementBOB!=null&&afterBaseline(o)){const loan=(state.loans||[]).find(l=>l.id===o.loanId);if(!baseline||loan?.date&&Date.parse(loan.date)>baseline){const delta=signed(o.loanSettlementBOB);settlement+=delta;eligible+=delta;trace(o,delta,{date:eventDay(o.date),kind:'adjustment',product:'Ajuste de préstamo'});}}
   if(afterBaseline(o)&&!reversed.has(o.id)){
     if(o.type==='salary')withdrawn+=units(o.salaryBOB);
-    else if(o.type==='budget_expense'&&o.budgetCategory==='salary')withdrawn+=units(o.budgetAmountBOB);
+    else if(o.type==='budget_expense'&&o.budgetCategory==='salary'){
+      if(o.budgetAlreadyIncluded===true)manualSalary+=units(o.budgetAmountBOB);
+      else withdrawn+=units(o.budgetAmountBOB);
+    }
   }
   if(afterBaseline(o)&&!o.historical&&(o.type==='transfer'||o.originalType==='transfer')){
    const delta=signed(o.profitUSDT)*units(o.rate)/1000000n;

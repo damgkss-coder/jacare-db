@@ -317,19 +317,29 @@ export function applyOperation(original, command, meta) {
     op.sent=decimal(sent);op.received=decimal(received);op.fee=decimal(fee);
     op.commissionNote=String(command.commissionNote||'').slice(0,500);
   } else if(command.type==='budget_expense'){
-    const w=wallet(state,command.walletId),amount=positive(command.walletAmount);
-    if(w.providerId||w.id==='loan-petty'||!['BOB','USDT'].includes(w.currency))throw Error('Selecciona una cuenta líquida del negocio, no un saldo de distribuidor ni caja chica.');
-    if(w.currency!==command.walletCurrency)throw Error('La moneda de la cuenta cambió. Actualiza el formulario.');
-    const budgetBOB=positive(command.budgetAmountBOB);
-    // Un gasto ya realizado se registra aunque supere el sueldo confirmado.
-    // El retiro de sueldo de caja (type=salary) conserva su validación prudente.
-    // El saldo real de la billetera sigue protegido por debit().
-    const basis=debit(w,amount,rate);
-    entry(w,-amount,-basis);
-    if(w.currency==='USDT')op.rate=decimal(divide(budgetBOB*SCALE,amount));
-    Object.assign(op,{note:text(command.note,'Motivo'),budgetCategory:command.budgetCategory,budgetDate:command.budgetDate,
-      budgetAmountBOB:decimal(budgetBOB),budgetWalletName:w.name,budgetWalletCurrency:w.currency,budgetWalletAmount:decimal(amount)});
-    // Reduce el fondo y registra una salida real. No altera otra vez la ganancia base de las ventas.
+    const budgetBOB=positive(command.budgetAmountBOB),note=text(command.note,'Motivo');
+    // An explicit, already-paid entry and its matching wallet entry cannot
+    // coexist. The idempotency fingerprint handles retrying the same form.
+    const undone=new Set(state.operations.filter(o=>o.reverses).map(o=>o.reverses));
+    if(state.operations.some(o=>o.type==='budget_expense'&&!undone.has(o.id)&&
+      (command.budgetAlreadyIncluded===true||o.budgetAlreadyIncluded===true)&&o.budgetCategory===command.budgetCategory&&
+      o.budgetDate===command.budgetDate&&o.budgetAmountBOB===decimal(budgetBOB)&&o.note===note))
+      throw Error('Ya existe un gasto de presupuesto con la misma fecha, rubro, importe y motivo.');
+    Object.assign(op,{note,budgetCategory:command.budgetCategory,budgetDate:command.budgetDate,budgetAmountBOB:decimal(budgetBOB)});
+    if(command.budgetAlreadyIncluded===true){
+      // Payment was reconciled before. This record affects only the virtual
+      // budget, is included in backups and can be reversed with no entries.
+      if(['walletId','walletCurrency','walletAmount'].some(k=>Object.hasOwn(command,k)))throw Error('El gasto ya pagado no puede mover una cuenta de salida.');
+      op.budgetAlreadyIncluded=true;op.budgetPaymentSource=String(command.budgetPaymentSource||'');
+    }else{
+      const w=wallet(state,command.walletId),amount=positive(command.walletAmount);
+      if(w.providerId||w.id==='loan-petty'||!['BOB','USDT'].includes(w.currency))throw Error('Selecciona una cuenta líquida del negocio, no un saldo de distribuidor ni caja chica.');
+      if(w.currency!==command.walletCurrency)throw Error('La moneda de la cuenta cambió. Actualiza el formulario.');
+      // A real budget withdrawal is debited only once, even above confirmed salary.
+      const basis=debit(w,amount,rate);entry(w,-amount,-basis);
+      if(w.currency==='USDT')op.rate=decimal(divide(budgetBOB*SCALE,amount));
+      Object.assign(op,{budgetWalletName:w.name,budgetWalletCurrency:w.currency,budgetWalletAmount:decimal(amount)});
+    }
   } else if (['deposit', 'withdrawal'].includes(command.type)) {
     const w = wallet(state, command.walletId), amount = positive(command.amount);
     if(w.id==='loan-petty')throw Error('Usa Registrar préstamo, Prestar capital o Devolver capital para la caja chica.');
