@@ -1,6 +1,6 @@
 import {RESELLER_RECONCILE_PATH,RESELLER_RECONCILE_KEY,resellerReconciliationApi} from './reseller-reconciliation.mjs';
 import {checkOfferUrl,linkView} from './offer-links.mjs';
-import {saveAccount,publicAccount,unseal} from './accounts.mjs';
+import {saveAccount,savePersonalAccounts,toggleAccountArchive,publicAccount,unseal} from './accounts.mjs';
 import {syncSaleAccounts} from './account-model.mjs';
 import {createQuoteService} from './binance.mjs';
 import {generate,modelName} from './gemini.mjs';
@@ -433,8 +433,13 @@ export function makeServer(store,config){
           return {ok:true,count:syncSaleAccounts(s,ops)};
         }));
       }
+      if(p==='/api/accounts/personal/bulk'&&mutation){
+        if(!admin)return forbid();
+        const b=await body();if(!Number.isInteger(b.revision))throw Error('Actualiza antes de guardar.');
+        return send(200,await store.change('accounts:personal-bulk',b.revision,s=>savePersonalAccounts(s,b.rows,config.secret,me),me));
+      }
       if(p==='/api/accounts/save'&&mutation){
-        const b=await body();if(admin&&!Number.isInteger(b.revision))throw Error('Actualiza antes de guardar.');
+        const b=await body();if(!admin&&b.data?.personal===true)return forbid();if(admin&&!Number.isInteger(b.revision))throw Error('Actualiza antes de guardar.');
         // El vendedor solo toca sus fichas y el cambio se aplica sobre los datos actuales: no necesita la revisión.
         return send(200,await store.change('accounts:save',admin?b.revision:null,s=>{
           if(!admin&&b.data?.id&&!canSeeAccount(me,s.accounts?.find(a=>a.id===b.data.id)))throw Error('Cuenta no disponible.');
@@ -443,7 +448,7 @@ export function makeServer(store,config){
       }
       if(p==='/api/accounts/archive'&&mutation){
         const b=await body();if(!Number.isInteger(b.revision))throw Error('Actualiza antes de guardar.');
-        return send(200,await store.change('accounts:archive',b.revision,s=>{const a=s.accounts?.find(a=>a.id===b.id);if(!a)throw Error('Cuenta no encontrada.');a.archived=!a.archived;}));
+        return send(200,await store.change('accounts:archive',b.revision,s=>toggleAccountArchive(s,b.id)));
       }
       if(p==='/api/accounts/secret'&&mutation){
         const b=await body(),s=await store.read(admin?null:me.id),a=s.accounts?.find(a=>a.id===b.id&&!a.archived&&!a.cancelled);

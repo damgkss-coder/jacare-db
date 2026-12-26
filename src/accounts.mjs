@@ -30,14 +30,34 @@ function accountSupplier(state,previous,input){
  // remain editable when the supplier is already archived or missing.
  return {providerId:id,providerName:match?text(match.name,150):previous.providerName||''};
 }
+const accountKey=(value)=>String(value??'').normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');
+const duplicatePersonalAccount=(state,values,id)=>!!values.username&&!!values.accountType&&state.accounts.some(other=>
+  other.id!==id&&other.personal===true&&!other.archived&&accountKey(other.product)===accountKey(values.product)&&
+  accountKey(other.username)===accountKey(values.username)&&accountKey(other.accountType)===accountKey(values.accountType));
+export function toggleAccountArchive(state,id){
+ const a=state.accounts?.find(a=>a.id===id);
+ if(!a)throw Error('Cuenta no encontrada.');
+ if(a.personal===true&&a.archived&&duplicatePersonalAccount(state,a,a.id))throw Error('Ya existe una cuenta personal activa con ese servicio, correo y perfil. Edita la ficha existente.');
+ a.archived=!a.archived;
+}
 export function saveAccount(state,b,secret,actor=null){
  state.accounts??=[];
  let a=b.id?state.accounts.find(a=>a.id===b.id):null;
  if(b.id&&!a)throw Error('Cuenta no encontrada.');
+ if((b.personal===true||a?.personal===true)&&actor?.role!=='admin')throw Error('Cuenta no disponible.');
+ if(a&&b.personal===true&&a.personal!==true)throw Error('No se puede convertir una cuenta comercial en personal.');
+ const personal=a?.personal===true||b.personal===true;
+
  if(!a){if(state.accounts.length>=10000)throw Error('Límite de cuentas alcanzado.');a={id:randomUUID(),code:'P-'+randomBytes(4).toString('hex').toUpperCase(),saleId:'',createdAt:new Date().toISOString(),archived:false,...(actor?.id&&actor.id!=='admin'?{ownerId:actor.id}:{})};}
+ if(personal&&(a.saleId||a.inventoryId||a.ownerId&&a.ownerId!=='admin'))throw Error('La ficha personal no puede estar vinculada a una venta, inventario o revendedor.');
  if(a.cancelled)throw Error('La venta vinculada fue anulada. Crea otra cuenta si corresponde.');
  const product=text(b.product),username=text(b.username||''),name=text(b.clientName||''),phone=text(b.phone||'',20);
  if(!product)throw Error('Indica el producto.');
+ const accountType=text(b.accountType||'Individual',150);
+ const notes=personal?text(b.notes??a.notes??'',1000):'';
+ if(personal&&!name)throw Error('Indica quién usa la cuenta.');
+ if(personal&&duplicatePersonalAccount(state,{product,username,accountType},a.id))throw Error('Ya existe una cuenta personal activa con ese servicio, correo y perfil. Edita la ficha existente.');
+
  if(phone&&!/^\+[1-9]\d{6,14}$/.test(phone))throw Error('Escribe WhatsApp con código de país.');
  if(!date(b.purchasedAt)||(b.expiresAt&&(!date(b.expiresAt)||b.expiresAt<b.purchasedAt)))throw Error('Las fechas de compra y vencimiento deben ser coherentes.');
  const renewability=normalizeRenewability(b.renewability??a.renewability);
@@ -54,10 +74,23 @@ export function saveAccount(state,b,secret,actor=null){
  const pin=b.clearPin===true?'':b.pin||old.pin;
  const keepValuation=!shared&&a.saleId&&a.costBOB!=null&&units(a.cost)===cost&&units(a.rate)===rate&&a.currency===b.currency;
  const costBOB=shared?null:keepValuation?a.costBOB:currency==='BOB'?decimal(cost):currency==='USDT'?decimal((cost*rate+500000n)/1000000n):a.costBOB;
- Object.assign(a,{product,username,client:{name,phone},purchasedAt:b.purchasedAt,expiresAt:b.expiresAt||'',renewability,cost:shared?null:decimal(cost),currency,rate:decimal(rate),costBOB,accountType:text(b.accountType||'Individual',150),updatedAt:new Date().toISOString(),hasPassword:!!password,hasPin:!!pin,...supplier});
+ Object.assign(a,{product,username,client:{name,phone},purchasedAt:b.purchasedAt,expiresAt:b.expiresAt||'',renewability,cost:shared?null:decimal(cost),currency,rate:decimal(rate),costBOB,accountType,...(personal?{personal:true,notes}:{}),updatedAt:new Date().toISOString(),hasPassword:!!password,hasPin:!!pin,...supplier});
  a.sealed=seal({password,pin},secret,a.id);
  if(!state.accounts.some(x=>x.id===a.id))state.accounts.push(a);
  return {ok:true,id:a.id};
+}
+export function savePersonalAccounts(state,rows,secret,actor){
+ if(actor?.role!=='admin')throw Error('Cuenta no disponible.');
+ if(!Array.isArray(rows)||rows.length<1||rows.length>50)throw Error('Registra entre 1 y 50 fichas por lote.');
+ // Store.change serializa y revierte el lote entero; las fichas no crean movimientos.
+ const working={...state,accounts:structuredClone(state.accounts||[])};
+ const ids=[];
+ for(const row of rows){
+  if(!row||typeof row!=='object'||Array.isArray(row)||row.id)throw Error('El lote solo admite fichas nuevas.');
+  ids.push(saveAccount(working,{...row,personal:true},secret,actor).id);
+ }
+ state.accounts=working.accounts;
+ return {ok:true,count:ids.length,ids};
 }
 export function validateAccounts(state){
  if(state.accounts===undefined)return;
@@ -66,6 +99,11 @@ export function validateAccounts(state){
  for(const a of state.accounts){
   if(typeof a.id!=='string'||ids.has(a.id)||!date(a.purchasedAt)||(a.expiresAt&&(!date(a.expiresAt)||a.expiresAt<a.purchasedAt))||!['BOB','USDT','CREDIT'].includes(a.currency))throw Error('Ficha de cuenta inválida.');
   normalizeRenewability(a.renewability);
+  if(a.personal!==undefined&&a.personal!==true)throw Error('Tipo de cuenta inválido.');
+  if(a.personal===true){
+   if(a.saleId||a.inventoryId||a.comboItem||a.ownerId&&a.ownerId!=='admin')throw Error('Ficha personal vinculada incorrectamente.');
+   text(a.notes??'',1000);
+  }
   ids.add(a.id);if(a.saleId){
    if(a.comboItem!==undefined&&(!Number.isInteger(a.comboItem)||a.comboItem<1||a.comboItem>10||!text(a.comboName,300)||!date(a.comboDate)))throw Error('Ficha de combo inválida.');
    const link=JSON.stringify([a.saleId,a.comboItem??null]);if(sales.has(link))throw Error('Venta vinculada duplicada.');sales.add(link);
