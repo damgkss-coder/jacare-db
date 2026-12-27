@@ -186,7 +186,7 @@ test('En Asesoría Binance queda inmediatamente junto a Actualizar y no sustituy
   const group=document.querySelector('.top-actions .refresh-group');
   const badge=group.querySelector('[data-market-rate="compact"]');
   assert.equal(badge.nextElementSibling.dataset.action,'refresh');
-  assert.match(badge.textContent,/Binance P2P: 11,90 Bs\/USDT/);
+  assert.match(badge.textContent,/P2P: 1 USDT = 11,90 Bs$/);
   const commercial=document.querySelector('.top-actions .commercial-rate');
   assert.match(commercial.textContent,/13,00 Bs/);
   assert.equal(commercial.querySelector('[data-market-rate]'),null);

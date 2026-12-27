@@ -50,3 +50,5 @@
 }
 @media(prefers-reduced-motion:reduce){#ai-progress span{animation:none}}
 @media print{#ai-panel,#ai-toggle{display:none!important}}
+
+.jack-avatar{width:28px;height:28px;display:inline-block;vertical-align:middle;border-radius:9px;flex:none} #ai-title .jack-avatar{width:32px;height:32px;margin-right:4px}
