@@ -124,7 +124,7 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   vm.runInContext(`state.me={id:'u1',name:'Ana',role:'seller'};summary={seller:true,mine:{sales:2,incomeUSDT:'10.000000',costUSDT:'7.000000',profitUSDT:'3.000000',profitBOB:'39.000000',lastSaleAt:null}};page='overview';render();`,context);
   assert.equal(document.querySelectorAll('nav button').length,6);assert.ok(!document.querySelector('nav').textContent.includes('Usuarios'));assert.ok(!document.querySelector('nav').textContent.includes('Capital'));
   assert.ok(document.querySelector('main').textContent.includes('Tus ventas'));assert.equal(document.querySelector('#ai-toggle').hidden,true);
-  assert.deepEqual([...document.querySelectorAll('nav button')].map(n=>n.textContent),['Mi resumen','Mis ventas','Mis cuentas','Asesoría financiera','Portal de servicios','Mis solicitudes de soporte']);
+  assert.deepEqual([...document.querySelectorAll('nav button')].map(n=>n.textContent),['Mi resumen','Mis ventas','Mis cuentas','Control financiero','Portal de servicios','Mis solicitudes de soporte']);
   assert.match(document.querySelector('.brand').textContent,/JACARE «Ana»/);
   vm.runInContext(`portalData={updatedAt:new Date().toISOString(),rows:[
     {product:'Netflix Perfil',type:'Perfil',price:null,status:'available',quantity:2},
@@ -298,7 +298,7 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   vm.runInContext('saleForm()',context);document.querySelector('[name="providerId"]').value='gudfy';vm.runInContext('saleProviderChanged()',context);assert.equal(document.querySelector('[name="product"]').required,true);assert.equal(document.querySelector('[name="offerId"]').required,undefined);
   vm.runInContext('financeForm("loan_repay",state.loans[0].id)',context);assert.equal(document.querySelector('[name="walletId"]').value,'bank');assert.equal(document.querySelector('[name="repaymentBOB"]').required,true);assert.equal(document.querySelector('[name="alreadyIncluded"]').disabled,true);
   document.querySelector('[name="walletId"]').value='binance';vm.runInContext('loanFormPreview()',context);assert.equal(document.querySelector('[name="repaymentBOB"]').disabled,true);
-  vm.runInContext('page="overview";render()',context);assert.match(document.querySelector('main').textContent,/Asesoría financiera · todas tus ventas/);
+  vm.runInContext('page="overview";render()',context);assert.match(document.querySelector('main').textContent,/Control financiero · todas tus ventas/);
   vm.runInContext("comboPlans=[];page='comboGenerator';render()",context);
   const nav=[...document.querySelectorAll('nav button')].map(b=>b.dataset.id);
   assert.equal(nav[nav.indexOf('capital')+1],'comboGenerator');

@@ -1,0 +1,141 @@
+/* Jacaré mobile appearance. Shared, reversible, presentation-only preferences. */
+.appearance-control{display:flex;align-items:center;gap:6px;white-space:nowrap;color:var(--muted);font-size:.73rem}
+.appearance-control select{width:auto;max-width:100%;margin:0;padding:8px 10px;font-size:inherit;min-height:40px}
+.login .appearance-control{justify-content:center;margin-top:8px}
+.mobile-menu-toggle{display:none}
+:root[data-appearance="light"]{
+ color-scheme:light;--bg:#f4f7f3;--card:#fff;--surface:#f0f5f0;--field:#f9fbf9;
+ --line:#dce6dd;--line-strong:#b9cabc;--text:#182922;--muted:#536b60;
+ --green:#117d4d;--purple:#7952ae;--danger:#ac3045;--warning:#915700;
+ --soft:#e3f4e8;--shadow:0 14px 36px #173e2110
+}
+:root[data-appearance="light"] body{background:var(--bg)}
+:root[data-appearance="light"] header,
+:root[data-appearance="light"] #app>header>.topbar,
+:root[data-appearance="light"] #app>header>nav{background:var(--card)}
+:root[data-appearance="light"] .card,
+:root[data-appearance="light"] .panel{background:var(--card);box-shadow:0 5px 16px #183e2108;border-color:var(--line)}
+:root[data-appearance="light"] .card.featured{background:linear-gradient(145deg,#e2f4e9,#f8fcf9);border-color:#b1d5bc}
+:root[data-appearance="light"] .primary{color:white;background:var(--green);border-color:var(--green)}
+:root[data-appearance="light"] .primary:not(:disabled):hover{color:white;background:#0e6941;border-color:#0e6941}
+:root[data-appearance="light"] button:hover,
+:root[data-appearance="light"] .link-button:hover{background:#e3eee5}
+:root[data-appearance="light"] nav button.active,
+:root[data-appearance="light"] nav button[aria-current="page"]{border-color:#c7dfcb;box-shadow:none;background:var(--soft)}
+:root[data-appearance="light"] label,
+:root[data-appearance="light"] .card-label,
+:root[data-appearance="light"] .market-rate-badge{color:var(--muted)}
+:root[data-appearance="light"] input::placeholder,
+:root[data-appearance="light"] textarea::placeholder{color:#637970}
+:root[data-appearance="light"] .pill,
+:root[data-appearance="light"] .tag{background:#edf5ed;color:#355c47;border-color:#d4e4d7}
+:root[data-appearance="light"] .notice,
+:root[data-appearance="light"] .balance-preview{background:#e8f6eb;color:#255d3c;border-color:#b8ddc2}
+:root[data-appearance="light"] .warning,
+:root[data-appearance="light"] .pill.warn{background:#fff2d9;color:#805000;border-color:#e4cb8e}
+:root[data-appearance="light"] th{background:#eef3ee;color:#456052}
+:root[data-appearance="light"] tbody tr:nth-child(even){background:#f7faf7}
+:root[data-appearance="light"] tbody tr:hover,
+:root[data-appearance="light"] tbody tr:focus-within{background:#eaf5ec}
+:root[data-appearance="light"] .chart text{fill:var(--muted)}
+:root[data-appearance="light"] .chart .gridline{stroke:#d1ded3}
+:root[data-appearance="light"] dialog{background:var(--card);border-color:var(--line);color:var(--text)}
+:root[data-appearance="light"] .days-square{background:#e1f4e6;color:#1a7441;border-color:#8cc89c}
+:root[data-appearance="light"] .days-square.soon{background:#fff4d8;color:#8c610f;border-color:#cfab52}
+:root[data-appearance="light"] .days-square.expired{background:#fae9eb;color:#9b3140;border-color:#d9a0a7}
+:root[data-appearance="light"] .days-square.neutral{background:#e9eff2;color:#496270;border-color:#b1c5cc}
+:root[data-appearance="light"] .whatsapp-button{background:#e1f5e8;color:#146436;border-color:#a4d3b2}
+:root[data-appearance="light"] #ai-toggle{background:#f0e8fa;color:#694396;border-color:#c9b0e2;box-shadow:0 4px 20px #3c1f671a}
+:root[data-appearance="light"] #ai-panel,
+:root[data-appearance="light"] #ai-panel .ai-header,
+:root[data-appearance="light"] #ai-panel .ai-privacy{background:#fff;color:var(--text);border-color:#dfd4ea}
+:root[data-appearance="light"] #ai-panel h2,
+:root[data-appearance="light"] #ai-panel .ai-privacy summary,
+:root[data-appearance="light"] #ai-panel .ai-privacy,
+:root[data-appearance="light"] #ai-panel small{color:#674a83}
+:root[data-appearance="light"] #ai-panel label,
+:root[data-appearance="light"] #ai-panel .ai-copy{color:var(--text)}
+:root[data-appearance="light"] #ai-panel .ai-bubble{background:#f0f4f0;border-color:#dbe5dc;color:var(--text)}
+:root[data-appearance="light"] #ai-panel .ai-bubble--user{background:#f4eafa;border-color:#dfcce9;color:var(--text)}
+:root[data-appearance="light"] #ai-close,
+:root[data-appearance="light"] #ai-send{background:#efe5f7;color:#644188;border-color:#d7c1ea}
+:root[data-appearance="light"] #ai-question{background:#f9faf9;color:var(--text);border-color:var(--line-strong)}
+:root[data-appearance="light"] #ai-messages .ai-byline,
+:root[data-appearance="light"] #ai-messages .ai-answer-heading{color:#734f9f}
+:root[data-appearance="light"] #ai-messages code{background:#eae5f2;color:#594278}
+@media(max-width:650px){
+ :root[data-appearance="dark"]{
+   --bg:#101614;--card:#1a2420;--surface:#24312a;--field:#141e19;
+   --line:#314139;--line-strong:#43554a;--text:#eef6f1;--muted:#a8b9ae;
+   --green:#83dfa7;--purple:#bda4ed;--soft:#263f30;
+ }
+ body{background:var(--bg);font-size:15px}
+ #app>header{background:var(--card);position:sticky;top:0;z-index:6}
+ .topbar{padding:calc(9px + env(safe-area-inset-top)) 14px 9px;align-items:center;gap:8px;flex-wrap:wrap;min-height:64px}
+ .brand{font-size:13px;letter-spacing:.025em;flex:1}
+ .brand small{font-size:9px;letter-spacing:.06em}
+ .brand img{width:40px;height:40px}
+ .top-actions{gap:6px;flex-wrap:wrap;align-items:center;justify-content:flex-end}
+ .appearance-control span{display:none}
+ .appearance-control select{font-size:12px;padding:6px;min-height:40px}
+ .refresh-group{gap:5px}
+ .refresh-group .market-rate-badge{max-width:107px}
+ .top-actions .pill{display:none}
+ .top-actions button{min-height:40px}
+ #app>header>nav{
+  position:fixed;bottom:0;left:0;right:0;z-index:13;background:var(--card);border-top:1px solid var(--line);
+  display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;margin:0;padding:6px 7px calc(7px + env(safe-area-inset-bottom));
+  max-width:none;overflow:visible;box-shadow:0 -5px 25px #00000010;
+ }
+ #app>header>nav [data-action="nav"]{display:none}
+ #app>header>nav [data-id="overview"]{display:flex;grid-column:1;grid-row:1}
+ #app>header>nav [data-id="sales"]{display:flex;grid-column:2;grid-row:1}
+ #app>header>nav [data-id="accounts"]{display:flex;grid-column:3;grid-row:1}
+ #app>header>nav [data-id="finance"]{display:flex;grid-column:4;grid-row:1}
+ #app>header>nav button{align-items:center;justify-content:center;flex-direction:column;gap:4px;padding:5px 2px;min-height:53px;white-space:normal;text-align:center;font-size:10px;line-height:1.1;border-radius:13px}
+ #app>header>nav button::before{width:21px;height:21px}
+ #app>header>nav button.active{background:var(--soft);border-color:transparent;box-shadow:none}
+ #app>header>nav.mobile-expanded{grid-template-columns:repeat(2,minmax(0,1fr));max-height:65dvh;overflow:auto;gap:6px;padding:12px 12px calc(79px + env(safe-area-inset-bottom));border-radius:22px 22px 0 0}
+ #app>header>nav.mobile-expanded [data-action="nav"]{display:flex;grid-column:auto;grid-row:auto;flex-direction:row;padding:10px;min-height:48px;font-size:13px;text-align:left;justify-content:flex-start;background:var(--surface)}
+ #app>header>nav.mobile-expanded [data-action="nav"].active{color:var(--green);background:var(--soft)}
+ .mobile-menu-toggle{display:flex;flex-direction:column;gap:4px;align-items:center;justify-content:center;width:calc(20% - 5px);min-height:53px;position:fixed;right:4px;bottom:calc(7px + env(safe-area-inset-bottom));z-index:14;background:var(--card);border:0;font-size:10px;color:var(--muted);line-height:1.1}
+ .mobile-menu-toggle span{font-size:18px;letter-spacing:2px;line-height:21px}
+ .mobile-menu-toggle[aria-expanded="true"]{background:var(--soft);color:var(--green)}
+ main{padding:20px 14px calc(108px + env(safe-area-inset-bottom));max-width:100%}
+ .page-head{gap:12px;margin-bottom:18px}
+ .page-head p{margin-bottom:0;font-size:13px}
+ .eyebrow{font-size:10px;letter-spacing:.08em;margin-bottom:6px}
+ h1{font-size:27px;line-height:1.19;letter-spacing:-.04em}
+ .card,.panel{background:var(--card);border-radius:19px;padding:16px;box-shadow:none}
+ .card.featured{background:var(--soft);border-color:var(--line-strong)}
+ .stats{gap:10px;margin-bottom:18px}
+ .stats .value{font-size:clamp(17px,5.4vw,23px)}
+ .stats .card{padding:14px}
+ .grid,.stack{gap:12px}
+ .panel-top{margin-bottom:12px}
+ .filters{gap:10px}
+ input,select,textarea{font-size:16px}
+ button,.link-button{min-height:44px}
+ table button{min-height:36px}
+ .table-wrap{overflow-x:auto}
+ dialog{padding:17px;width:calc(100% - 18px);max-height:90dvh}
+ #ai-toggle{bottom:calc(79px + env(safe-area-inset-bottom));right:12px}
+ #ai-panel{bottom:calc(135px + env(safe-area-inset-bottom));max-height:calc(100dvh - 160px)}
+ #toast{bottom:calc(80px + env(safe-area-inset-bottom))}
+}
+@media print{.appearance-control,.mobile-menu-toggle{display:none!important}}
+.mobile-overview-filters{margin:0 0 15px;border:1px solid var(--line);background:var(--card);padding:0 13px;border-radius:14px}
+.mobile-overview-filters summary{font-size:13px;font-weight:650;color:var(--muted)}
+.mobile-overview-filters[open] .filters{margin-bottom:10px}
+:root[data-appearance="light"] .offer-group{background:var(--card)}
+:root[data-appearance="light"] .accounts-table .combo-group td{background:var(--soft)}
+:root[data-appearance="light"] .provider-info p{color:var(--muted)}
+/* Appearance is immediate, rather than a crossfade with unreadable intermediate colors. */
+html[data-appearance] button,html[data-appearance] input,html[data-appearance] select,html[data-appearance] textarea,html[data-appearance] .link-button{transition:none}
+@media(max-width:650px){
+ #app .top-actions .commercial-rate{display:inline-block;order:3;line-height:1.25;border-radius:8px;padding:6px;font-size:11px;white-space:normal}
+ #app .top-actions .refresh-group{display:contents}
+ #app .top-actions .market-rate-badge{order:4;max-width:none;white-space:normal;font-size:11px;padding:6px}
+ #app .top-actions{flex-wrap:wrap;justify-content:flex-start}
+ #app .top-actions .market-rate-badge,#app .top-actions .commercial-rate{flex:1 1 35%}
+}

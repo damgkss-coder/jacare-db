@@ -46,7 +46,7 @@ import { shopShowcase,quoteLines,sanitizePromo } from './shop-showcase.mjs';
 import { STREAMZONE_ROUTE,checkStreamzoneWebhook,connectStreamzone,probeStreamzoneCatalog,createStreamzoneRefresh,streamzoneWebhookUrl } from './streamzone.mjs';
 import { makeShopDrafts,saveShopListing,shopAdminView,validateRestoredShop } from './shop-admin.mjs';
 const shopFiles=new Map([['/shop',['shop/index.html','text/html; charset=utf-8']],['/shop/',['shop/index.html','text/html; charset=utf-8']],['/shop/shop.js',['shop/shop.js','text/javascript; charset=utf-8']],['/shop/shop.css',['shop/shop.css','text/css; charset=utf-8']]]);
-const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/combo-plan.js',['combo-plan.js','text/javascript; charset=utf-8']],['/shop-admin.js',['shop-admin.js','text/javascript; charset=utf-8']],['/account-messages.js',['account-messages.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/logo.png',['logo.png','image/png']],['/jacare-central.svg',['jacare-central.svg','image/svg+xml']]]);
+const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/combo-plan.js',['combo-plan.js','text/javascript; charset=utf-8']],['/shop-admin.js',['shop-admin.js','text/javascript; charset=utf-8']],['/account-messages.js',['account-messages.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/logo.png',['logo.png','image/png']],['/jacare-central.svg',['jacare-central.svg','image/svg+xml']],['/jack.svg',['jack.svg','image/svg+xml']],['/appearance.js',['appearance.js','text/javascript; charset=utf-8']],['/mobile.css',['mobile.css','text/css; charset=utf-8']],['/central.webmanifest',['central.webmanifest','application/manifest+json']],['/central-icon-192.png',['central-icon-192.png','image/png']],['/central-icon-512.png',['central-icon-512.png','image/png']]]);
 files.set('/gemini-chat.js',['gemini-chat.js','text/javascript; charset=utf-8']);
 files.set('/gemini-chat.css',['gemini-chat.css','text/css; charset=utf-8']);
 files.set('/hq',['hq.html','text/html; charset=utf-8']);
@@ -211,6 +211,14 @@ export function makeServer(store,config){
           return send(200,shopPreview?previewShopCatalog(catalog):{...catalog,...(shopDemo?{demoCheckout:true}:{})});
         }
         catch{return send(503,{error:'El catálogo no está disponible por el momento.'});}
+      }
+      if(req.method==='GET'&&p==='/mobile'){
+        const html=await readFile(new URL('../public/index.html',import.meta.url),'utf8');
+        res.setHeader('X-Robots-Tag','noindex, nofollow');
+        const mobile=html.replace('width=device-width,initial-scale=1','width=device-width,initial-scale=1,viewport-fit=cover')
+          .replace('<link rel="stylesheet" href="/gemini-chat.css">','<link rel="stylesheet" href="/gemini-chat.css"><link rel="stylesheet" href="/mobile.css"><link rel="manifest" href="/central.webmanifest"><link rel="apple-touch-icon" href="/central-icon-192.png"><meta name="apple-mobile-web-app-capable" content="yes"><script src="/appearance.js"></script>')
+          .replace(/(src="\/app\.js\?v=[^"]+)"/,'$1-mobile-1"');
+        return send(200,mobile,'text/html; charset=utf-8');
       }
       if(req.method==='GET'&&files.has(p)){const [file,type]=files.get(p);return send(200,await readFile(new URL('../public/'+file,import.meta.url)),type);}
       if(p==='/api/shop/demo/order'||p==='/api/shop/demo/pay'){

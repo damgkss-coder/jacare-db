@@ -14,8 +14,8 @@ test('market reference handles missing, fresh, and stale quotes without changing
  assert.match(vm.runInContext('marketRateText(null)',ctx),/consultando/);
  assert.match(vm.runInContext('marketRateText({})',ctx),/sin cotización disponible/);
  vm.runInContext("binanceQuote={rate:'11.25',checkedAt:new Date().toISOString()};renderMarketRate()",ctx);
- assert.match(header.textContent,/11,25 Bs\/USDT.*\(BO\)/);
- assert.match(detail.textContent,/compra de USDT/);
+ assert.match(header.textContent,/P2P: 1 USDT = 11,25 Bs$/);
+ assert.match(detail.textContent,/P2P: 1 USDT = 11,25 Bs$/);
  assert.doesNotMatch(detail.textContent,/dato antiguo/);
  assert.match(vm.runInContext("marketRateText({...binanceQuote,stale:true})",ctx),/dato antiguo/);
  assert.match(vm.runInContext("marketRateText({...binanceQuote,checkedAt:'2020-01-01T00:00:00Z'})",ctx),/dato antiguo/);

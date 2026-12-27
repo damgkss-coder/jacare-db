@@ -43,7 +43,7 @@
   }
   function add(kind,text){
     const item=element('article','ai-bubble ai-bubble--'+kind);
-    const by=({user:'Tú',model:'Gemini',error:'No se completó la consulta'})[kind];
+    const by=({user:'Tú',model:'Jack',error:'No se completó la consulta'})[kind];
     item.append(element('span','ai-byline',by));
     const content=element('div','ai-copy');
     if(kind==='model')format(content,text);else content.textContent=text;
@@ -57,7 +57,7 @@
   function expanded(open,focus=true){
     panel.hidden=!open;
     toggle.setAttribute('aria-expanded',String(open));
-    toggle.setAttribute('aria-label',open?'Minimizar Gemini':'Abrir Gemini');
+    toggle.setAttribute('aria-label',open?'Minimizar Jack':'Abrir Jack');
     if(focus)(open?input:toggle).focus();
   }
   function setSession(id,request){
@@ -85,7 +85,7 @@
       const response=await call({question,history});
       if(receivedGeneration!==generation)return;
       const answer=typeof response?.answer==='string'?response.answer.trim().slice(0,12000):'';
-      if(!answer)throw Error('Gemini no devolvió texto. Puedes enviar la consulta nuevamente.');
+      if(!answer)throw Error('Jack no recibió una respuesta. Puedes enviar la consulta nuevamente.');
       add('model',answer);
       turns.push({role:'user',text:question.slice(0,850)},{role:'model',text:answer.slice(0,1200)});
       if(turns.length>maxTurns)turns.splice(0,turns.length-maxTurns);
