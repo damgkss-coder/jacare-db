@@ -76,12 +76,21 @@ export class Store {
     }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
   }
   async readBudgetSalaryMicros(since=null){return budgetSalaryIn(this.pool,since);}
-  async readFinanceBudget({history=false,resellers=false}={}){
+  async vaultFlowRevision(){
+    const {rows:[r]}=await this.pool.query("SELECT revision, data#>>'{settings,vaultFlowLinkHash}' AS hash FROM workspace WHERE id=1");
+    return r||{};
+  }
+  async readFinanceBudget({history=false,resellers=false,vaultFlow=false}={}){
     const c=await this.pool.connect();
     try{
       await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
       const {rows:[state]}=await c.query(`SELECT
         CASE WHEN data#>>'{financeBaseline,date}' IS NOT NULL THEN jsonb_build_object('date',data#>>'{financeBaseline,date}') END AS "financeBaseline",
+        data->>'financeRecoveryFrom' AS "financeRecoveryFrom",
+        ${vaultFlow?`revision,
+          jsonb_build_object('rate',data#>>'{settings,rate}','vaultFlowLinkHash',data#>>'{settings,vaultFlowLinkHash}') AS settings,
+          (SELECT COALESCE(jsonb_agg(to_jsonb(w)),'[]'::jsonb) FROM jsonb_to_recordset(COALESCE(data->'wallets','[]'::jsonb)) AS w(currency text,balance text,"basisUSDT" text,"providerId" text,archived boolean)) AS wallets,`:''}
+
         (SELECT COALESCE(jsonb_agg(to_jsonb(l)),'[]'::jsonb)
          FROM jsonb_to_recordset(CASE jsonb_typeof(data->'loans') WHEN 'array' THEN data->'loans' ELSE '[]'::jsonb END)
          AS l(id text,date text,"closedAt" text,outstanding text)) AS loans
@@ -94,7 +103,7 @@ export class Store {
         "budgetCategory" text,"budgetDate" text,"budgetAmountBOB" text,"budgetWalletName" text,"budgetWalletCurrency" text,"budgetWalletAmount" text,"budgetAlreadyIncluded" boolean,"budgetPaymentSource" text
         ${history?', "saleDate" text,product text,"serviceType" text,"inventoryId" text,"resellerRecognition" jsonb':''})
         WHERE o.type IN ('sale','reversal','salary','transfer','loan_repay','budget_expense') ORDER BY t.created_at,t.id`);
-      const {rows}=await c.query('SELECT '+budgetColumns+' FROM finance_budget_withdrawals ORDER BY spent_on DESC,created_at DESC,id DESC');
+      const {rows}=vaultFlow?{rows:[]}:await c.query('SELECT '+budgetColumns+' FROM finance_budget_withdrawals ORDER BY spent_on DESC,created_at DESC,id DESC');
       // Solo campos administrativos para la referencia, nunca correos, clientes o credenciales.
       const references=resellers?(await c.query(`SELECT to_jsonb(o) AS data FROM reseller_sales AS t
         CROSS JOIN LATERAL jsonb_to_record(t.data) AS o(id text,date text,product text,"serviceType" text,"resellerName" text,status text,"retailCents" bigint,
@@ -467,11 +476,12 @@ export class MemoryStore {
       sum+BigInt(row.amountCents)*10_000n:sum,0n);
   }
   async readBudgetSalaryMicros(since=null){return this.budgetSalaryMicros(since);}
-  async readFinanceBudget({history=false,resellers=false}={}){
+  async vaultFlowRevision(){return {revision:this.state.revision,hash:this.state.settings?.vaultFlowLinkHash};}
+  async readFinanceBudget({history=false,resellers=false,vaultFlow=false}={}){
     const resellerReferences=resellers?[...this.resellerSales.values()].filter(r=>r.retailCents>0&&['reported','confirmed'].includes(r.status))
       .map(({id,date,product,serviceType,resellerName,status,retailCents,centralSaleCents,supplierCostCents})=>
         ({id,date,product,serviceType,resellerName,status,retailCents,centralSaleCents,supplierCostCents})):[];
-    return structuredClone({state:{financeBaseline:this.state.financeBaseline,loans:this.state.loans},operations:this.state.operations,
+    return structuredClone({state:{financeBaseline:this.state.financeBaseline,financeRecoveryFrom:this.state.financeRecoveryFrom,loans:this.state.loans,...(vaultFlow?{revision:this.state.revision,settings:{rate:this.state.settings.rate,vaultFlowLinkHash:this.state.settings.vaultFlowLinkHash},wallets:this.state.wallets.map(({currency,balance,basisUSDT,providerId,archived})=>({currency,balance,basisUSDT,providerId,archived}))}:{})},operations:this.state.operations,
       withdrawals:[...this.budgetWithdrawals.values()],resellerReferences});
   }
   async createBudgetWithdrawal(input,actor){

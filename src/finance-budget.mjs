@@ -90,11 +90,15 @@ export function financeBudgetView({state,operations,withdrawals,resellerReferenc
     return [category,{allocatedBs:toBs(allocated),withdrawnBs:toBs(total),availableBs:toBs(allocated-total),
       cashWithdrawnBs:toBs(cash),manualWithdrawnBs:toBs(manual)}];
   }));
+  if(finance.recoveryPolicy){
+    const allocated=units(finance.projectedRecoveryBOB);
+    budget.recovery={allocatedBs:toBs(allocated),withdrawnBs:0,availableBs:toBs(allocated),cashWithdrawnBs:0,manualWithdrawnBs:0};
+  }
   const cashRows=operations.filter(o=>o.type==='salary')
     .map(o=>({id:o.id,category:'salary',amountBs:toBs(units(o.salaryBOB)),date:businessDay.format(new Date(o.date)),
       purpose:o.note||'Retiro de caja registrado en Capital',source:'cash',
       countsTowardBudget:budgetEntryInPeriod({createdAt:o.recordedAt||o.date},since)&&!undone.has(o.id),reversed:undone.has(o.id)}));
-  return {budget,...(history?{history:finance.budgetHistory}:{}),...(resellers?{resellerReferences:resellerBudgetReferences(resellerReferences)}:{}),salaryCashAvailableBs:toBs(units(finance.salaryAvailableBOB)),
+  return {budget,recoveryPolicy:finance.recoveryPolicy,...(history?{history:finance.budgetHistory}:{}),...(resellers?{resellerReferences:resellerBudgetReferences(resellerReferences)}:{}),salaryCashAvailableBs:toBs(units(finance.salaryAvailableBOB)),
     withdrawals:[...withdrawals.map(entry=>budgetEntryView(entry,budgetEntryInPeriod(entry,since))),...cashRows,...linkedRows]
       .sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id))};
 }
