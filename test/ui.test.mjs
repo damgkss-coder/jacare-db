@@ -209,6 +209,19 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   assert.equal(document.querySelector('main [data-action="inventory-new"]'),null);
   let reg=document.querySelector('#sale-form');
   assert.deepEqual([...reg.elements.registrationKind.options].map(o=>o.value),['product','combo','complete']);
+  assert.deepEqual([...reg.elements.serviceType.options].map(o=>o.value),['Individual','Perfil','Cuenta completa']);
+  reg.elements.product.value='HBO Max';
+  reg.elements.cost.value='35';
+  reg.elements.received.value='45';
+  reg.elements.serviceType.value='Cuenta completa';
+  reg.elements.serviceType.dispatchEvent(new window.Event('change',{bubbles:true}));
+  assert.equal(document.querySelector('#sale-form'),reg);
+  assert.equal(reg.elements.saleKind.value,'standalone');
+  assert.equal(reg.elements.serviceType.value,'Cuenta completa');
+  assert.equal(reg.elements.product.value,'HBO Max');
+  assert.equal(reg.elements.cost.value,'35');
+  assert.equal(reg.elements.received.value,'45');
+
   for(const [name,value] of Object.entries({historyMode:'history',saleDate:'2026-12-18',clientName:'Cliente prueba',country:'51',phone:'999000111',destinationId:'bank',received:'90'}))reg.elements[name].value=value;
   reg.elements.registrationKind.value='combo';
   reg.elements.registrationKind.dispatchEvent(new window.Event('change',{bubbles:true}));
