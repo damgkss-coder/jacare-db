@@ -1,3 +1,4 @@
+import {validToken,newToken,snapshot as vaultSnapshot} from './vaultflow-link.mjs';
 import {RESELLER_RECONCILE_PATH,RESELLER_RECONCILE_KEY,resellerReconciliationApi} from './reseller-reconciliation.mjs';
 import {checkOfferUrl,linkView} from './offer-links.mjs';
 import {saveAccount,savePersonalAccounts,toggleAccountArchive,publicAccount,unseal} from './accounts.mjs';
@@ -142,6 +143,7 @@ export function makeServer(store,config){
     const value={...shopShowcase(references,{stockListings:publicShopCatalog(checkoutCatalog,today()).listings}),...(promo?{promo}:{}),...(payments.length?{payments}:{})};
     if(ttl)showcaseCache={at:Date.now(),value};return value;
   };
+  const vaultStreams=new Map();
   const server=http.createServer(async(req,res)=>{
     res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src https:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
@@ -154,10 +156,40 @@ export function makeServer(store,config){
       if(hqPaused&&p==='/hq'&&req.method==='GET')return send(200,'<!DOCTYPE html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Jacaré HQ pausado</title><h1>Jacaré HQ pausado temporalmente</h1><p>Los agentes se han detenido para proteger la cuota de la base de datos. No se borraron sus tareas.</p><a href="/">Volver a Jacaré Central</a></html>','text/html; charset=utf-8');
       if(hqPaused&&(p==='/api/hq'||p==='/api/telegram/webhook'||p==='/api/telegram/setup'))return send(503,{code:'hq_paused',error:'Jacaré HQ está pausado temporalmente.'});
       if(catalogPaused&&(p.startsWith(STREAMZONE_ROUTE)||p==='/api/internal/catalog-sync'||p==='/api/internal/browser-catalog'||p==='/api/internal/tecno-local'||p==='/api/internal/tiendastream-local'||p==='/api/service-portal'||p==='/api/catalog-review'||p.startsWith('/api/catalog-review/')||p==='/api/integrations/generic/sync'||p==='/api/canboso/sync'||p==='/api/integrations/streamzone/setup'||p==='/api/inbox/push'))return send(503,{code:'catalog_paused',error:'La sincronización de proveedores está pausada temporalmente. Sus datos guardados se conservan.'});
+      if(p==='/api/vaultflow/stream'){
+        if(req.method!=='GET')return send(405,{error:'Método no permitido.'});
+        const token=String(req.headers.authorization||'').match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
+        if(!token)return send(401,{error:'Conexión no autorizada.'});
+        const first=await store.vaultFlowRevision();
+        if(!validToken(token,first.hash))return send(401,{error:'Conexión no autorizada.'});
+        vaultStreams.get(token)?.end();vaultStreams.set(token,res);
+        res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no'});
+        let stopped=false,busy=false,last='',timer=null,cached=null,revision=null,lastQuote=null,quoteAt=0;
+        const stop=()=>{stopped=true;if(timer)clearInterval(timer);if(vaultStreams.get(token)===res)vaultStreams.delete(token);};
+        res.on('close',stop);
+        async function publish(){
+          if(stopped||busy)return;busy=true;
+          try{
+            const rev=await store.vaultFlowRevision();
+            if(!validToken(token,rev.hash)){res.end();stop();return;}
+            if(!cached||String(rev.revision)!==String(revision)){
+              cached=await store.readFinanceBudget({vaultFlow:true});
+              if(!validToken(token,cached.state.settings?.vaultFlowLinkHash)){res.end();stop();return;}
+              revision=cached.state.revision;
+            }
+            if(!lastQuote||Date.now()-quoteAt>=60000){lastQuote=await quote();quoteAt=Date.now();}
+            const snap=vaultSnapshot(cached.state,cached.operations,lastQuote);
+            const {asOf,...stable}=snap,key=JSON.stringify(stable);
+            if(key!==last){last=key;res.write('data: '+JSON.stringify(snap)+'\n\n');}
+            else res.write(': heartbeat\n\n');
+          }catch{res.end();stop();}finally{busy=false;}
+        }
+        await publish();if(!stopped)timer=setInterval(publish,15000);return;
+      }
       if(p==='/api/shop/quote'){
         if(!showcase)return send(404,{error:'Ruta no disponible.'});
         if(req.method!=='POST'){res.setHeader('Allow','POST');return send(405,{error:'Método no permitido.'});}
-        if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'Solicitud externa bloqueada.'});
+      if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'Solicitud externa bloqueada.'});
         if(!String(req.headers['content-type']||'').startsWith('application/json'))return send(415,{error:'Formato no admitido.'});
         if(shopThrottle(req))return send(429,{error:'Demasiadas consultas. Espera un momento.'});
         let size=0;const chunks=[];
@@ -346,6 +378,22 @@ export function makeServer(store,config){
           reply_markup:{inline_keyboard:[[{text:'Abrir solicitudes de soporte',url:config.origin+'/?soporte=1'}]]}}):undefined});
       // Los vendedores solo pueden usar estas rutas; el resto es del usuario madre.
       if(!admin&&!['/api/state','/api/report','/api/binance','/api/operation','/api/config','/api/accounts/save','/api/accounts/secret','/api/password','/api/service-portal'].includes(p))return forbid();
+      if(p==='/api/finance-recovery/activate'&&mutation){
+        if(!admin)return forbid();
+        const data=await store.change('finance:recovery-policy',null,s=>{
+          if(!s.financeRecoveryFrom)s.financeRecoveryFrom=new Date().toISOString();
+          return {ok:true,from:s.financeRecoveryFrom};
+        });
+        return send(200,data);
+      }
+      if(p==='/api/vaultflow/link'&&mutation){
+        if(!admin)return forbid();
+        const b=await body();
+        if(b.revoke===true){await store.change('vaultflow:revoke',null,s=>{delete s.settings.vaultFlowLinkHash;});return send(200,{ok:true});}
+        const {token,hash}=newToken();
+        await store.change('vaultflow:link',null,s=>{s.settings.vaultFlowLinkHash=hash;});
+        return send(200,{token});
+      }
       if(p===RESELLER_RECONCILE_PATH)return await resellerReconciliationApi({store,me,method:req.method,id:url.searchParams.get('id'),body,send,today});
       if(p===COMBO_PLAN_PATH)return await comboPlanApi({store,actor:me,method:req.method,body,send});
       if(p==='/api/hq'){
