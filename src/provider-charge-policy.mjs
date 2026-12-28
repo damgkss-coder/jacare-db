@@ -10,6 +10,7 @@ const policies=[
   prepaid('dodi',['Dodi','Dodi Store','DodiStore_bot']),
   prepaid('sonicapp',['SonicApp']),
   prepaid('sky-streaming',['Sky Streaming','SkyStream']),
+  {key:'cygnus-stream',mode:'prepaid',currency:'PEN',aliases:['CygnusStream','Cygnus Stream','Cygnus Streaming'],stableIds:['cygnus-stream','cygnusstream','cygnus']},
   {key:'1bolivias',mode:'direct',currency:'BOB',aliases:['1Bolivias'],stableIds:['1bolivias','bolivias1']},
   {key:'streaming-club',mode:'direct',currency:'BOB',aliases:['Streaming Club','The Streaming Club'],stableIds:[]},
 ];
@@ -68,9 +69,9 @@ export function validateDirectedTransfer(state,intent,source,destination){
   const provider=(state.providers||[]).find(p=>p.id===destination.providerId&&!p.archived);
   if(isDirectPurchaseProvider(provider))throw Error('Este distribuidor se paga directamente por compra; no se recarga.');
   const rule=providerChargePolicies(state.providers).get(provider?.id);
-  if(!provider||rule?.mode!=='prepaid'||rule.currency!=='USDT'||provider.paymentMode!=='prepago'||
-      provider.walletId!==destination.id||destination.currency!=='USDT'||destination.archived||destination.migratedTo)
-    throw Error('Elige una billetera prepaga USDT propia de un distribuidor verificado.');
+  if(!provider||rule?.mode!=='prepaid'||!['USDT','PEN'].includes(rule.currency)||provider.paymentMode!=='prepago'||
+      provider.walletId!==destination.id||destination.currency!==rule.currency||destination.archived||destination.migratedTo)
+    throw Error('Elige una billetera prepaga propia de un distribuidor verificado, en su moneda real.');
 }
 
 // Un pago directo significa anotar un gasto real del banco, nunca una recarga ni una llamada externa.

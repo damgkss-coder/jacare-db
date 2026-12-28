@@ -1,5 +1,5 @@
 import {units,decimal} from './ledger.mjs';
-import {isDirectPurchaseProvider,directBobPurchaseWallet} from './provider-charge-policy.mjs';
+import {isDirectPurchaseProvider,directBobPurchaseWallet,providerChargePolicies} from './provider-charge-policy.mjs';
 export function validDate(value){return typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T12:00:00Z'))&&new Date(value+'T12:00:00Z').toISOString().slice(0,10)===value;}
 function split(total,count){const n=units(total),base=n/BigInt(count),remainder=n%BigInt(count);return Array.from({length:count},(_,i)=>decimal(base+(BigInt(i)<remainder?1n:0n)));}
 export function purchaseInventory(state,c,op,h){
@@ -10,6 +10,7 @@ export function purchaseInventory(state,c,op,h){
  if(!validDate(c.purchasedAt)||c.purchasedAt>today||!validDate(c.expiresAt)||c.expiresAt<c.purchasedAt)throw Error('Fechas de compra y vencimiento inválidas.');
  const old=c.alreadyIncluded===true,directBob=!old&&isDirectPurchaseProvider(p);
  const w=old?null:directBob?directBobPurchaseWallet(state,p,c.directProviderPayment,c.currency,c.walletId):wallet(state,c.walletId),currency=old?c.currency:w.currency;
+ if(!old&&providerChargePolicies(state.providers).get(p.id)?.currency==='PEN')throw Error('Para Cygnus registra la venta directa de la cuenta en soles. La compra de inventario para redistribuir aún no admite PEN.');
  if(directBob)op.providerPaymentMode='direct_bob';
  if(!['BOB','USDT'].includes(currency))throw Error('La compra debe estar en BOB o USDT.');
  if(w?.id==='loan-petty')throw Error('Pasa primero el dinero de caja chica a Binance con Prestar capital.');

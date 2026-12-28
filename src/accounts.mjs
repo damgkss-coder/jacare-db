@@ -65,7 +65,7 @@ export function saveAccount(state,b,secret,actor=null){
  if(shared&&['cost','costBOB','currency','rate'].some(key=>Object.hasOwn(b,key)))throw Error('El costo se guardó para el combo completo, sin desglose por cuenta.');
  const cost=shared?null:units(b.cost),rate=units(shared?a.rate:b.rate),currency=shared?'BOB':b.currency;
  if(rate===0n)throw Error('La tasa debe ser positiva.');
- if(!['BOB','USDT','CREDIT'].includes(currency))throw Error('Moneda inválida.');
+ if(!['BOB','USDT','CREDIT','PEN'].includes(currency))throw Error('Moneda inválida.');
  if(currency==='CREDIT'&&a.currency!=='CREDIT')throw Error('Las cuentas nuevas usan BOB o USDT.');
  const supplier=accountSupplier(state,a,b);
  const old=unseal(a,secret);
@@ -73,6 +73,7 @@ export function saveAccount(state,b,secret,actor=null){
  const password=b.clearPassword===true?'':b.password||old.password;
  const pin=b.clearPin===true?'':b.pin||old.pin;
  const keepValuation=!shared&&a.saleId&&a.costBOB!=null&&units(a.cost)===cost&&units(a.rate)===rate&&a.currency===b.currency;
+ if(currency==='PEN'&&!keepValuation)throw Error('El costo en soles se establece desde la venta original; no se cambia en esta ficha.');
  const costBOB=shared?null:keepValuation?a.costBOB:currency==='BOB'?decimal(cost):currency==='USDT'?decimal((cost*rate+500000n)/1000000n):a.costBOB;
  Object.assign(a,{product,username,client:{name,phone},purchasedAt:b.purchasedAt,expiresAt:b.expiresAt||'',renewability,cost:shared?null:decimal(cost),currency,rate:decimal(rate),costBOB,accountType,...(personal?{personal:true,notes}:{}),updatedAt:new Date().toISOString(),hasPassword:!!password,hasPin:!!pin,...supplier});
  a.sealed=seal({password,pin},secret,a.id);
@@ -97,7 +98,7 @@ export function validateAccounts(state){
  if(!Array.isArray(state.accounts)||state.accounts.length>10000)throw Error('Cuentas inválidas.');
  const ids=new Set(),sales=new Set();
  for(const a of state.accounts){
-  if(typeof a.id!=='string'||ids.has(a.id)||!date(a.purchasedAt)||(a.expiresAt&&(!date(a.expiresAt)||a.expiresAt<a.purchasedAt))||!['BOB','USDT','CREDIT'].includes(a.currency))throw Error('Ficha de cuenta inválida.');
+  if(typeof a.id!=='string'||ids.has(a.id)||!date(a.purchasedAt)||(a.expiresAt&&(!date(a.expiresAt)||a.expiresAt<a.purchasedAt))||!['BOB','USDT','CREDIT','PEN'].includes(a.currency))throw Error('Ficha de cuenta inválida.');
   normalizeRenewability(a.renewability);
   if(a.personal!==undefined&&a.personal!==true)throw Error('Tipo de cuenta inválido.');
   if(a.personal===true){

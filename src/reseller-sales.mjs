@@ -90,7 +90,7 @@ const isActiveSaleProvider=p=>!!p&&p.archived!==true&&!!p.id&&!!p.name;
 export function eligibleSupplierWallet(state,p){
   const wallet=isActiveSaleProvider(p)&&p.paymentMode==='prepago'&&p.walletId&&p.walletId!=='loan-petty'?
     (state.wallets||[]).find(w=>w.id===p.walletId&&w.providerId===p.id&&!w.archived&&!w.migratedTo&&
-      ['BOB','USDT'].includes(w.currency))||null:null;
+      ['BOB','USDT','PEN'].includes(w.currency))||null:null;
   return wallet&&providerWalletPolicyAllowsDebit(state.providers,p,wallet.currency)?wallet:null;
 }
 function supplierSettlementView(s){
@@ -410,7 +410,7 @@ export function settleResellerSupplier(s,state,actor,body,postedAt){
     journal:null,
   };
   const wallet=eligibleSupplierWallet(state,provider);
-  if(!wallet)invalid('El distribuidor necesita una billetera prepaga activa propia en Bs o USDT.');
+  if(!wallet)invalid('El distribuidor necesita una billetera prepaga activa propia en su moneda real.');
   let amount=sourceAmount;
   if(wallet.currency!==quote.currency){
     if(!hasWalletAmount)invalid('Indica el importe real descontado en '+wallet.currency+'; la moneda de compra es '+quote.currency+'.');
@@ -423,7 +423,7 @@ export function settleResellerSupplier(s,state,actor,body,postedAt){
   if(amount>balance)conflict('Saldo insuficiente en la billetera del distribuidor. No se guardó ningún cambio.');
   const rate=units(state.settings?.rate);
   if(rate<=0n)invalid('Configura la tasa contable de Central.');
-  const amountUSDT=wallet.currency==='USDT'?amount:(amount*1_000_000n+rate/2n)/rate;
+  const amountUSDT=wallet.currency==='USDT'?amount:wallet.currency==='PEN'?(amount===balance?units(wallet.basisUSDT):(units(wallet.basisUSDT)*amount+balance/2n)/balance):(amount*1_000_000n+rate/2n)/rate;
   const operationId=randomUUID(),settlement={mode,amountMicros:Number(amount),currency:wallet.currency,walletId:wallet.id,postedAt,operationId};
   const journal={
     id:operationId,type:'supplier_payment',date:postedAt,idempotencyKey:'reseller-supplier-payment:'+sale.id,
@@ -434,6 +434,7 @@ export function settleResellerSupplier(s,state,actor,body,postedAt){
   };
   sale={...sale,providerId:id,providerName,supplierSettlement:settlement};
   wallet.balance=decimal(balance-amount);
+  if(wallet.currency==='PEN')wallet.basisUSDT=decimal(units(wallet.basisUSDT)-amountUSDT);
   return {sale,journal};
 }
 

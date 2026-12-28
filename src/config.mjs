@@ -61,7 +61,7 @@ export function configure(s,type,b,actor=null,options={}){
     if(mode!=='directo_bob'&&verified?.mode==='direct')throw Error('Este distribuidor está confirmado como pago directo en Bs por compra.');
     if(mode==='prepago'){
       let w=s.wallets.find(w=>w.providerId===p.id&&!w.archived);
-      if(!w){w={id:randomUUID(),name:p.name,currency:['BOB','USDT'].includes(b.currency)?b.currency:'USDT',providerId:p.id,balance:'0',archived:false};s.wallets.push(w);}
+      if(!w){w={id:randomUUID(),name:p.name,currency:verified?.currency==='PEN'?'PEN':['BOB','USDT'].includes(b.currency)?b.currency:'USDT',...(verified?.currency==='PEN'?{basisUSDT:'0'}:{}),providerId:p.id,balance:'0',archived:false};s.wallets.push(w);}
       w.name=p.name;p.walletId=w.id;
     }else if(mode==='directo_binance'){
       const w=s.wallets.find(w=>w.id===b.walletId&&w.id!=='loan-petty'&&w.currency==='USDT'&&!w.archived);
@@ -77,7 +77,7 @@ export function configure(s,type,b,actor=null,options={}){
     const supplier=s.providers.find(p=>p.id===b.providerId&&!p.archived);if(!supplier)throw Error('Proveedor no disponible.');
     const links=mergeOfferLinks(existing?.providerId===b.providerId?existing:null,b,supplier.url,{imported:options.importedOffer===true});
     if(!existing&&s.offers.length>=5000)throw Error('Límite de 5000 opciones.');
-    const currency=b.currency;if(!['BOB','USDT','USD','CREDIT'].includes(currency))throw Error('Moneda inválida.');
+    const currency=b.currency;if(!['BOB','USDT','USD','CREDIT','PEN'].includes(currency))throw Error('Moneda inválida.');
     const price=b.price===''||b.price==null?null:amount(b.price);
     if(price!==null&&units(price)===0n)throw Error('El precio debe ser positivo o quedar pendiente.');
     const nullableInt=v=>{if(v===''||v==null)return null;if(!/^\d{1,6}$/.test(String(v)))throw Error('Cantidad inválida.');return Number(v);};

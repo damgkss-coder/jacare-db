@@ -2,7 +2,7 @@ import { normalizeRenewability } from './renewability.mjs';
 import {purchaseInventory,prepareProfileSale,inventoryTotal} from './inventory.mjs';
 import {financialReport} from './finance.mjs';
 import {addSaleAccount} from './account-model.mjs';
-import {validateDirectedTransfer,isDirectPurchaseProvider,directBobPurchaseWallet} from './provider-charge-policy.mjs';
+import {validateDirectedTransfer,isDirectPurchaseProvider,directBobPurchaseWallet,providerChargePolicies} from './provider-charge-policy.mjs';
 import {recordComboSale} from './combo-sale.mjs';
 // Motor financiero puro. Seis decimales, aritmética entera y salida serializable.
 // El repositorio debe ejecutarlo dentro de una transacción con bloqueo de filas.
@@ -19,12 +19,14 @@ export function decimal(n) {
 }
 function positive(v) { const n = units(v); if (n === 0n) throw Error('El monto debe ser positivo.'); return n; }
 function divide(a, b) { if (b <= 0n) throw Error('Tasa inválida.'); return (a + b / 2n) / b; }
+const hasBasis=w=>['CREDIT','PEN'].includes(w.currency);
 function valueUSDT(account, amount, rate) {
+  if(amount===0n)return 0n;
   if (account.currency === 'USDT') return amount;
   if (account.currency === 'BOB') return divide(amount * SCALE, rate);
-  if (account.currency === 'CREDIT') {
+  if (hasBasis(account)) {
     const balance = units(account.balance);
-    if (!balance || account.basisUSDT == null) throw Error('Registra el costo de adquisición de los créditos.');
+    if (!balance || account.basisUSDT == null) throw Error('Registra el costo de adquisición del saldo.');
     return amount === balance ? units(account.basisUSDT) : divide(units(account.basisUSDT) * amount, balance);
   }
   throw Error('Moneda no admitida.');
@@ -39,12 +41,12 @@ function debit(w, amount, rate) {
   if (amount > balance) throw Error('Saldo insuficiente en ' + w.name);
   const cost = valueUSDT(w, amount, rate);
   w.balance = decimal(balance - amount);
-  if (w.currency === 'CREDIT') w.basisUSDT = decimal(units(w.basisUSDT) - cost);
+  if (hasBasis(w)) w.basisUSDT = decimal(units(w.basisUSDT) - cost);
   return cost;
 }
 function credit(w, amount, basis) {
   w.balance = decimal(units(w.balance) + amount);
-  if (w.currency === 'CREDIT') w.basisUSDT = decimal(units(w.basisUSDT ?? '0') + basis);
+  if (hasBasis(w)) w.basisUSDT = decimal(units(w.basisUSDT ?? '0') + basis);
 }
 function text(value, label) {
   if (typeof value !== 'string' || !value.trim() || value.length > 300) throw Error(label + ' requerido.');
@@ -89,17 +91,23 @@ export function applyOperation(original, command, meta) {
     const next=units(command.amount);
     op.note=text(command.note||'Saldo actual establecido manualmente','Motivo');
     op.previousBalance=w.balance;
-    if(w.currency==='CREDIT'){
-      if(!['BOB','USDT'].includes(command.currency))throw Error('Selecciona la moneda del saldo actual.');
-      const old=w,balance=units(old.balance),basis=units(old.basisUSDT);
-      entry(old,-balance,-basis);old.balance='0.000000';old.basisUSDT='0.000000';old.archived=true;
-      w={id:meta.id+'-wallet',name:old.name,currency:command.currency,balance:'0.000000',providerId:old.providerId,archived:false};
+    const cygnus=providerChargePolicies(state.providers).get(w.providerId)?.key==='cygnus-stream';
+    const migratePEN=cygnus&&w.currency!=='PEN'&&command.currency==='PEN';
+    if(w.currency==='CREDIT'||migratePEN){
+      if(!['BOB','USDT',...(cygnus?['PEN']:[])].includes(command.currency))throw Error('Selecciona la moneda del saldo actual.');
+      const old=w,balance=units(old.balance),basis=valueUSDT(old,balance,rate);
+      entry(old,-balance,-basis);old.balance='0.000000';if(hasBasis(old))old.basisUSDT='0.000000';old.archived=true;
+      w={id:meta.id+'-wallet',name:old.name,currency:command.currency,balance:'0.000000',...(command.currency==='PEN'?{basisUSDT:'0.000000'}:{}),providerId:old.providerId,archived:false};
       old.migratedTo=w.id;state.wallets.push(w);
       for(const p of state.providers)if(p.walletId===old.id)p.walletId=w.id;
       op.replacesWallet=old.id;
     }
-    const delta=next-units(w.balance),basis=valueUSDT(w,delta<0n?-delta:delta,rate);
-    w.balance=decimal(next);entry(w,delta,delta<0n?-basis:basis);
+    const delta=next-units(w.balance);
+    if(w.currency==='PEN'){
+      const nextBasis=units(command.basisUSDT??'');
+      if((next===0n)!==(nextBasis===0n))throw Error('Indica el valor en USDT correspondiente al saldo real en soles.');
+      const basisDelta=nextBasis-units(w.basisUSDT);w.balance=decimal(next);w.basisUSDT=decimal(nextBasis);entry(w,delta,basisDelta);
+    }else{const basis=valueUSDT(w,delta<0n?-delta:delta,rate);w.balance=decimal(next);entry(w,delta,delta<0n?-basis:basis); }
   } else if (command.type === 'sale' && command.items!==undefined) {
     recordComboSale(state,command,op,{units,decimal,rate,positive,wallet,debit,credit,entry,valueUSDT,divide,text,today:meta.businessDate||meta.date.slice(0,10)});
   } else if (command.type === 'sale') {
@@ -121,7 +129,9 @@ export function applyOperation(original, command, meta) {
     if(directBob)op.providerPaymentMode='direct_bob';
     if(!historical&&source.id==='loan-petty')throw Error('Pasa primero el dinero de caja chica a Binance.');
     if(historical&&!['BOB','USDT'].includes(source.currency))throw Error('Moneda de compra inválida.');
-    if (!historical && !profile && !directBob && p.paymentMode === 'prepago' && (!['CREDIT','BOB','USDT'].includes(source.currency) || source.providerId !== p.id)) throw Error('El proveedor requiere su propia cuenta de saldo.');
+    if (!historical && !profile && !directBob && p.paymentMode === 'prepago' && (!['CREDIT','BOB','USDT','PEN'].includes(source.currency) || source.providerId !== p.id)) throw Error('El proveedor requiere su propia cuenta de saldo.');
+    if(!historical&&!profile&&!directBob&&providerChargePolicies(state.providers).get(p.id)?.currency==='PEN'&&source.currency!=='PEN')throw Error('Actualiza primero Cygnus a soles en Capital.');
+    if(source.currency==='PEN'&&command.costCurrency&&command.costCurrency!=='PEN')throw Error('El costo de Cygnus se registra en soles.');
     if (!historical && !profile && !directBob && p.paymentMode === 'directo_binance' && source.currency !== 'USDT') throw Error('El pago directo requiere una billetera USDT.');
     if(destination?.id==='loan-petty')throw Error('Repón la caja chica desde Capital, no mediante el cobro de una venta.');
     if (destination&&!['BOB', 'USDT'].includes(destination.currency)) throw Error('El cobro debe recibirse en BOB o USDT.');
@@ -192,7 +202,7 @@ export function applyOperation(original, command, meta) {
       const delta=-signed(e.delta),basis=-signed(e.valueUSDT);
       const balance=units(w.balance)+delta;
       if(balance<0n)throw Error('No hay saldo suficiente para anular el movimiento en '+w.name);
-      if(w.currency==='CREDIT'){
+      if(hasBasis(w)){
         const nextBasis=units(w.basisUSDT)+basis;
         if(nextBasis<0n)throw Error('No se puede anular: el costo de los créditos ya fue consumido.');
         w.basisUSDT=decimal(nextBasis);
@@ -277,7 +287,11 @@ export function applyOperation(original, command, meta) {
     validateDirectedTransfer(state,command.intent,source,destination);
     const sent=positive(command.sent),received=positive(command.received),declaredFee=includedFee();
     let costUSDT,receivedUSDT,feeUSDT=0n,fee=declaredFee;
-    if(command.intent==='provider_recharge'){
+    if(command.intent==='provider_recharge'&&destination.currency==='PEN'){
+      if(declaredFee!==0n)throw Error('Incluye las comisiones en los USDT enviados.');
+      costUSDT=debit(source,sent,rate);receivedUSDT=costUSDT;fee=0n;feeUSDT=0n;
+      op.penPerUSDT=decimal(divide(received*SCALE,sent));
+    }else if(command.intent==='provider_recharge'){
       if(received>sent)throw Error('El importe recibido por el distribuidor no puede superar el total enviado.');
       fee=sent-received;
       if(declaredFee>fee)throw Error('La comisión indicada supera la diferencia entre el envío y el importe recibido.');
@@ -302,6 +316,7 @@ export function applyOperation(original, command, meta) {
     const source = wallet(state, command.sourceId), destination = wallet(state, command.destinationId);
     if(source.id==='loan-petty'||destination.id==='loan-petty')throw Error('Usa Prestar capital o Devolver capital para mover la caja chica.');
     if (source.id === destination.id) throw Error('El origen y el destino deben ser distintos.');
+    if(source.currency==='PEN'||destination.currency==='PEN')throw Error('Para recargar soles usa Recargar en el distribuidor.');
     if (source.currency === 'CREDIT') throw Error('Los créditos no son dinero líquido: no se pueden retirar como una transferencia.');
     const sent = positive(command.sent), received = positive(command.received), fee = units(command.fee ?? '0');
     const cross=source.currency!==destination.currency&&['BOB','USDT'].includes(destination.currency);
@@ -344,6 +359,7 @@ export function applyOperation(original, command, meta) {
     const w = wallet(state, command.walletId), amount = positive(command.amount);
     if(w.id==='loan-petty')throw Error('Usa Registrar préstamo, Prestar capital o Devolver capital para la caja chica.');
     const incoming = command.type === 'deposit';
+    if(w.currency==='PEN')throw Error('Usa Recargar o Establecer saldo para el proveedor en soles.');
     if (!incoming && w.currency === 'CREDIT') throw Error('Los créditos no son retirables.');
     const basis = incoming ? (w.currency === 'CREDIT' ? positive(command.basisUSDT) : valueUSDT(w, amount, rate)) : debit(w, amount, rate);
     if (incoming) credit(w, amount, basis);
@@ -384,7 +400,7 @@ export function completeHistoricalSalePrice(target,{unitPrice,currency},now){
 export function capital(state, exchangeRate) {
   const rate = positive(exchangeRate); let liquid = 0n, retained = 0n;
   for (const w of state.wallets) {
-    if (w.currency === 'CREDIT') retained += units(w.basisUSDT ?? '0');
+    if (hasBasis(w)) retained += units(w.basisUSDT ?? '0');
     else if(w.providerId)retained += valueUSDT(w, units(w.balance), rate);
     else liquid += valueUSDT(w, units(w.balance), rate);
   }

@@ -32,7 +32,7 @@ export function validateBackup(b){
     }
     const slots=new Set();
     const amount=rows.reduce((total,l,i)=>{
-      if(!l||l.number!==i+1||typeof l.product!=='string'||!l.product.trim()||l.product.length>300||!s.providers.some(p=>p.id===l.providerId)||!['BOB','USDT'].includes(l.costCurrency)||!validDate(l.purchasedAt)||l.purchasedAt>o.saleDate||l.expiresAt&&(!validDate(l.expiresAt)||l.expiresAt<o.saleDate))throw Error('Cuenta de combo inválida.');
+      if(!l||l.number!==i+1||typeof l.product!=='string'||!l.product.trim()||l.product.length>300||!s.providers.some(p=>p.id===l.providerId)||!['BOB','USDT','PEN'].includes(l.costCurrency)||!validDate(l.purchasedAt)||l.purchasedAt>o.saleDate||l.expiresAt&&(!validDate(l.expiresAt)||l.expiresAt<o.saleDate))throw Error('Cuenta de combo inválida.');
       if(shared){
         if(l.inventoryId||l.slotNumber!=null||l.providerId!==o.providerId||l.costCurrency!=='BOB'||l.cost!==null||
           l.costBOB!==null||l.costUSDT!==null||l.costEvidence!=='combo_total'||l.alreadyPaid!==true)throw Error('El costo total no admite desglose por cuenta.');
@@ -47,7 +47,7 @@ export function validateBackup(b){
   validateInventory(s,b.operations);
   const ids=new Set(),balances=new Map(),bases=new Map();
   const signed=v=>String(v).startsWith('-')?-units(String(v).slice(1)):units(v);
-  for(const w of s.wallets){if(typeof w.id!=='string'||ids.has(w.id)||!['BOB','USDT','CREDIT'].includes(w.currency)||typeof w.name!=='string')throw Error('Billetera inválida.');ids.add(w.id);units(w.balance);if(w.currency==='CREDIT')units(w.basisUSDT);balances.set(w.id,0n);bases.set(w.id,0n);}
+  for(const w of s.wallets){if(typeof w.id!=='string'||ids.has(w.id)||!['BOB','USDT','CREDIT','PEN'].includes(w.currency)||typeof w.name!=='string')throw Error('Billetera inválida.');ids.add(w.id);units(w.balance);if(['CREDIT','PEN'].includes(w.currency))units(w.basisUSDT);balances.set(w.id,0n);bases.set(w.id,0n);}
   const opIds=new Set(),keys=new Set(),recognizedSales=new Set();
   for(const o of b.operations){
     if(typeof o.id!=='string'||typeof o.idempotencyKey!=='string'||opIds.has(o.id)||keys.has(o.idempotencyKey)||!Number.isFinite(Date.parse(o.date))||!['sale','transfer','deposit','withdrawal','reversal','set_balance','loan_receive','loan_repay','loan_draw','loan_refill','inventory_purchase','salary','finance_baseline','supplier_payment','budget_expense'].includes(o.type)||typeof o.fingerprint!=='string'||!Array.isArray(o.entries))throw Error('Operación inválida.');
@@ -80,7 +80,7 @@ export function validateBackup(b){
       const [entry]=o.entries;
       if(typeof o.resellerSaleId!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(o.resellerSaleId)||
          o.idempotencyKey!=='reseller-supplier-payment:'+o.resellerSaleId||o.entries.length!==1||!entry||
-         !['BOB','USDT'].includes(entry.currency)||signed(entry.delta)>=0n||signed(entry.valueUSDT)>0n||
+         !['BOB','USDT','PEN'].includes(entry.currency)||signed(entry.delta)>=0n||signed(entry.valueUSDT)>0n||
          signed(o.profitUSDT)!==0n||(o.profitBOB!=null&&signed(o.profitBOB)!==0n)||
          o.incomeUSDT!=null||o.costUSDT!=null||o.feeUSDT!=null)throw Error('Pago de distribuidor de reventa inválido.');
     }
@@ -89,16 +89,16 @@ export function validateBackup(b){
   }
   const baselines=b.operations.filter(o=>o.type==='finance_baseline');
   if(baselines.length>1||Boolean(s.financeBaseline)!==(baselines.length===1)||(s.financeBaseline&&s.financeBaseline.date!==baselines[0]?.date))throw Error('El punto de inicio de la asesoría no coincide con su registro.');
-  for(const w of s.wallets)if(balances.get(w.id)!==units(w.balance)||(w.currency==='CREDIT'&&bases.get(w.id)!==units(w.basisUSDT)))throw Error('Los saldos no coinciden con los movimientos del backup.');
+  for(const w of s.wallets)if(balances.get(w.id)!==units(w.balance)||(['CREDIT','PEN'].includes(w.currency)&&bases.get(w.id)!==units(w.basisUSDT)))throw Error('Los saldos no coinciden con los movimientos del backup.');
   const providerIds=new Set();for(const p of s.providers){
     if(typeof p.id!=='string'||providerIds.has(p.id)||typeof p.name!=='string'||!['prepago','directo_binance','directo_bob','sin_configurar'].includes(p.paymentMode))throw Error('Proveedor inválido.');
     if(units(p.commissionPct)>=units('100'))throw Error('Comisión inválida.');
     const w=s.wallets.find(w=>w.id===p.walletId);
-    if(p.paymentMode==='prepago'&&(!w||!['CREDIT','BOB','USDT'].includes(w.currency)||w.providerId!==p.id))throw Error('Saldo de proveedor inválido.');
+    if(p.paymentMode==='prepago'&&(!w||!['CREDIT','BOB','USDT','PEN'].includes(w.currency)||w.providerId!==p.id))throw Error('Saldo de proveedor inválido.');
     if(p.paymentMode==='directo_binance'&&(!w||w.currency!=='USDT'))throw Error('Método directo inválido.');
     providerIds.add(p.id);
   }
-  const offerIds=new Set();for(const o of s.offers){if(typeof o.id!=='string'||offerIds.has(o.id)||typeof o.product!=='string'||!providerIds.has(o.providerId)||!Array.isArray(o.history)||!['BOB','USDT','USD','CREDIT'].includes(o.currency)||!['meses','dias','unico','pendiente'].includes(o.unit))throw Error('Catálogo inválido.');offerIds.add(o.id);if(o.price!=null)units(o.price);}
+  const offerIds=new Set();for(const o of s.offers){if(typeof o.id!=='string'||offerIds.has(o.id)||typeof o.product!=='string'||!providerIds.has(o.providerId)||!Array.isArray(o.history)||!['BOB','USDT','USD','CREDIT','PEN'].includes(o.currency)||!['meses','dias','unico','pendiente'].includes(o.unit))throw Error('Catálogo inválido.');offerIds.add(o.id);if(o.price!=null)units(o.price);}
   // Reconstruye deuda y uso del capital desde el libro de operaciones.
   const loans=s.loans||[];if(!Array.isArray(loans)||loans.length>10000)throw Error('Préstamos inválidos.');
   const loanIds=new Set();
