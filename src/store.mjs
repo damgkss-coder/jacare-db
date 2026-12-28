@@ -289,7 +289,7 @@ export class Store {
            FROM jsonb_to_recordset(CASE jsonb_typeof(w.data->'wallets') WHEN 'array' THEN w.data->'wallets' ELSE '[]'::jsonb END)
            AS balances(id text,"providerId" text,currency text,archived boolean,"migratedTo" text)
            WHERE p.archived IS NOT TRUE AND p."paymentMode"='prepago' AND balances.id=p."walletId" AND balances.id<>'loan-petty'
-             AND balances."providerId"=p.id AND balances.currency IN ('BOB','USDT') AND balances.archived IS NOT TRUE
+             AND balances."providerId"=p.id AND balances.currency IN ('BOB','USDT','PEN') AND balances.archived IS NOT TRUE
              AND COALESCE(balances."migratedTo",'')='' LIMIT 1) wallet ON TRUE) AS providers,
         CASE WHEN cardinality($1::text[])>0 THEN
           (SELECT COALESCE(jsonb_agg(to_jsonb(a)),'[]'::jsonb)

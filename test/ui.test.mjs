@@ -195,11 +195,31 @@ test('DOM simulado: cinco vistas, catálogo, formularios, login y escape de dato
   setSaleProvider('currency-test-usdt');
   assert.equal(currencyForm.elements.costCurrency.value,'USDT');
   assert.match(preview(),/455,00 Bs = -410,00 Bs/);
-  setSaleProvider('currency-test-unconfigured');
-  currencyForm.elements.historyMode.value='history';vm.runInContext('salePreview()',context);
-  currencyForm.elements.costCurrency.value='BOB';vm.runInContext('salePreview()',context);
-  assert.equal(currencyForm.elements.costCurrency.disabled,false);
-  assert.equal(currencyForm.querySelector('button.primary').disabled,false);
+  vm.runInContext(`
+    state.providers.push({id:'currency-test-cygnus',name:'Cygnus Streaming',paymentMode:'prepago',walletId:'currency-test-pen-wallet',chargePolicy:{key:'cygnus-stream',mode:'prepaid',currency:'PEN'}});
+    state.wallets.push({id:'currency-test-pen-wallet',name:'Cygnus Streaming',currency:'PEN',balance:'34.000000',basisUSDT:'10.000000',providerId:'currency-test-cygnus'});
+    saleProviderChanged()
+  `,context);
+  // Reopen the form so that options include Cygnus.
+  vm.runInContext('saleForm()',context);
+  const penForm=document.querySelector('#sale-form');
+  penForm.elements.providerId.value='currency-test-cygnus';
+  vm.runInContext('saleProviderChanged()',context);
+  penForm.elements.cost.value='16';penForm.elements.received.value='80';penForm.elements.rate.value='13';penForm.elements.destinationId.value='bank';
+  vm.runInContext('salePreview()',context);
+  assert.equal(penForm.elements.costCurrency.value,'PEN');
+  assert.match(preview(),/80,00 Bs − 61,18 Bs = 18,82 Bs/);
+  assert.match(vm.runInContext("rechargeOverview('provider_recharge','USDT','PEN',10,34)",context),/3,40 soles por USDT/);
+  assert.equal(vm.runInContext("canRechargeWallet(wallet('currency-test-pen-wallet'))",context),true);
+  // Reopen original fixture and continue its historical-sale checks.
+  vm.runInContext('saleForm()',context);
+  const restoredCurrencyForm=document.querySelector('#sale-form');
+  restoredCurrencyForm.elements.providerId.value='currency-test-unconfigured';vm.runInContext('saleProviderChanged()',context);
+  restoredCurrencyForm.elements.cost.value='35';restoredCurrencyForm.elements.received.value='45';restoredCurrencyForm.elements.rate.value='13';restoredCurrencyForm.elements.destinationId.value='bank';
+  restoredCurrencyForm.elements.historyMode.value='history';vm.runInContext('salePreview()',context);
+  restoredCurrencyForm.elements.costCurrency.value='BOB';vm.runInContext('salePreview()',context);
+  assert.equal(restoredCurrencyForm.elements.costCurrency.disabled,false);
+  assert.equal(restoredCurrencyForm.querySelector('button.primary').disabled,false);
   assert.match(preview(),/45,00 Bs − 35,00 Bs = 10,00 Bs de ganancia/);
   assert.match(preview(),/Saldos actuales intactos/);
   vm.runInContext(`state.providers=state.providers.filter(p=>!p.id.startsWith('currency-test-'));state.wallets=state.wallets.filter(w=>!w.id.startsWith('currency-test-'));modal.close();`,context);

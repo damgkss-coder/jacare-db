@@ -1,5 +1,5 @@
 import {prepareProfileSale,validDate} from './inventory.mjs';
-import {isDirectPurchaseProvider,directBobPurchaseWallet} from './provider-charge-policy.mjs';
+import {isDirectPurchaseProvider,directBobPurchaseWallet,providerChargePolicies} from './provider-charge-policy.mjs';
 
 export function recordComboSale(state,command,op,h){
  const {units,decimal,rate,positive,wallet,debit,credit,entry,valueUSDT,divide,text,today}=h;
@@ -53,7 +53,8 @@ export function recordComboSale(state,command,op,h){
     directBob?directBobPurchaseWallet(state,p,item.directProviderPayment,item.costCurrency):wallet(state,p.walletId);
    if(manualSource&&!['BOB','USDT'].includes(source.currency))throw Error('Moneda de compra inválida.');
    if(source.id==='loan-petty')throw Error('Pasa primero el dinero de caja chica a Binance.');
-   if(!manualSource&&!directBob&&p.paymentMode==='prepago'&&(!['BOB','USDT'].includes(source.currency)||source.providerId!==p.id))throw Error('El proveedor requiere su propia cuenta de saldo en BOB o USDT.');
+   if(!manualSource&&!directBob&&p.paymentMode==='prepago'&&(!['BOB','USDT','PEN'].includes(source.currency)||source.providerId!==p.id))throw Error('El proveedor requiere su propia cuenta de saldo.');
+   if(!manualSource&&!directBob&&providerChargePolicies(state.providers).get(p.id)?.currency==='PEN'&&source.currency!=='PEN')throw Error('Actualiza primero Cygnus a soles en Capital.');
    if(!manualSource&&!directBob&&p.paymentMode==='directo_binance'&&source.currency!=='USDT')throw Error('El pago directo requiere una billetera USDT.');
    const expiry=item.expiresAt||'';
    if(expiry&&(!validDate(expiry)||expiry<saleDate))throw Error('Vencimiento inválido.');
