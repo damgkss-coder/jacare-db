@@ -1,5 +1,6 @@
 import {validateRestoredComboPlans} from './combo-plan.mjs';
 import {validDate,validateInventory} from './inventory.mjs';
+import {validateRenewal} from './renewal.mjs';
 import {validateAccounts} from './accounts.mjs';
 import { units,decimal } from './ledger.mjs';
 export function validateBackup(b){
@@ -51,6 +52,7 @@ export function validateBackup(b){
   const opIds=new Set(),keys=new Set(),recognizedSales=new Set();
   for(const o of b.operations){
     if(typeof o.id!=='string'||typeof o.idempotencyKey!=='string'||opIds.has(o.id)||keys.has(o.idempotencyKey)||!Number.isFinite(Date.parse(o.date))||!['sale','transfer','deposit','withdrawal','reversal','set_balance','loan_receive','loan_repay','loan_draw','loan_refill','inventory_purchase','salary','finance_baseline','supplier_payment','budget_expense'].includes(o.type)||typeof o.fingerprint!=='string'||!Array.isArray(o.entries))throw Error('Operación inválida.');
+    validateRenewal(o,s);
     if(o.comboCostBasis!==undefined&&!Array.isArray(o.comboItems))throw Error('Costo de combo sin sus cuentas.');
     if(o.historical&&(o.entries.length||!['sale','reversal','inventory_purchase'].includes(o.type)))throw Error('Venta histórica con movimientos inválidos.');
     opIds.add(o.id);keys.add(o.idempotencyKey);signed(o.profitUSDT);units(o.rate);

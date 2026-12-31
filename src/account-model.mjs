@@ -1,7 +1,7 @@
 // Fichas operativas: nunca modifican importes ni saldos de la venta.
 export function addSaleAccount(state,op){
  state.accounts??=[];
- if(op.type!=='sale')return;
+ if(op.type!=='sale'||op.renewalAccountId)return;
  if(Array.isArray(op.comboItems)){
   for(const item of op.comboItems){
    if(state.accounts.some(a=>a.saleId===op.id&&a.comboItem===item.number))continue;
