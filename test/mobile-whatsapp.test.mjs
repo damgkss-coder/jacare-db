@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import {parseHTML} from 'linkedom';
+import {accountMessage,whatsappLink} from '../public/account-messages.js';
+import {comboCents,comboTotals} from '../public/combo-plan.js';
+import {MemoryStore} from '../src/store.mjs';
+import {report} from '../src/analytics.mjs';
+
+for(const path of ['/mobile','/'])test('WhatsApp renewal from '+path+' preserves the edited message and opens the correct destination',async()=>{
+ const {window,document}=parseHTML(fs.readFileSync(new URL('../public/index.html',import.meta.url),'utf8'));
+ const navigations=[],popups=[],writes=[];
+ window.location={pathname:path,search:'',assign:url=>navigations.push(url)};
+ window.open=(...args)=>popups.push(args);
+ const dialog=document.querySelector('#modal');
+ dialog.showModal=()=>dialog.open=true;dialog.close=()=>{dialog.open=false;};
+ const store=new MemoryStore(),state=await store.read(),summary=report(state,[]);
+ state.accounts.push({id:'wa-fixture',product:'Demo',client:{name:'Demo cliente',phone:'+59170000000'},expiresAt:'2027-01-12'});
+ class FixtureFormData{constructor(form){return [...form.querySelectorAll('textarea,input,select')].map(el=>[el.name,el.tagName==='SELECT'?(el.querySelector('option[selected]')||el.querySelector('option')).value:el.value]);}}
+ const context=vm.createContext({document,window,accountMessage,whatsappLink,comboCents,comboTotals,console,Intl,Date,URL,AbortSignal,crypto:globalThis.crypto,FormData:FixtureFormData,setTimeout,clearTimeout,setInterval:()=>0,sessionStorage:{getItem:()=>null},fetch:async(url,opts)=>{if(opts?.method&&opts.method!=='GET')writes.push(url);return {ok:true,json:async()=>url.includes('/report')?summary:state};}});
+ vm.runInContext(fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/gm,'')+';globalThis.ready=reload();',context);
+ await context.ready;
+ vm.runInContext("connectWhatsapp()",context);
+ assert.equal(!!document.querySelector('a[href="https://web.whatsapp.com/"]'),path==='/');
+ vm.runInContext("whatsappMenu('wa-fixture')",context);
+ assert.ok(document.querySelector('[data-kind="expiry"]'));
+ await vm.runInContext("prepareAccountMessage('wa-fixture','expiry')",context);
+ const form=document.querySelector('#account-message-form');
+ assert.match(form.querySelector('textarea').value,/renovarla/);
+ const edited='Recordatorio de prueba ✅\n¿Deseas renovar?';
+ form.querySelector('textarea').value=edited;
+ assert.equal(form.querySelector('[name="whatsappTarget"]').tagName,path==='/mobile'?'INPUT':'SELECT');
+ form.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+ await new Promise(resolve=>setImmediate(resolve));
+ const calls=path==='/mobile'?navigations:popups.map(args=>args[0]);
+ assert.equal(calls.length,1);
+ assert.equal(path==='/mobile'?popups.length:navigations.length,0);
+ const url=new URL(calls[0]);assert.equal(url.hostname,'wa.me');assert.equal(url.pathname,'/59170000000');assert.equal(url.searchParams.get('text'),edited);
+ assert.deepEqual(writes,[]);
+ vm.runInContext("account('wa-fixture').client.phone='';whatsappMenu('wa-fixture')",context);
+ assert.ok(document.querySelector('[data-action="account-edit"][data-id="wa-fixture"]'));
+ assert.equal(document.querySelector('[data-kind="expiry"]'),null);
+ const link=vm.runInContext("sellLink('+59170000000')",context);
+ assert.match(link,path==='/mobile'?/target="_self"/:/target="_blank"/);
+});
