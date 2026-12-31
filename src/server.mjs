@@ -55,7 +55,7 @@ files.set('/hq.js',['hq.js','text/javascript; charset=utf-8']);
 files.set('/hq.css',['hq.css','text/css; charset=utf-8']);
 export function makeServer(store,config){
   const hqPaused=config.hqEnabled===false, catalogPaused=config.catalogEnabled===false;
-  const auth=createAuth({password:config.password,secret:config.secret,secure:config.origin.startsWith('https:'),adminUser:config.adminUser||'admin',adminDisplay:config.adminName||'Administrador',trustProxy:!!config.trustProxy,findUser:name=>store.getUserByUsername(name)});
+  const auth=createAuth({password:config.password,secret:config.secret,secure:config.origin.startsWith('https:'),adminUser:config.adminUser||'admin',adminDisplay:config.adminName||'Administrador',trustProxy:!!config.trustProxy,findUser:name=>store.getUserByUsername(name),store});
   const authorizeCatalogScheduler=createCatalogSchedulerAuth({token:config.catalogSyncToken,githubEnabled:config.catalogSyncGithubEnabled===true,returnEvent:true});
   const webBotEnabled={tecno:config.webBotTecno===true,aflixa:config.webBotAflixa===true,premiumlatam:config.webBotPremiumLatam===true,cuentasbo:config.webBotCuentasBo===true,kous:config.webBotKous===true,bolivias1:config.webBot1Bolivias===true,lion:config.webBotLion===true};
   const authorizeWebBot=createCatalogSchedulerAuth({githubEnabled:Object.values(webBotEnabled).some(Boolean),expectedAudience:BROWSER_COLLECTOR_AUDIENCE,fetcher:config.webBotJwksFetch||fetch});
@@ -148,6 +148,7 @@ export function makeServer(store,config){
     res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src https:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     res.setHeader('Cache-Control','no-store');
+    if(config.origin.startsWith('https:'))res.setHeader('Strict-Transport-Security','max-age=31536000');
     const send=(status,data,type='application/json; charset=utf-8')=>{res.writeHead(status,{'Content-Type':type});res.end(type.startsWith('application/json')?JSON.stringify(data):data);};
     try{
       const url=new URL(req.url,config.origin),p=url.pathname;
@@ -359,25 +360,30 @@ export function makeServer(store,config){
       const mutation=req.method==='POST'||patchReseller;
       if(!patchReseller&&!['GET','POST'].includes(req.method))return send(405,{error:'Método no permitido.'});
       if(mutation&&(req.headers.origin!==config.origin||req.headers['x-jacare-request']!=='1'||!req.headers['content-type']?.startsWith('application/json')))return send(403,{error:'Origen de solicitud no permitido.'});
-      async function body(){let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>5_000_000)throw Error('Archivo o solicitud demasiado grande (máximo 5 MB).');chunks.push(chunk);}try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw Error('JSON inválido.');}}
+      async function body(){let size=0;const maxBody=p==='/api/login'||p==='/api/security/admin-mfa'?4096:5_000_000;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>maxBody)throw Error('Archivo o solicitud demasiado grande.');chunks.push(chunk);}try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw Error('JSON inválido.');}}
       if(p==='/api/login'&&mutation){
         const requested=req.headers['x-jacare-session'];
         if(requested!==undefined&&requested!=='login')return send(400,{error:'Modo de sesión no admitido.'});
         const b=await body();
         try{
-          const {cookie,user}=await auth.login(b.username,b.password,auth.clientIp(req),{scoped:requested==='login'});
+          const {cookie,user}=await auth.login(b.username,b.password,auth.clientIp(req),{scoped:requested==='login',secondFactor:b.secondFactor});
           res.setHeader('Set-Cookie',cookie);
           if(user.id!==ADMIN_ID)await store.updateUser(user.id,u=>({...u,lastLoginAt:new Date().toISOString()}));
           return send(200,{ok:true,user:{id:user.id,username:user.username,name:user.name,role:user.role}});
         }catch(e){if(e.code||e instanceof TypeError)throw e;return send(401,{error:e.message});}
       }
-      const uid=auth.session(req,{legacyAdminFallback:p==='/api/hq'});let me=null;
+      const uid=await auth.session(req,{legacyAdminFallback:p==='/api/hq'});let me=null;
       if(uid===ADMIN_ID)me=auth.admin;
       else if(uid){const u=await store.getUser(uid);if(u&&u.active!==false)me={id:u.id,username:u.username,name:u.name,role:u.role||'seller',active:true};}
       if(!me)return send(401,{error:'Inicia sesión para continuar.'});
       const expected=req.headers['x-jacare-actor'];
       if(expected!==undefined&&expected!==me.id)return send(409,{code:'session_changed',error:'La sesión de esta pestaña cambió. Vuelve a iniciar sesión para continuar.'});
       const admin=isAdmin(me),forbid=()=>send(403,{error:'Esta acción solo la puede hacer el administrador.'});
+      if(p==='/api/security/admin-mfa'){
+        if(!admin)return forbid();
+        if(req.method==='GET')return send(200,await auth.mfaStatus());
+        if(mutation)return send(200,await auth.mfaAction(await body(),auth.clientIp(req)));
+      }
       if(p==='/api/logout'&&mutation){res.setHeader('Set-Cookie',auth.logout(req));return send(200,{ok:true});}
       if(isResellerSales)return await resellerSalesApi({store,me,method:req.method,id:resellerSaleId,secretId,secret:config.secret,body,send});
       if(p===RESELLER_SUPPORT_PATH)return await resellerSupportApi({store,me,method:req.method,body,send,

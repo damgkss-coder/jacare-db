@@ -1,3 +1,4 @@
+import {adminSecurityDefault} from './admin-security.mjs';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { applyOperation,completeHistoricalSalePrice,units } from './ledger.mjs';
@@ -57,11 +58,36 @@ async function readReconciliationSnapshot(c,id,state,sale){
   return {sale,state,operations:ops.map(x=>x.data),archived:prior.length!==0};
 }
 export class Store {
-  constructor(pool) { this.pool=pool; }
+  constructor(pool) { this.pool=pool;this.lastLoginCleanup=0; }
   async init() {
     await this.pool.query(await readFile(new URL('./schema.sql',import.meta.url),'utf8'));
     await this.pool.query('INSERT INTO workspace(id,data) VALUES(1,$1) ON CONFLICT(id) DO NOTHING',[seed]);
+    await this.pool.query('INSERT INTO admin_security(id,data) VALUES(1,$1) ON CONFLICT(id) DO NOTHING',[adminSecurityDefault()]);
   }
+  async readAdminSecurity(){const {rows:[r]}=await this.pool.query('SELECT data FROM admin_security WHERE id=1');if(!r)throw Error('La configuración de seguridad no está disponible.');return r.data;}
+  async changeAdminSecurity(fn){
+    const c=await this.pool.connect();
+    try{
+      await c.query('BEGIN');
+      const {rows:[r]}=await c.query('SELECT data FROM admin_security WHERE id=1 FOR UPDATE');
+      if(!r)throw Error('La configuración de seguridad no está disponible.');
+      const result=await fn(r.data);
+      await c.query('UPDATE admin_security SET data=$1 WHERE id=1',[r.data]);
+      await c.query('COMMIT');return result;
+    }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+  }
+  async reserveLoginAttempt(bucket,limit,now){
+    if(now-this.lastLoginCleanup>=60000){
+      this.lastLoginCleanup=now;
+      await this.pool.query('DELETE FROM login_attempts WHERE expires_at<=$1',[now]);
+    }
+    const {rows}=await this.pool.query(`INSERT INTO login_attempts(bucket,attempts,expires_at) VALUES($1,1,$3::bigint+900000)
+      ON CONFLICT(bucket) DO UPDATE SET attempts=CASE WHEN login_attempts.expires_at<=$3::bigint THEN 1 ELSE login_attempts.attempts+1 END,
+      expires_at=CASE WHEN login_attempts.expires_at<=$3::bigint THEN $3::bigint+900000 ELSE login_attempts.expires_at END
+      WHERE login_attempts.expires_at<=$3::bigint OR login_attempts.attempts<$2 RETURNING attempts`,[bucket,limit,now]);
+    return rows.length>0;
+  }
+  async clearLoginAttempt(bucket){await this.pool.query('DELETE FROM login_attempts WHERE bucket=$1',[bucket]);}
   async read(userId=null) {
     // Una transacción de lectura coherente: saldos e historial del mismo instante.
     // Con userId solo se leen las operaciones de ese vendedor (y las anulaciones de sus ventas).
@@ -468,8 +494,21 @@ export class Store {
 }
 // Solo para pruebas/vista previa. Nunca se selecciona automáticamente en producción.
 export class MemoryStore {
-  constructor(){this.users=new Map();this.resellerSales=new Map();this.resellerSupport=new Map();this.budgetWithdrawals=new Map();this.archive=[];this.state=structuredClone(seed);this.state.operations=[];this.state.revision=0;this.tail=Promise.resolve();this.usage=0;}
+  constructor(){this.users=new Map();this.resellerSales=new Map();this.resellerSupport=new Map();this.budgetWithdrawals=new Map();this.archive=[];this.state=structuredClone(seed);this.state.operations=[];this.state.revision=0;this.tail=Promise.resolve();this.usage=0;this.adminSecurity=adminSecurityDefault();this.securityTail=Promise.resolve();this.loginAttempts=new Map();}
   async init(){}
+  async readAdminSecurity(){return structuredClone(this.adminSecurity);}
+  async changeAdminSecurity(fn){
+    const run=this.securityTail.then(async()=>{const next=structuredClone(this.adminSecurity),result=await fn(next);this.adminSecurity=next;return result;});
+    this.securityTail=run.catch(()=>{});return run;
+  }
+  async reserveLoginAttempt(bucket,limit,now){
+    for(const [key,v] of this.loginAttempts)if(v.expiresAt<=now)this.loginAttempts.delete(key);
+    const row=this.loginAttempts.get(bucket)||{count:0,expiresAt:now+900000};
+    if(row.count>=limit)return false;
+    row.count++;this.loginAttempts.set(bucket,row);return true;
+  }
+  async clearLoginAttempt(bucket){this.loginAttempts.delete(bucket);}
+
   async read(userId=null){
     const s=structuredClone(this.state);
     if(userId){const mine=new Set(s.operations.filter(o=>o.userId===userId).map(o=>o.id));s.operations=s.operations.filter(o=>mine.has(o.id)||mine.has(o.reverses));}

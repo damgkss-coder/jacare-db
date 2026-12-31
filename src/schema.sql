@@ -71,3 +71,15 @@ CREATE TABLE IF NOT EXISTS reseller_support (
 );
 CREATE INDEX IF NOT EXISTS reseller_support_owner_idx ON reseller_support (reseller_id, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS reseller_support_created_idx ON reseller_support (created_at DESC,id DESC);
+
+-- Security state is independent of sales/backups returned to the browser.
+CREATE TABLE IF NOT EXISTS admin_security (
+ id INTEGER PRIMARY KEY CHECK (id=1),
+ data JSONB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS login_attempts (
+ bucket TEXT PRIMARY KEY,
+ attempts INTEGER NOT NULL CHECK (attempts>=0),
+ expires_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS login_attempts_expiry_idx ON login_attempts(expires_at);
