@@ -179,7 +179,7 @@ export function makeServer(store,config){
               revision=cached.state.revision;
             }
             if(!lastQuote||Date.now()-quoteAt>=60000){lastQuote=await quote();quoteAt=Date.now();}
-            const snap=vaultSnapshot(cached.state,cached.operations,lastQuote);
+            const snap=vaultSnapshot(cached.state,cached.operations,lastQuote,new Date(),cached.withdrawals);
             const {asOf,...stable}=snap,key=JSON.stringify(stable);
             if(key!==last){last=key;res.write('data: '+JSON.stringify(snap)+'\n\n');}
             else res.write(': heartbeat\n\n');
