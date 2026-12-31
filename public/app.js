@@ -210,7 +210,7 @@ const sellerFinanceActive=()=>page==='finance'&&isSeller();
 const resellerViewActive=()=>onAssignedSales()||sellerFinanceActive()||onResellerAccounts();
 const resellerPhoneCountries=[['591','Bolivia +591'],['51','Perú +51'],['54','Argentina +54'],['55','Brasil +55'],['56','Chile +56'],['57','Colombia +57'],['52','México +52'],['34','España +34'],['1','EE. UU. / Canadá +1'],['other','Otro / número completo']];
 const resellerTypes=['Individual','Perfil','Cuenta completa','Activación en tu cuenta','Otro'];
-const sellLink=phone=>/^\+[1-9]\d{6,14}$/.test(phone||'')?`<a href="https://wa.me/${phone.slice(1)}" target="_blank" rel="noopener noreferrer">Abrir WhatsApp</a>`:'';
+const sellLink=phone=>/^\+[1-9]\d{6,14}$/.test(phone||'')?`<a href="https://wa.me/${phone.slice(1)}" target="${mobileEntry()?'_self':'_blank'}" rel="noopener noreferrer">Abrir WhatsApp</a>`:'';
 function resellerLegacyRows(){
   const byOperation=new Map();
   for(const a of state.accounts||[]){
@@ -1251,7 +1251,12 @@ document.addEventListener('submit',async e=>{
       messagePreview(a,accountMessage('delivery',a,{password:secret.password,pin:b.noPin==='on'?'':b.pin}));
     }
     else if(f.id==='account-message-form'){
-      const a=account(f.dataset.id);window.open(whatsappLink(a.client.phone,b.message,b.whatsappTarget==='web'),'_blank','noopener,noreferrer');modal.close();
+      const a=account(f.dataset.id),url=whatsappLink(a.client.phone,b.message,b.whatsappTarget==='web');
+      // Android WebView does not support new windows. A main-frame HTTPS navigation
+      // reaches its existing external-link handler, leaving Central open.
+      if(mobileEntry())window.location.assign(url);
+      else window.open(url,'_blank','noopener,noreferrer');
+      modal.close();
       toast('Mensaje preparado. Pulsa Enviar en WhatsApp; Jacare no lo envía automáticamente.');
     }
     else if(f.id==='balance-form')await saveOperation({type:'set_balance',walletId:f.dataset.id,expectedBalance:f.dataset.balance,amount:b.amount,currency:b.currency,basisUSDT:b.basisUSDT,rate:state.settings.rate,note:b.note});
@@ -1895,7 +1900,7 @@ function personalAccountsView(){
    normalizeAccountSearch([a.product,a.username,a.client?.name,a.code,a.accountType,a.notes,accountProviderName(a)].join(' ')).includes(query))
    .sort((a,b)=>(a.expiresAt||'9999').localeCompare(b.expiresAt||'9999')||String(a.client?.name).localeCompare(String(b.client?.name)));
  return head('Mis cuentas','Servicios de uso personal y regalos. No son ventas ni inventario de Jacaré Store.',
-   '<div class="actions">'+button('wa-connect','Vincular mi WhatsApp')+button('personal-bulk','＋ Varias cuentas')+button('account-new','＋ Cuenta personal','','class="primary"')+'</div>')+
+   '<div class="actions">'+button('wa-connect',mobileEntry()?'WhatsApp del dispositivo':'Vincular mi WhatsApp')+button('personal-bulk','＋ Varias cuentas')+button('account-new','＋ Cuenta personal','','class="primary"')+'</div>')+
    accountViewScopes()+`<section class="panel account-groups"><h2>Uso personal · ${rows.length} ${rows.length===1?'cuenta':'cuentas'}</h2>
    <div class="filters"><label>Buscar cuenta o beneficiario<input id="account-search" value="${esc(accountSearch)}" placeholder="Producto, correo, perfil o persona"></label>
    <label>Mostrar<select id="account-filter">${accountFilterOptions()}</select></label></div>
@@ -1929,7 +1934,7 @@ function accountsView(){
    (`${a.product} ${a.username} ${a.client?.name} ${a.code} ${a.comboName||''} ${accountProviderName(a)}`).toLowerCase().includes(query)
  ).filter(a=>accountFilter==='soon'?!a.cancelled&&a.expiresAt&&days(a.expiresAt)>=0&&days(a.expiresAt)<5:accountFilter==='expired'?a.expiresAt&&days(a.expiresAt)<0:true)
  .sort((a,b)=>(a.expiresAt||'9999').localeCompare(b.expiresAt||'9999'));
- return head('Tus cuentas, siempre a mano.','Accesos, clientes y vencimientos. Editar una ficha no mueve dinero.',`<div class="actions">${button('wa-connect','Vincular mi WhatsApp')}${button('account-import','Incorporar ventas anteriores')}${isSeller()?'':button('combo-new','＋ Registrar combo')}${button('account-new','＋ Cuenta','','class="primary"')}</div>`)
+ return head('Tus cuentas, siempre a mano.','Accesos, clientes y vencimientos. Editar una ficha no mueve dinero.',`<div class="actions">${button('wa-connect',mobileEntry()?'WhatsApp del dispositivo':'Vincular mi WhatsApp')}${button('account-import','Incorporar ventas anteriores')}${isSeller()?'':button('combo-new','＋ Registrar combo')}${button('account-new','＋ Cuenta','','class="primary"')}</div>`)
   +accountViewScopes()+`<div class="account-section-picker"><label>Sección<select id="account-section">${sections.map(([v,l])=>opt(v,l,accountSection)).join('')}</select></label></div>`
   +(showInventory?inventoryPanel():`<section class="panel account-groups"><h2>${showOffers?'Ofertas y combos por cliente':'Cuentas por cliente'}</h2><div class="filters"><label>Buscar cuenta o cliente<input id="account-search" value="${esc(accountSearch)}" placeholder="Producto, cliente, combo, proveedor o código"></label><label>Mostrar<select id="account-filter">${[['active','Todas sin archivar'],['soon','Vencen en menos de 5 días'],['expired','Vencidas'],['archived','Archivadas']].map(([v,l])=>opt(v,l,accountFilter)).join('')}</select></label></div>
   <p class="help">${showOffers?'Aquí aparecen los combos de ofertas ya registrados. Usa «Registrar combo» para anotar una venta con varios servicios.':'Despliega el nombre del cliente para ver sus fichas. Las ventas nuevas crean su ficha automáticamente.'}</p>
@@ -1950,6 +1955,10 @@ async function revealAccount(id){
 }
 function whatsappMenu(id){
  const a=account(id);if(!a)return;
+ if(!/^\+[1-9]\d{6,14}$/.test(a.client?.phone||'')){
+  openModal('WhatsApp · '+(a.client?.name||'Cliente'),`<p>Falta el WhatsApp del destinatario con código de país. Añádelo en la ficha para preparar los mensajes.</p><div class="actions">${button('account-edit','Añadir o corregir WhatsApp',id,'class="primary"')}${button('close','Cerrar')}</div>`);
+  return;
+ }
  openModal('WhatsApp · '+(a.client?.name||'Cliente'),`<p>${esc(a.product)} · ${esc(a.client?.phone||'Falta el teléfono del cliente')}</p><div class="message-menu">${button('wa-template','🔑 Entrega de datos y reglas',id,'data-kind="delivery"')}${button('wa-template','📋 Reglas de uso',id,'data-kind="rules"')}${button('wa-template','📅 Recordatorio de vencimiento',id,'data-kind="expiry"')}</div><p class="help gap">Revisa el mensaje antes de abrir WhatsApp. Se utilizará la sesión de WhatsApp que tengas abierta en este dispositivo. Tú pulsas Enviar.</p>`);
 }
 let messageEpoch=0;
@@ -1963,9 +1972,13 @@ async function prepareAccountMessage(id,kind){
  }else messagePreview(a,accountMessage(kind,a));
 }
 function messagePreview(a,message){
- openModal('Revisar mensaje · '+(a.client.name||'Cliente'),`<form id="account-message-form" data-id="${esc(a.id)}" class="form"><p class="full"><b>Para ${esc(a.client.name||'Cliente')}</b> · ${esc(a.client.phone)}</p><label class="full">Mensaje editable<textarea name="message" class="message-preview" maxlength="6000" required>${esc(message)}</textarea></label>${select('whatsappTarget','Abrir en',opt('auto','WhatsApp del dispositivo','auto')+opt('web','WhatsApp Web','auto'))}<p class="help full">Abrir el chat no envía el mensaje. Comprueba el destinatario y pulsa Enviar en WhatsApp.</p><p class="error full" role="alert"></p><div class="actions full"><button class="primary">Abrir chat con este mensaje</button>${button('close','Cancelar')}</div></form>`);
+ openModal('Revisar mensaje · '+(a.client.name||'Cliente'),`<form id="account-message-form" data-id="${esc(a.id)}" class="form"><p class="full"><b>Para ${esc(a.client.name||'Cliente')}</b> · ${esc(a.client.phone)}</p><label class="full">Mensaje editable<textarea name="message" class="message-preview" maxlength="6000" required>${esc(message)}</textarea></label>${mobileEntry()?'<input type="hidden" name="whatsappTarget" value="auto"><p class="help full">Se abrirá el chat en el WhatsApp del teléfono (WhatsApp o Business, según tu Android).</p>':select('whatsappTarget','Abrir en',opt('auto','WhatsApp del dispositivo','auto')+opt('web','WhatsApp Web','auto'))}<p class="help full">Abrir el chat no envía el mensaje. Comprueba el destinatario y pulsa Enviar en WhatsApp.</p><p class="error full" role="alert"></p><div class="actions full"><button class="primary">Abrir chat con este mensaje</button>${button('close','Cancelar')}</div></form>`);
 }
 function connectWhatsapp(){
+ if(mobileEntry()){
+  openModal('WhatsApp del dispositivo',`<p>No necesitas vincular un QR en Central móvil. Inicia sesión en WhatsApp o WhatsApp Business en este teléfono.</p><ol><li>En Cuentas, abre la ficha del destinatario y verifica su número con código de país.</li><li>Pulsa WhatsApp y elige Entrega, Reglas o Recordatorio de vencimiento.</li><li>Revisa el texto y abre el chat. Si Android te pregunta qué aplicación usar, elige WhatsApp Business o WhatsApp.</li><li>Confirma el envío en WhatsApp.</li></ol><p class="help">Central prepara el mensaje, no lo envía por sí solo ni solicita acceso a tus contactos.</p><div class="actions">${button('close','Entendido','','class="primary"')}</div>`);
+  return;
+ }
  openModal('Vincular tu WhatsApp',`<p>Abre WhatsApp Web y vincula tu número allí. Jacare utilizará esa sesión al abrir los chats preparados.</p><ol><li>Abre WhatsApp Web con el botón de abajo.</li><li>En tu teléfono: WhatsApp → Dispositivos vinculados → Vincular un dispositivo.</li><li>Escanea el QR que muestra WhatsApp Web.</li><li>Vuelve a Cuentas y elige un mensaje desde WhatsApp ▾.</li></ol><p><a class="link-button" href="https://web.whatsapp.com/" target="_blank" rel="noopener noreferrer">Abrir WhatsApp Web para vincular</a></p><p class="help">La vinculación ocurre en WhatsApp, no dentro de Jacare. No se guarda tu QR ni se comprueba tu estado de conexión desde esta página. En el celular puedes abrir directamente tu aplicación de WhatsApp.</p>`);
 }
 modal.addEventListener('close',()=>{messageEpoch++;clearResellerSecret();sellerFormClients=[];$('#modal-body').replaceChildren();});
