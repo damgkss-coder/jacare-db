@@ -100,6 +100,7 @@ export function validateAccounts(state){
  for(const a of state.accounts){
   if(typeof a.id!=='string'||ids.has(a.id)||!date(a.purchasedAt)||(a.expiresAt&&(!date(a.expiresAt)||a.expiresAt<a.purchasedAt))||!['BOB','USDT','CREDIT','PEN'].includes(a.currency))throw Error('Ficha de cuenta inválida.');
   normalizeRenewability(a.renewability);
+  if(a.lastRenewalId!==undefined&&(typeof a.lastRenewalId!=='string'||!a.lastRenewalId||a.lastRenewalId.length>200||a.personal))throw Error('Referencia de renovación inválida.');
   if(a.personal!==undefined&&a.personal!==true)throw Error('Tipo de cuenta inválido.');
   if(a.personal===true){
    if(a.saleId||a.inventoryId||a.comboItem||a.ownerId&&a.ownerId!=='admin')throw Error('Ficha personal vinculada incorrectamente.');

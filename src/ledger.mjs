@@ -1,3 +1,4 @@
+import {prepareRenewal,applyRenewal,reverseRenewal} from './renewal.mjs';
 import { normalizeRenewability } from './renewability.mjs';
 import {purchaseInventory,prepareProfileSale,inventoryTotal} from './inventory.mjs';
 import {financialReport} from './finance.mjs';
@@ -77,6 +78,8 @@ export function applyOperation(original, command, meta) {
   const state = structuredClone(original), rate = positive(command.type==='budget_expense'?original.settings.rate:command.rate);
   const op = { id: text(meta.id, 'Identificador'), date: meta.date, idempotencyKey: key,
     fingerprint, type: command.type, rate: decimal(rate), entries: [], profitUSDT: '0.000000', ...(meta.userId ? { userId: meta.userId, userName: String(meta.userName || '').slice(0, 100) } : {}) };
+  const renewal=command.renewalAccountId!==undefined?prepareRenewal(state,command,meta.businessDate||meta.date.slice(0,10)):null;
+  if(renewal)command=renewal.command;
   function entry(w, delta, basis) { op.entries.push({ walletId: w.id, currency: w.currency, delta: decimal(delta), valueUSDT: decimal(basis) }); }
   if(command.type==='inventory_purchase'){
     purchaseInventory(state,command,op,{positive,wallet,debit,entry,rate,divide,text,today:meta.businessDate||meta.date.slice(0,10)});
@@ -125,6 +128,7 @@ export function applyOperation(original, command, meta) {
     if (!historical&&!profile&&!directBob&&!['prepago', 'directo_binance'].includes(p.paymentMode)) throw Error('Configura la regla de pago del proveedor.');
     const source=historical||profile?{currency:command.costCurrency||'USDT'}:
       directBob?directBobPurchaseWallet(state,p,command.directProviderPayment,command.costCurrency):wallet(state,p.walletId);
+    if(renewal&&command.costCurrency!==source.currency)throw Error('La moneda del costo cambió. Actualiza la ficha y el distribuidor.');
     const destination=pricePending?null:wallet(state,command.destinationId);
     if(directBob)op.providerPaymentMode='direct_bob';
     if(!historical&&source.id==='loan-petty')throw Error('Pasa primero el dinero de caja chica a Binance.');
@@ -185,6 +189,10 @@ export function applyOperation(original, command, meta) {
     const target=state.operations.find(o=>o.id===command.targetId);
     if(!target||['reversal','set_balance','loan_receive','loan_repay','loan_draw','loan_refill','salary','supplier_payment'].includes(target.type))throw Error('No se puede anular ese movimiento.');
     if(state.operations.some(o=>o.reverses===target.id))throw Error('El movimiento ya fue anulado.');
+    if(target.type==='sale'){
+      if(target.renewalAccountId)reverseRenewal(state,target,meta.date);
+      else if(state.accounts?.some(a=>a.saleId===target.id&&a.lastRenewalId))throw Error('Anula primero las renovaciones de esta venta.');
+    }
     if(target.type==='inventory_purchase'){
       const batch=state.inventory?.find(b=>b.id===target.id);if(!batch||batch.slots.some(s=>s.saleId))throw Error('Primero anula las ventas vinculadas a esta cuenta completa.');batch.cancelled=true;
     }
@@ -372,7 +380,8 @@ export function applyOperation(original, command, meta) {
     const existing=state.clients.find(c=>op.client.phone?c.phone===op.client.phone:c.name.toLowerCase()===op.client.name.toLowerCase());
     if(!existing)state.clients.push({id:meta.id+'-client',...op.client,...(meta.userId?{ownerId:meta.userId}:{})});
   }
-  if(op.type==='sale')addSaleAccount(state,op);
+  if(renewal)applyRenewal(renewal.account,op,op.saleDate);
+  else if(op.type==='sale')addSaleAccount(state,op);
   if(op.type==='reversal'&&op.originalType==='sale')for(const a of state.accounts||[])if(a.saleId===op.reverses)a.cancelled=true;
   state.operations.push(op);
   return { state, operation: op, duplicate: false };

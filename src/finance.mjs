@@ -48,7 +48,7 @@ export function financialReport(state,operations,manualSalary=0n,{budgetHistory=
   const gross=o.incomeBOB!=null?units(o.incomeBOB):c+p;
   cost+=c;income+=gross;if(isPrior(o))projectedBefore+=gross-c;
   trace(o,gross-c,{date:o.saleDate||eventDay(o.date),kind:'sale',product:o.product||'Venta sin nombre',
-   variant:o.inventoryId?'Perfil':o.serviceType||'',...(o.resellerRecognition?{source:'reseller'}:{}),grossBs:Number(gross)/1_000_000,
+   variant:o.renewalAccountId?'Renovación'+(o.serviceType?' · '+o.serviceType:''):o.inventoryId?'Perfil':o.serviceType||'',...(o.resellerRecognition?{source:'reseller'}:{}),grossBs:Number(gross)/1_000_000,
    costBs:Number(c)/1_000_000,profitBs:Number(gross-c)/1_000_000,estimated:o.costEvidence!=='confirmed'});
   if(o.historical)historicalIncome+=gross;else currentIncome+=gross;
   const loan=(state.loans||[]).find(l=>l.id===o.loanId);
