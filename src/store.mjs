@@ -129,7 +129,7 @@ export class Store {
         "budgetCategory" text,"budgetDate" text,"budgetAmountBOB" text,"budgetWalletName" text,"budgetWalletCurrency" text,"budgetWalletAmount" text,"budgetAlreadyIncluded" boolean,"budgetPaymentSource" text
         ${history?', "saleDate" text,product text,"serviceType" text,"inventoryId" text,"resellerRecognition" jsonb,"renewalAccountId" text':''})
         WHERE o.type IN ('sale','reversal','salary','transfer','loan_repay','budget_expense') ORDER BY t.created_at,t.id`);
-      const {rows}=vaultFlow?{rows:[]}:await c.query('SELECT '+budgetColumns+' FROM finance_budget_withdrawals ORDER BY spent_on DESC,created_at DESC,id DESC');
+      const {rows}=await c.query('SELECT '+(vaultFlow?'id,category,amount_cents::text AS "amountCents",spent_on::text AS date,created_at AS "createdAt"':budgetColumns)+' FROM finance_budget_withdrawals ORDER BY spent_on DESC,created_at DESC,id DESC');
       // Solo campos administrativos para la referencia, nunca correos, clientes o credenciales.
       const references=resellers?(await c.query(`SELECT to_jsonb(o) AS data FROM reseller_sales AS t
         CROSS JOIN LATERAL jsonb_to_record(t.data) AS o(id text,date text,product text,"serviceType" text,"resellerName" text,status text,"retailCents" bigint,

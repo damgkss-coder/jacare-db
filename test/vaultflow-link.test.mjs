@@ -56,3 +56,29 @@ test('PostgreSQL snapshot is projected without credentials or unrelated records'
   const snap=snapshot(r.state,r.operations,{rate:'11.84',stale:false});assert.equal(snap.recoveryFrom,r.state.financeRecoveryFrom);
  }finally{await db.close();}
 });
+
+test('recovery excludes only the remaining projected salary; budget allocations are not additional assets',()=>{
+ const date='2026-12-31T14:00:00.000Z';
+ const state={settings:{rate:'13'},wallets:[{currency:'BOB',balance:'600'}],loans:[],inventory:[],financeRecoveryFrom:'2026-12-27T00:28:36.000Z'};
+ const sale={id:'sale',type:'sale',date,recordedAt:date,rate:'13',costEvidence:'confirmed',costBOB:'50',incomeBOB:'150',profitBOB:'100'};
+ const rate={rate:'12',stale:false};
+ const initial=snapshot(state,[sale],rate);
+ assert.equal(initial.bookCapitalUSDT,'50.000000');
+ assert.equal(initial.budgetAvailableBOB.salary,'20.000000');
+ assert.equal(initial.budgetAvailableBOB.expansion,'30.000000');
+ assert.equal(initial.budgetAvailableBOB.guarantees,'20.000000');
+ assert.equal(initial.budgetAvailableBOB.marketing,'10.000000');
+ assert.equal(initial.budgetAvailableBOB.recovery,'20.000000');
+ assert.equal(initial.salaryExcludedUSDT,'1.666667');
+ assert.equal(initial.recoveryCapitalUSDT,'48.333333');
+ const retire={id:'salary',type:'salary',date,recordedAt:date,salaryBOB:'12'};
+ const after=snapshot({...state,wallets:[{currency:'BOB',balance:'588'}]},[sale,retire],rate);
+ assert.equal(after.budgetAvailableBOB.salary,'8.000000');
+ assert.equal(after.recoveryCapitalUSDT,initial.recoveryCapitalUSDT);
+ const note={id:'note',category:'salary',amountCents:800,date:'2026-12-31',createdAt:date};
+ assert.equal(snapshot({...state,wallets:[{currency:'BOB',balance:'588'}]},[sale,retire],rate,new Date(),[note]).salaryExcludedUSDT,'0.000000');
+ const over=snapshot({...state,wallets:[{currency:'BOB',balance:'1'}]},[sale],rate);
+ assert.equal(over.recoveryCapitalUSDT,'0.000000');
+ assert.equal(over.salaryExcludedUSDT,over.bookCapitalUSDT);
+ assert.ok(!JSON.stringify(initial).includes('costEvidence'));
+});
