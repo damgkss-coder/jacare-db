@@ -254,15 +254,17 @@ export function shopShowcase({offers,providers,listings}={}, {showRetail=true,st
 export const variantKey=(serviceId,p)=>[serviceId,p.type,p.tier||'',p.value??'',p.unit||''].join('|');
 // Revisa en el servidor el precio y el stock propio de cada línea del carrito. No crea pedidos ni cobra.
 export function quoteLines(catalog, lines){
-  const out=[];let total=0,allOk=true;
-  for(const raw of Array.isArray(lines)?lines.slice(0,20):[]){
+  const out=[],reserved=new Map();let total=0,allOk=true;
+  if(!Array.isArray(lines)||lines.length>20)return {ok:false,lines:[],totalBob:0,...(Array.isArray(lines)?{reason:'too_many_lines'}:{})};
+  for(const raw of lines){
     const service=catalog.services.find(s=>s.id===raw?.id);
     const plan=service?.plans.find(p=>variantKey(service.id,p)===variantKey(service.id,{type:raw.type,tier:raw.tier||'',value:raw.value??'',unit:raw.unit||''}));
     const qty=Number.isInteger(raw?.qty)&&raw.qty>0&&raw.qty<=20?raw.qty:null;
     const priced=typeof plan?.priceBob==='number'&&plan.priceBob>0;
     const maxQty=plan?.availability==='available'?(plan.units||1):0;
-    const reason=!plan?'not_found':!priced?'no_price':plan.availability!=='available'?'not_available':!qty?'bad_quantity':qty>maxQty?'quantity_exceeds_stock':null;
-    if(reason)allOk=false;else total+=Math.round(plan.priceBob*100)*qty;
+    const key=plan?variantKey(service.id,plan):null,used=reserved.get(key)||0;
+    const reason=!plan?'not_found':!priced?'no_price':plan.availability!=='available'?'not_available':!qty?'bad_quantity':qty+used>maxQty?'quantity_exceeds_stock':null;
+    if(reason)allOk=false;else{reserved.set(key,used+qty);total+=Math.round(plan.priceBob*100)*qty;}
     out.push({id:raw?.id??null,type:raw?.type??null,tier:raw?.tier||null,value:raw?.value??null,unit:raw?.unit||null,qty,ok:!reason,...(reason?{reason}:{}),...(priced?{priceBob:plan.priceBob}:{}),maxQty});
   }
   return {ok:allOk&&out.length>0,lines:out,totalBob:total/100};

@@ -191,7 +191,7 @@ async function quote(){
    else out.append(el('p','Los pagos en línea aún no están habilitados. Escríbenos con este resumen para coordinar la compra.'));
    const text='Hola Jacare, quiero comprar: '+q.lines.map((l,i)=>{const hit=found([...cart.values()][i]);return l.qty+'× '+(hit?hit.s.name+' ('+planLabel(hit.p)+', '+duration(hit.p)+')':'')+' = '+bs(l.priceBob*l.qty);}).join('; ')+'. Total '+bs(q.totalBob)+'.';
    const a=el('a','Enviar resumen por WhatsApp');a.href='https://wa.me/59178335782?text='+encodeURIComponent(text);a.target='_blank';a.rel='noopener noreferrer';out.append(a);
-  }else out.append(el('p','Quita o ajusta las líneas marcadas y vuelve a confirmar.'));
+  }else out.append(el('p',q.reason==='too_many_lines'?'El carrito admite hasta 20 líneas. Reduce la selección y vuelve a confirmar.':'Quita o ajusta las líneas marcadas y vuelve a confirmar.'));
  }catch{out.replaceChildren(el('p','No se pudo confirmar ahora. Inténtalo de nuevo en un momento.','why'));}
  b.disabled=!cart.size;
 }

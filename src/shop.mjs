@@ -24,8 +24,17 @@ export function publicShopCatalog({listings,inventory,offers,providers}={}, date
   const byId=new Map((Array.isArray(offers)?offers:[]).map(o=>[o.id,o]));
   const byProvider=new Map((Array.isArray(providers)?providers:[]).map(p=>[p.id,p]));
   const found = [], ids = new Set(), stock = new Map();
+  // Older/restored listings may share a lot despite the current admin validation.
+  // Count only uniquely assigned lots; do not advertise the same physical stock twice.
+  const publishedStock=Array.isArray(listings)?listings.filter(l=>l&&l.published===true&&l.mode==='stock'&&
+    typeof l.id==='string'&&SAFE_SHOP_ID.test(l.id)&&SHOP_CURRENCIES.has(l.currency)&&clean(l.name,120)&&isValidRetailPrice(String(l.price??''))):[];
+  const lotOwners=new Map(),conflictedLots=new Set();
+  for(const listing of publishedStock)for(const id of new Set(Array.isArray(listing.inventoryIds)?listing.inventoryIds:[])){
+    if(lotOwners.has(id)&&lotOwners.get(id)!==listing.id)conflictedLots.add(id);
+    else lotOwners.set(id,listing.id);
+  }
   for (const batch of validDate(date) && Array.isArray(inventory) ? inventory : []) {
-    if (!batch || typeof batch.id!=='string' || batch.cancelled || !validDate(batch.purchasedAt) || !validDate(batch.expiresAt) ||
+    if (!batch || typeof batch.id!=='string' || conflictedLots.has(batch.id) || batch.cancelled || !validDate(batch.purchasedAt) || !validDate(batch.expiresAt) ||
         date < batch.purchasedAt || date > batch.expiresAt || !Array.isArray(batch.slots)) continue;
     // Las reservas del propietario no están en slots; los perfiles vendidos tampoco cuentan.
     stock.set(batch.id,batch.slots.filter(slot=>slot && !slot.saleId && !slot.reserved).length);
